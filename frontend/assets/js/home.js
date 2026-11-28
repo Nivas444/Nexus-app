@@ -13992,12 +13992,6 @@ function renderIndusTableHead() {
         </th>
         <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
           <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
-            <span>WH ID</span>
-            <button type="button" class="filter-funnel-btn ${activeColumnFilters['whId'] ? 'has-active-filter' : ''}" data-filter-col="whId" title="Filter WH ID">&#9660;</button>
-          </div>
-        </th>
-        <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
-          <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
             <span>Site ID</span>
             <button type="button" class="filter-funnel-btn ${activeColumnFilters['siteId'] ? 'has-active-filter' : ''}" data-filter-col="siteId" title="Filter Site ID">&#9660;</button>
           </div>
@@ -47058,7 +47052,6 @@ function applyFiltersAndRender() {
             <td style="width: 20ch; min-width: 20ch; max-width: 20ch; text-align: left !important; padding: 10px 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${siteNameDisplay.replace(/"/g, '&quot;')}">
               <a href="#" class="req-link td-link-blue" onclick="handleSiteClick('${rowKey}', '${safeSiteName}'); return false;" style="color: #0454e4; text-decoration: underline; text-decoration-color: #0454e4; text-underline-offset: 3px; font-weight: 600; cursor: pointer;" title="View Site Details">${siteNameDisplay}</a>
             </td>
-            <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 6px; white-space: nowrap; color: #1e293b;">${whIdDisplay}</td>
             <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 6px; white-space: nowrap; color: #1e293b; font-weight: 500;">${siteCodeDisplay}</td>
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: left !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b;" title="${districtDisplay.replace(/"/g, '&quot;')}">${districtDisplay}</td>
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: left !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b;" title="${townDisplay.replace(/"/g, '&quot;')}">${townDisplay}</td>
@@ -52770,6 +52763,9 @@ function openSideForm() {
         if (btnSaveWrap) btnSaveWrap.style.display = 'flex';
         const inpUpgrad = document.getElementById('inpProjectUpgradationType');
         if (inpUpgrad) inpUpgrad.value = 'Major';
+        if (typeof window.populateProjectTypeDropdowns === 'function') {
+          window.populateProjectTypeDropdowns('', '', '');
+        }
         setProjectFormReadOnly(false);
         currentViewedProjectId = null;
         isProjectFormEditing = false;
@@ -57667,6 +57663,84 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 });
 
+window.populateProjectTypeDropdowns = async function(selectedIndusPm = '', selectedIndusScm = '', selectedPm = '') {
+  const selIndusPm = document.getElementById('inpIndusPm');
+  const selIndusScm = document.getElementById('inpIndusScm');
+  const selPm = document.getElementById('inpProjectPm');
+
+  const fillSelect = (selectEl, names, selectedVal) => {
+    if (!selectEl) return;
+    const uniqueNames = Array.from(new Set(names.filter(Boolean)));
+    const curVal = String(selectedVal || '').trim();
+    if (curVal && !uniqueNames.includes(curVal)) {
+      uniqueNames.unshift(curVal);
+    }
+    selectEl.innerHTML = `<option value=""></option>` + uniqueNames.map(n => {
+      const esc = String(n).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      return `<option value="${esc}">${esc}</option>`;
+    }).join('');
+    selectEl.value = curVal;
+  };
+
+  let customerContacts = [];
+  if (typeof NexusApi !== 'undefined' && NexusApi.customers && typeof NexusApi.customers.getContacts === 'function') {
+    try {
+      const custId = window.currentCustomerId || (function() {
+        try { return sessionStorage.getItem('nexus_active_customer_id') || null; } catch (e) { return null; }
+      })();
+      const custName = window.currentCustomerName || (function() {
+        try { return sessionStorage.getItem('nexus_active_customer_name') || ''; } catch (e) { return ''; }
+      })();
+      let res = null;
+      if (custId) {
+        res = await NexusApi.customers.getContacts({ customerId: custId });
+      } else if (custName) {
+        res = await NexusApi.customers.getContacts({ customerName: custName });
+      } else {
+        res = await NexusApi.customers.getContacts();
+      }
+      customerContacts = (res && Array.isArray(res.items)) ? res.items : (Array.isArray(res) ? res : []);
+    } catch (err) {
+      console.warn('Failed to fetch customer contacts for Project Type dropdowns:', err);
+    }
+  }
+
+  const isActiveRecord = (item) => !String(item.status || 'Active').toLowerCase().includes('in');
+  const normDesig = (val) => String(val || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+  const indusPmNames = customerContacts
+    .filter(c => isActiveRecord(c) && normDesig(c.designation) === 'project manager')
+    .map(c => String(c.name || '').trim())
+    .filter(Boolean);
+
+  const indusScmNames = customerContacts
+    .filter(c => isActiveRecord(c) && normDesig(c.designation) === 'scm manager')
+    .map(c => String(c.name || '').trim())
+    .filter(Boolean);
+
+  let companyEmployees = [];
+  if (typeof NexusApi !== 'undefined' && NexusApi.employees && typeof NexusApi.employees.getAll === 'function') {
+    try {
+      const empRes = await NexusApi.employees.getAll({ limit: 500 });
+      companyEmployees = (empRes && Array.isArray(empRes.items)) ? empRes.items : (Array.isArray(empRes) ? empRes : []);
+    } catch (err) {
+      console.warn('Failed to fetch company employees for Project Type PM dropdown:', err);
+    }
+  }
+  if (companyEmployees.length === 0 && typeof window.masterEmployeeData !== 'undefined' && Array.isArray(window.masterEmployeeData)) {
+    companyEmployees = window.masterEmployeeData;
+  }
+
+  const companyPmNames = companyEmployees
+    .filter(e => isActiveRecord(e) && normDesig(e.designation) === 'project manager')
+    .map(e => String(e.employee_name || e.employeeName || '').trim())
+    .filter(Boolean);
+
+  fillSelect(selIndusPm, indusPmNames, selectedIndusPm);
+  fillSelect(selIndusScm, indusScmNames, selectedIndusScm);
+  fillSelect(selPm, companyPmNames, selectedPm);
+};
+
 let currentViewedProjectId = null;
 let isProjectFormEditing = false;
 
@@ -57803,9 +57877,13 @@ window.handleProjectClick = async function(projectId, projectType) {
   if (document.getElementById('inpSubProjectType')) document.getElementById('inpSubProjectType').value = proj.subProjectType || '';
   if (document.getElementById('inpProjectUpgradationType')) document.getElementById('inpProjectUpgradationType').value = proj.upgradationType || 'Major';
   if (document.getElementById('inpProjectTat')) document.getElementById('inpProjectTat').value = proj.tat || '';
-  if (document.getElementById('inpIndusPm')) document.getElementById('inpIndusPm').value = proj.indusPm || '';
-  if (document.getElementById('inpIndusScm')) document.getElementById('inpIndusScm').value = proj.indusScm || '';
-  if (document.getElementById('inpProjectPm')) document.getElementById('inpProjectPm').value = proj.pm || '';
+  if (typeof window.populateProjectTypeDropdowns === 'function') {
+    await window.populateProjectTypeDropdowns(proj.indusPm || '', proj.indusScm || '', proj.pm || '');
+  } else {
+    if (document.getElementById('inpIndusPm')) document.getElementById('inpIndusPm').value = proj.indusPm || '';
+    if (document.getElementById('inpIndusScm')) document.getElementById('inpIndusScm').value = proj.indusScm || '';
+    if (document.getElementById('inpProjectPm')) document.getElementById('inpProjectPm').value = proj.pm || '';
+  }
 
   if (document.getElementById('inpProjectSurveyToggle')) document.getElementById('inpProjectSurveyToggle').checked = !((proj.survey || '').toLowerCase().includes('no'));
   if (document.getElementById('inpProjectTransportToggle')) document.getElementById('inpProjectTransportToggle').checked = !((proj.additionalTransport || '').toLowerCase().includes('no'));

@@ -87,6 +87,13 @@ class IndusInfraService:
                 detail="Infra Category is required."
             )
 
+        desc = (payload.infra_description or payload.infraDescription or "").strip()
+        if desc and self.repo.get_by_description(desc):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Infra Description '{desc}' already exists. Duplicate Infra Description is not allowed."
+            )
+
         db_obj = self.repo.create(payload)
         return _format_infra_response(db_obj)
 
@@ -96,6 +103,13 @@ class IndusInfraService:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Infrastructure record with ID {item_id} not found."
+            )
+
+        desc = (payload.infra_description or payload.infraDescription or "").strip()
+        if desc and self.repo.get_by_description(desc, exclude_id=item_id):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Infra Description '{desc}' already exists. Duplicate Infra Description is not allowed."
             )
 
         updated_obj = self.repo.update(db_obj, payload)
@@ -135,6 +149,7 @@ class IndusInfraService:
         new_records = []
         row_errors = []
         incoming_codes = []
+        seen_descriptions = set()
 
         for idx, row in enumerate(rows_dict_list, start=2):
             try:
@@ -152,6 +167,14 @@ class IndusInfraService:
                 item_code = str(get_val("Item Code", "ItemCode", default="") or "").strip()
                 cat = str(get_val("Item Categry", "Item Category", "Infra Category", default="Infra Item") or "Infra Item").strip()
                 desc = str(get_val("Item Description", "Infra Description", "Description", default="") or "").strip() or cat
+                desc_key = desc.strip().lower()
+                if desc_key in seen_descriptions:
+                    row_errors.append(f"Row {idx}: Duplicate Infra Description '{desc}' within uploaded file.")
+                    continue
+                if self.repo.get_by_description(desc):
+                    row_errors.append(f"Row {idx}: Infra Description '{desc}' already exists.")
+                    continue
+                seen_descriptions.add(desc_key)
                 make = str(get_val("Make", default="") or "").strip()
                 uom = str(get_val("Uom", "UOM", default="Nos") or "Nos").strip()
                 comm_raw = get_val("Commissioning", default="No")

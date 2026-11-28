@@ -829,6 +829,22 @@
             }
             return;
           }
+
+          if (infraDescription) {
+            const normTarget = infraDescription.trim().toLowerCase();
+            const isDupDesc = Array.isArray(indusInfraData) && indusInfraData.some(item =>
+              String(item.infraDescription || item.infra_description || '').trim().toLowerCase() === normTarget
+            );
+            if (isDupDesc) {
+              const dupMsg = `Infra Description "${infraDescription}" already exists. Duplicates are not allowed.`;
+              if (typeof showSvgErrorPopup === 'function') {
+                showSvgErrorPopup(dupMsg, 'Duplicate Entry');
+              } else {
+                showToast(dupMsg);
+              }
+              return;
+            }
+          }
   
           const payload = {
             customerName: 'Indus Tower Ltd',

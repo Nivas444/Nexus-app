@@ -2,7 +2,7 @@ from typing import Optional, List, Tuple, Any
 from datetime import date, datetime
 import math
 from sqlalchemy.orm import Session
-from sqlalchemy import or_, desc, asc
+from sqlalchemy import or_, desc, asc, func
 
 from app.models.indus_infra import IndusCustomerInfra
 from app.models.customer import Customer
@@ -145,6 +145,16 @@ class IndusInfraRepository:
         return self.db.query(IndusCustomerInfra).filter(
             IndusCustomerInfra.item_infrastructure_detail_id == item_id
         ).first()
+
+    def get_by_description(self, infra_description: str, exclude_id: Optional[int] = None) -> Optional[IndusCustomerInfra]:
+        if not infra_description or not infra_description.strip():
+            return None
+        query = self.db.query(IndusCustomerInfra).filter(
+            func.lower(func.trim(IndusCustomerInfra.infra_description)) == infra_description.strip().lower()
+        )
+        if exclude_id is not None:
+            query = query.filter(IndusCustomerInfra.item_infrastructure_detail_id != exclude_id)
+        return query.first()
 
     def create(self, obj_in: IndusInfraCreate) -> IndusCustomerInfra:
         try:

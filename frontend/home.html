@@ -15663,18 +15663,7 @@
               </div>
             </div>
 
-            <!-- 4. GST Slidebar Toggle -->
-            <div class="form-row-group" id="rowTelecomGstToggle">
-              <label class="form-label">GST</label>
-              <div class="form-input-wrap slider-wrap">
-                <label class="toggle-slide-switch">
-                  <input type="checkbox" id="inpTelecomGstToggle" checked disabled onchange="handleTelecomGstToggleChange()">
-                  <span class="toggle-slide-slider"></span>
-                </label>
-              </div>
-            </div>
-
-            <!-- 5. GST Type (Shown when GST is enabled) -->
+            <!-- 4. GST Type (Always shown in View Customer) -->
             <div class="form-row-group" id="rowTelecomGstType">
               <label class="form-label" for="inpTelecomGstType">GST Type</label>
               <div class="form-input-wrap">
@@ -15686,25 +15675,19 @@
               </div>
             </div>
 
-            <!-- 6. GST Number with PDF badge (Shown when GST is enabled) -->
+            <!-- 5. GST Number (Always shown in View Customer, no PDF icon) -->
             <div class="form-row-group" id="rowTelecomGstNumber">
               <label class="form-label" for="inpTelecomGstNumber">GST Number</label>
-              <div class="form-input-wrap with-action-badge">
+              <div class="form-input-wrap">
                 <input type="text" class="form-input-control form-input-highlight" id="inpTelecomGstNumber" value="33ASMPM8643F1Z5" readonly disabled style="background: #f8fafc; color: #64748b; cursor: not-allowed;">
-                <span class="input-pdf-badge" title="Upload PDF">
-                  <img src="icons/PDF Upload.svg" alt="PDF Upload" class="input-pdf-icon" width="26" height="26">
-                </span>
               </div>
             </div>
 
-            <!-- 7. PAN Number with PDF badge -->
+            <!-- 6. PAN Number (No PDF icon) -->
             <div class="form-row-group" id="rowTelecomPanNumber">
               <label class="form-label" for="inpTelecomPanNumber">PAN Number</label>
-              <div class="form-input-wrap with-action-badge">
+              <div class="form-input-wrap">
                 <input type="text" class="form-input-control form-input-highlight" id="inpTelecomPanNumber" value="33ASMPM8643F" readonly disabled style="background: #f8fafc; color: #64748b; cursor: not-allowed;">
-                <span class="input-pdf-badge" title="Upload PDF">
-                  <img src="icons/PDF Upload.svg" alt="PDF Upload" class="input-pdf-icon" width="26" height="26">
-                </span>
               </div>
             </div>
 
@@ -15929,7 +15912,36 @@
             <div class="form-row-group">
               <label class="form-label" for="inpCustContactDesignation">Designation</label>
               <div class="form-input-wrap">
-                <input type="text" class="form-input-control" id="inpCustContactDesignation" placeholder="Enter Designation">
+                <select class="form-select-control" id="inpCustContactDesignation">
+                  <option value="Project Manager" selected>Project Manager</option>
+                  <option value="SCM Manager">SCM Manager</option>
+                  <option value="Planning Manager">Planning Manager</option>
+                  <option value="Planning Head">Planning Head</option>
+                  <option value="Deployment Head">Deployment Head</option>
+                  <option value="ESH Manager">ESH Manager</option>
+                  <option value="ESH Head">ESH Head</option>
+                  <option value="Energy Manager">Energy Manager</option>
+                  <option value="Energy Head">Energy Head</option>
+                  <option value="SCM Head">SCM Head</option>
+                  <option value="Legal Manager">Legal Manager</option>
+                  <option value="Legal Head">Legal Head</option>
+                  <option value="Project Associates">Project Associates</option>
+                  <option value="SCM Associates">SCM Associates</option>
+                  <option value="Planning Associates">Planning Associates</option>
+                  <option value="ESH Associates">ESH Associates</option>
+                  <option value="Quality Manager">Quality Manager</option>
+                  <option value="Quality Head">Quality Head</option>
+                  <option value="Quality Associates">Quality Associates</option>
+                  <option value="Ware House Manager">Ware House Manager</option>
+                  <option value="Warehouse Associates">Warehouse Associates</option>
+                  <option value="FSE">FSE</option>
+                  <option value="AOM">AOM</option>
+                  <option value="IME Manager">IME Manager</option>
+                  <option value="IME Associates">IME Associates</option>
+                  <option value="IME Head">IME Head</option>
+                  <option value="COO">COO</option>
+                  <option value="CEO">CEO</option>
+                </select>
               </div>
             </div>
             <div class="form-row-group">
@@ -16032,15 +16044,21 @@
           <form class="side-form-body" id="frmAddSiteContact" onsubmit="event.preventDefault();"
             style="padding: 12px 24px 24px 24px; display: flex; flex-direction: column; gap: 12px;">
             <div class="form-row-group">
-              <label class="form-label" for="inpSiteContactName">Name</label>
+              <label class="form-label" for="inpSiteContactDesig">Designation</label>
               <div class="form-input-wrap">
-                <input type="text" class="form-input-control" id="inpSiteContactName" placeholder="Enter Name">
+                <select class="form-select-control" id="inpSiteContactDesig" onchange="handleSiteContactDesigChange()">
+                  <option value="" selected></option>
+                  <option value="FSE">FSE</option>
+                  <option value="AOM">AOM</option>
+                </select>
               </div>
             </div>
             <div class="form-row-group">
-              <label class="form-label" for="inpSiteContactDesig">Designation</label>
+              <label class="form-label" for="inpSiteContactName">Name</label>
               <div class="form-input-wrap">
-                <input type="text" class="form-input-control" id="inpSiteContactDesig" placeholder="Enter Designation">
+                <select class="form-select-control" id="inpSiteContactName" onchange="handleSiteContactNameChange()">
+                  <option value="" selected></option>
+                </select>
               </div>
             </div>
             <div class="form-row-group">
@@ -17542,11 +17560,11 @@
   </div>
 
   <script src="assets/js/api.js?v=20261128_02"></script>
-  <script src="assets/js/module-loader.js?v=20261128_04"></script>
+  <script src="assets/js/module-loader.js?v=20261129_01"></script>
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
   <script src="assets/js/components/excel-filters.js?v=20261012_01"></script>
-  <script src="assets/js/home.js?v=20261128_04"></script>
+  <script src="assets/js/home.js?v=20261129_02"></script>
 </body>
 
 </html>

@@ -57695,6 +57695,9 @@ window.populateProjectTypeDropdowns = async function(selectedIndusPm = '', selec
       console.warn('Failed to fetch customer contacts for Project Type dropdowns:', err);
     }
   }
+  if (customerContacts.length === 0 && typeof window.customerContactData !== 'undefined' && Array.isArray(window.customerContactData)) {
+    customerContacts = window.customerContactData;
+  }
 
   const isActiveRecord = (item) => !String(item.status || 'Active').toLowerCase().includes('in');
   const normDesig = (val) => String(val || '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -57705,7 +57708,7 @@ window.populateProjectTypeDropdowns = async function(selectedIndusPm = '', selec
     .filter(Boolean);
 
   const indusScmNames = customerContacts
-    .filter(c => isActiveRecord(c) && normDesig(c.designation) === 'supply chain manager')
+    .filter(c => isActiveRecord(c) && normDesig(c.designation) === 'scm manager')
     .map(c => String(c.name || '').trim())
     .filter(Boolean);
 
@@ -62015,7 +62018,95 @@ window.renderSiteContactTable = function() {
   }
 };
 
-window.openSiteContactAddForm = function() {
+window._siteContactCustomerPool = [];
+
+window.loadCustomerContactsForSiteForm = async function() {
+  let contacts = [];
+  if (typeof NexusApi !== 'undefined' && NexusApi.customers && typeof NexusApi.customers.getContacts === 'function') {
+    try {
+      const custId = window.currentCustomerId || (function() {
+        try { return sessionStorage.getItem('nexus_active_customer_id') || null; } catch (e) { return null; }
+      })();
+      const custName = window.currentCustomerName || (function() {
+        try { return sessionStorage.getItem('nexus_active_customer_name') || ''; } catch (e) { return ''; }
+      })();
+      let res = null;
+      if (custId) {
+        res = await NexusApi.customers.getContacts({ customerId: custId });
+      } else if (custName) {
+        res = await NexusApi.customers.getContacts({ customerName: custName });
+      } else {
+        res = await NexusApi.customers.getContacts();
+      }
+      contacts = (res && Array.isArray(res.items)) ? res.items : (Array.isArray(res) ? res : []);
+    } catch (err) {
+      console.warn('Failed to load customer contacts for Site Add Contact:', err);
+    }
+  }
+  window._siteContactCustomerPool = contacts;
+  return contacts;
+};
+
+window.handleSiteContactDesigChange = async function() {
+  const desigSel = document.getElementById('inpSiteContactDesig');
+  const nameSel = document.getElementById('inpSiteContactName');
+  const mobileInp = document.getElementById('inpSiteContactMobile');
+  const emailInp = document.getElementById('inpSiteContactEmail');
+  const stToggle = document.getElementById('inpSiteContactStatusToggle');
+
+  const selectedDesig = (desigSel ? desigSel.value : '').trim().toLowerCase();
+  if (mobileInp) mobileInp.value = '';
+  if (emailInp) emailInp.value = '';
+  if (stToggle) stToggle.checked = true;
+
+  if (!nameSel) return;
+  if (!selectedDesig) {
+    nameSel.innerHTML = '<option value="" selected></option>';
+    return;
+  }
+
+  let pool = Array.isArray(window._siteContactCustomerPool) ? window._siteContactCustomerPool : [];
+  if (pool.length === 0) {
+    pool = await window.loadCustomerContactsForSiteForm();
+  }
+
+  const matched = pool.filter(c => String(c.designation || '').trim().toLowerCase() === selectedDesig);
+  const uniqueNames = Array.from(new Set(matched.map(c => String(c.name || '').trim()).filter(Boolean)));
+
+  nameSel.innerHTML = '<option value="" selected></option>' + uniqueNames.map(n => {
+    const esc = n.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    return `<option value="${esc}">${esc}</option>`;
+  }).join('');
+};
+
+window.handleSiteContactNameChange = function() {
+  const desigVal = (document.getElementById('inpSiteContactDesig')?.value || '').trim().toLowerCase();
+  const nameVal = (document.getElementById('inpSiteContactName')?.value || '').trim().toLowerCase();
+  const mobileInp = document.getElementById('inpSiteContactMobile');
+  const emailInp = document.getElementById('inpSiteContactEmail');
+  const stToggle = document.getElementById('inpSiteContactStatusToggle');
+
+  if (!nameVal) {
+    if (mobileInp) mobileInp.value = '';
+    if (emailInp) emailInp.value = '';
+    if (stToggle) stToggle.checked = true;
+    return;
+  }
+
+  const pool = Array.isArray(window._siteContactCustomerPool) ? window._siteContactCustomerPool : [];
+  const rec = pool.find(c =>
+    String(c.name || '').trim().toLowerCase() === nameVal &&
+    (!desigVal || String(c.designation || '').trim().toLowerCase() === desigVal)
+  ) || pool.find(c => String(c.name || '').trim().toLowerCase() === nameVal);
+
+  if (rec) {
+    if (mobileInp) mobileInp.value = rec.contact_number || rec.contact || '';
+    if (emailInp) emailInp.value = rec.email || '';
+    if (stToggle) stToggle.checked = !String(rec.status || 'Active').toLowerCase().includes('in');
+  }
+};
+
+window.openSiteContactAddForm = async function() {
   const panel = document.getElementById('siteContactSidePanel');
   if (panel) panel.style.display = 'none';
 
@@ -62024,8 +62115,13 @@ window.openSiteContactAddForm = function() {
     formCard.style.display = 'block';
     const frm = document.getElementById('frmAddSiteContact');
     if (frm) frm.reset();
+    const desigSel = document.getElementById('inpSiteContactDesig');
+    if (desigSel) desigSel.value = '';
+    const nameSel = document.getElementById('inpSiteContactName');
+    if (nameSel) nameSel.innerHTML = '<option value="" selected></option>';
     const stToggle = document.getElementById('inpSiteContactStatusToggle');
     if (stToggle) stToggle.checked = true;
+    await window.loadCustomerContactsForSiteForm();
   }
 };
 

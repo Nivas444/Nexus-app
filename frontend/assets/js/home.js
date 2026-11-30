@@ -56795,50 +56795,9 @@ window.openPurchaseBankTab = function() {
 
 // Employee viewing, editing, layout toggling, and document upload controllers
 // are modularized into frontend/assets/js/modules/master/master-employees.js
+// (btnEmpCardEditToggle & inpEmpType listeners are wired once inside master-employees.js)
 
-// Wire btnEmpCardEditToggle
 document.addEventListener('DOMContentLoaded', () => {
-  const btnEmpCardEditToggle = document.getElementById('btnEmpCardEditToggle');
-  if (btnEmpCardEditToggle) {
-    btnEmpCardEditToggle.addEventListener('click', async () => {
-      const lblTitle = document.getElementById('lblEmployeeCardTitle');
-      const imgIcon = document.getElementById('imgEmpCardEditIcon');
-      const currentEmp = masterEmployeeData.find(e => String(e.id) === String(currentViewedEmpId) || String(e.employee_id) === String(currentViewedEmpId) || String(e.employeeId) === String(currentViewedEmpId));
-      const isContract = currentEmp && (currentEmp.empType === 'Contract' || currentEmp.employeeType === 'Contract' || currentEmp.employee_type === 'Contract');
-
-      if (!isEmployeeFormEditing) {
-        // ENTER EDIT MODE
-        isEmployeeFormEditing = true;
-        setEmployeeFormReadOnly(false);
-        if (typeof updateEmployeeFormLayout === 'function') {
-          updateEmployeeFormLayout('edit', isContract ? 'Contract' : 'On-Roll');
-        }
-        if (lblTitle) lblTitle.innerText = currentEmp?.employeeName || currentEmp?.employee_name || 'Edit Employee';
-        if (imgIcon) {
-          imgIcon.src = 'icons/Save.svg';
-          imgIcon.title = 'Save Changes';
-        }
-        const btnSaveWrap = document.querySelector('#frmAddEmployee .form-submit-inside-wrap');
-        if (btnSaveWrap) btnSaveWrap.style.display = 'none';
-        showToast('Employee form is now editable');
-      } else {
-        // SAVE EDITS
-        await window.saveEmployeeEdits();
-      }
-    });
-  }
-
-  const inpEmpTypeSelect = document.getElementById('inpEmpType');
-  if (inpEmpTypeSelect) {
-    inpEmpTypeSelect.addEventListener('change', () => {
-      if (!isEmployeeFormEditing && (!currentViewedEmpId || currentViewedEmpId === null)) {
-        if (typeof updateEmployeeFormLayout === 'function') {
-          updateEmployeeFormLayout('add', inpEmpTypeSelect.value);
-        }
-      }
-    });
-  }
-
   // Wire btnProductCardEditToggle
   const btnProductCardEditToggle = document.getElementById('btnProductCardEditToggle');
   if (btnProductCardEditToggle) {

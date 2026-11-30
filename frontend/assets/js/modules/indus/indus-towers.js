@@ -480,9 +480,25 @@
   
           if (!subProjectType) {
             if (typeof showSvgErrorPopup === 'function') {
-              showSvgErrorPopup('Please select Sub - Project Type', 'Validation Error');
+              showSvgErrorPopup('Please enter Sub - Project Type', 'Validation Error');
             } else {
-              showToast('Please select Sub - Project Type');
+              showToast('Please enter Sub - Project Type');
+            }
+            return;
+          }
+
+          const normPT = projectType.trim().toLowerCase();
+          const normSubPT = subProjectType.trim().toLowerCase();
+          const isDupProject = Array.isArray(indusProjectsData) && indusProjectsData.some(p =>
+            String(p.projectType || p.project_type || '').trim().toLowerCase() === normPT &&
+            String(p.subProjectType || p.sub_project_type || '').trim().toLowerCase() === normSubPT
+          );
+          if (isDupProject) {
+            const dupMsg = `Project Type "${projectType}" with Sub-Project Type "${subProjectType}" already exists.`;
+            if (typeof showSvgErrorPopup === 'function') {
+              showSvgErrorPopup(dupMsg, 'Duplicate Entry');
+            } else {
+              showToast(dupMsg);
             }
             return;
           }

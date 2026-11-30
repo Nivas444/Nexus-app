@@ -13691,31 +13691,25 @@ function renderIndusTableHead() {
     } else if (currentIndusProductSubpage === 'infra') {
       thead.innerHTML = `
         <tr class="master-view-header">
-          <th style="width: 30ch; min-width: 30ch; max-width: 30ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
-            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
-              <span>Infra Code</span>
-              <button type="button" class="filter-funnel-btn ${activeColumnFilters['infraCode'] ? 'has-active-filter' : ''}" data-filter-col="infraCode" title="Filter Infra Code">&#9660;</button>
-            </div>
-          </th>
-          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
+          <th style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Infra Category</span>
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['infraCategory'] ? 'has-active-filter' : ''}" data-filter-col="infraCategory" title="Filter Infra Category">&#9660;</button>
             </div>
           </th>
-          <th style="width: 50ch; min-width: 50ch; max-width: 50ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 12px;">
+          <th style="width: 55ch; min-width: 55ch; max-width: 55ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 12px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Infra Description</span>
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['infraDescription'] ? 'has-active-filter' : ''}" data-filter-col="infraDescription" title="Filter Infra Description">&#9660;</button>
             </div>
           </th>
-          <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
+          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Type</span>
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['type'] ? 'has-active-filter' : ''}" data-filter-col="type" title="Filter Type">&#9660;</button>
             </div>
           </th>
-          <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
+          <th style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Status</span>
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['status'] ? 'has-active-filter' : ''}" data-filter-col="status" title="Filter Status">&#9660;</button>
@@ -46828,13 +46822,12 @@ function applyFiltersAndRender() {
           const safeId = String(rowId).replace(/'/g, "\\'");
           return `
             <tr data-row-id="${rowId}" style="border-bottom: 1px solid #e2e8f0;">
-              <td style="width: 30ch; min-width: 30ch; max-width: 30ch; text-align: left !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b;" title="${iCode.replace(/"/g, '&quot;')}">
-                <a href="#" class="req-link td-link-blue" onclick="openViewGbpaProductInfraCard('${safeId}'); return false;" style="color: #0454e4; text-decoration: underline; text-decoration-color: #0454e4; text-underline-offset: 3px; font-weight: 600; cursor: pointer;">${iCode}</a>
+              <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b;" title="${iCat.replace(/"/g, '&quot;')}">
+                <a href="#" class="req-link td-link-blue" onclick="openViewGbpaProductInfraCard('${safeId}'); return false;" style="color: #0454e4; text-decoration: underline; text-decoration-color: #0454e4; text-underline-offset: 3px; font-weight: 600; cursor: pointer;">${iCat}</a>
               </td>
-              <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: left !important; padding: 10px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b;" title="${iCat.replace(/"/g, '&quot;')}">${iCat}</td>
-              <td style="width: 50ch; min-width: 50ch; max-width: 50ch; text-align: left !important; padding: 10px 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b;" title="${iDesc.replace(/"/g, '&quot;')}">${iDesc}</td>
-              <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 6px; white-space: nowrap; color: #1e293b;">${iType}</td>
-              <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 6px; white-space: nowrap;">
+              <td style="width: 55ch; min-width: 55ch; max-width: 55ch; text-align: left !important; padding: 10px 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b;" title="${iDesc.replace(/"/g, '&quot;')}">${iDesc}</td>
+              <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 6px; white-space: nowrap; color: #1e293b;">${iType}</td>
+              <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; padding: 10px 6px; white-space: nowrap;">
                 <span class="status-badge ${isInactive ? 'status-inactive' : 'status-active'}">${iStatus}</span>
               </td>
             </tr>
@@ -57793,7 +57786,12 @@ function setProjectFormReadOnly(isReadOnly, isEditMode = false) {
 }
 
 window.handleProjectClick = async function(projectId, projectType) {
-  let proj = indusProjectsData.find(p => String(p.id) === String(projectId) || p.projectType === projectType);
+  let proj = null;
+  if (projectId !== undefined && projectId !== null && String(projectId).trim() !== '') {
+    proj = indusProjectsData.find(p => String(p.id || p.project_type_id) === String(projectId)) || null;
+  } else if (projectType) {
+    proj = indusProjectsData.find(p => p.projectType === projectType) || null;
+  }
   if (!proj && typeof NexusApi !== 'undefined' && NexusApi.indusProjects && projectId) {
     try {
       const res = await NexusApi.indusProjects.getById(projectId);
@@ -57896,8 +57894,7 @@ window.handleProjectCardEditToggle = async function(e) {
 
   try {
     const targetId = currentViewedProjectId || window.currentViewedProjectId || document.getElementById('hdnProjectDetailId')?.value;
-    let proj = indusProjectsData.find(p => String(p.id) === String(targetId));
-    if (!proj && indusProjectsData.length > 0) proj = indusProjectsData[0];
+    let proj = indusProjectsData.find(p => String(p.id || p.project_type_id) === String(targetId)) || null;
     const imgIcon = document.getElementById('imgProjectCardEditIcon');
 
     if (!isProjectFormEditing) {
@@ -61746,15 +61743,24 @@ window.openSiteContactModal = async function() {
   siteCurrentContactsList = [];
 
   const activeSiteId = currentViewedSiteId || window.currentViewedSiteId;
+  let activeSiteName = document.getElementById('inpSiteName')?.value?.trim() || '';
 
   // Populate from current viewed site synchronously first
   if (activeSiteId) {
     const cachedSite = indusSiteData.find(s => String(s.id) === String(activeSiteId) || String(s.site_id) === String(activeSiteId) || s.site_code === activeSiteId || s.siteId === activeSiteId);
-    if (cachedSite && cachedSite.contacts && cachedSite.contacts.length > 0) {
-      siteCurrentContactsList = [...cachedSite.contacts];
+    if (cachedSite) {
+      if (!activeSiteName) activeSiteName = cachedSite.site_name || cachedSite.siteName || '';
+      if (cachedSite.contacts && cachedSite.contacts.length > 0) {
+        siteCurrentContactsList = [...cachedSite.contacts];
+      }
     }
   } else {
     siteCurrentContactsList = [...draftSiteContacts];
+  }
+
+  const lblSiteContactTitle = document.getElementById('lblSiteContactCardTitle');
+  if (lblSiteContactTitle) {
+    lblSiteContactTitle.innerText = activeSiteName || 'Site Contact Details';
   }
 
   // Hide other cards and open Site Contact Details Table Popup

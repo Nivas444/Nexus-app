@@ -154,10 +154,16 @@ class IndusProjectService:
 
     def create_project(self, payload: IndusProjectCreate) -> IndusProjectResponse:
         p_type = (payload.project_type or payload.projectType or "").strip()
+        sub_type = (payload.sub_project_type or payload.subProjectType or "").strip()
         if not p_type:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Project Type is required."
+            )
+        if self.repo.get_by_type_and_subtype(p_type, sub_type):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Project Type '{p_type}' with Sub-Project Type '{sub_type}' already exists."
             )
         db_obj = self.repo.create(payload)
         return _format_project_response(db_obj)
@@ -168,6 +174,13 @@ class IndusProjectService:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Project record with ID {project_type_id} not found."
+            )
+        p_type = (payload.project_type or payload.projectType or db_obj.project_type or "").strip()
+        sub_type = (payload.sub_project_type if payload.sub_project_type is not None else (payload.subProjectType if payload.subProjectType is not None else (db_obj.sub_project_type or ""))).strip()
+        if self.repo.get_by_type_and_subtype(p_type, sub_type, exclude_id=project_type_id):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Project Type '{p_type}' with Sub-Project Type '{sub_type}' already exists."
             )
         updated_obj = self.repo.update(db_obj, payload)
         return _format_project_response(updated_obj)

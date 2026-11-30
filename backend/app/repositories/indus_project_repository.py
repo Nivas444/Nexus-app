@@ -2,7 +2,7 @@ from typing import Optional, List, Tuple, Any, Union
 import math
 from decimal import Decimal
 from sqlalchemy.orm import Session
-from sqlalchemy import or_, and_, desc, asc
+from sqlalchemy import or_, and_, desc, asc, func
 
 from app.models.indus_project import (
     IndusCustomerProjectType,
@@ -157,6 +157,24 @@ class IndusProjectRepository:
         return self.db.query(IndusCustomerProjectType).filter(
             IndusCustomerProjectType.project_type_id == project_type_id
         ).first()
+
+    def get_by_type_and_subtype(
+        self,
+        project_type: str,
+        sub_project_type: str,
+        exclude_id: Optional[int] = None
+    ) -> Optional[IndusCustomerProjectType]:
+        p_norm = (project_type or "").strip().lower()
+        sub_norm = (sub_project_type or "").strip().lower()
+        if not p_norm:
+            return None
+        query = self.db.query(IndusCustomerProjectType).filter(
+            func.lower(func.trim(IndusCustomerProjectType.project_type)) == p_norm,
+            func.lower(func.trim(func.coalesce(IndusCustomerProjectType.sub_project_type, ""))) == sub_norm,
+        )
+        if exclude_id is not None:
+            query = query.filter(IndusCustomerProjectType.project_type_id != exclude_id)
+        return query.first()
 
     def create(self, obj_in: IndusProjectCreate) -> IndusCustomerProjectType:
         try:

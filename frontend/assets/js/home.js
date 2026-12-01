@@ -13133,17 +13133,21 @@ function renderApp() {
           </div>
         `;
       } else if (currentProjectsView === 'details' || currentProjectsView === 'project_expenses' || currentProjectsView === 'project_material' || currentProjectsView === 'project_infra' || currentProjectsView === 'project_dpr' || currentProjectsView === 'project_boq' || currentProjectsView === 'project_approvals' || currentProjectsView === 'project_service_vendor') {
-        const activeRow = window.activePmProjectRow ||
-          (typeof pmStatusDataStore !== 'undefined' ? pmStatusDataStore.find(r => String(r.id) === String(selectedProjectId)) : null) ||
-          (typeof projectsMainData !== 'undefined' ? projectsMainData.find(r => String(r.id) === String(selectedProjectId)) : null) ||
-          (typeof commercialWorklistData !== 'undefined' ? commercialWorklistData.find(r => String(r.id) === String(selectedProjectId)) : null) || {};
+        const matchedSelectedRow =
+          (selectedProjectId && typeof commercialWorklistData !== 'undefined' ? commercialWorklistData.find(r => String(r.id) === String(selectedProjectId)) : null) ||
+          (selectedProjectId && typeof pmStatusDataStore !== 'undefined' ? pmStatusDataStore.find(r => String(r.id) === String(selectedProjectId)) : null) ||
+          (selectedProjectId && typeof projectsMainData !== 'undefined' ? projectsMainData.find(r => String(r.id) === String(selectedProjectId)) : null);
+        const activeRow = matchedSelectedRow || window.activePmProjectRow || {};
+        if (matchedSelectedRow) {
+          window.activePmProjectRow = matchedSelectedRow;
+        }
 
-        const pProjId = activeRow.projectId || 'PRJ-2026-001';
-        const pProjType = activeRow.projectType || 'Run project';
-        const pSubProjType = activeRow.subProjectType || 'Civil';
-        const pPo = activeRow.poNo || '4500128934';
-        const sId = activeRow.siteId || 'IN-123456';
-        const sName = activeRow.siteName || 'Guindy Hub';
+        const pProjId = activeRow.projectId || '';
+        const pProjType = activeRow.projectType || '';
+        const pSubProjType = activeRow.subProjectType || '';
+        const pPo = activeRow.poNo || '';
+        const sId = activeRow.siteId || '';
+        const sName = activeRow.siteName || '';
 
         const projStr = `${pProjId} / ${pProjType} / ${pSubProjType}`;
         const poCategory = (activeRow.poType === 'Capex') ? '0-Capex' : '0-Opex';
@@ -17440,8 +17444,10 @@ window.openPoCapexFilterDropdown = function(colKey, event) {
   }
 
   dropdown.dataset.filterContext = 'poCapex';
+  dropdown.style.position = 'fixed';
+  dropdown.style.zIndex = '100050';
   dropdown.style.display = 'flex';
-  dropdown.style.top = `${rect.bottom + window.scrollY + 6}px`;
+  dropdown.style.top = `${rect.bottom + 6}px`;
   dropdown.style.left = `${Math.max(12, leftPos)}px`;
   if (searchInput) searchInput.focus();
 };
@@ -19707,6 +19713,13 @@ window.openProjectDetailPage = function(projId, customerName) {
   currentProjectsView = 'details';
   selectedProjectId = projId || 'proj-1';
   selectedProjectCustomer = customerName || 'Indus';
+  const resolvedProjRow =
+    (typeof commercialWorklistData !== 'undefined' ? commercialWorklistData.find(r => String(r.id) === String(selectedProjectId)) : null) ||
+    (typeof currentDataset !== 'undefined' ? currentDataset.find(r => String(r.id) === String(selectedProjectId)) : null) ||
+    (typeof pmStatusDataStore !== 'undefined' ? pmStatusDataStore.find(r => String(r.id) === String(selectedProjectId)) : null) ||
+    (typeof projectsMainData !== 'undefined' ? projectsMainData.find(r => String(r.id) === String(selectedProjectId)) : null) ||
+    null;
+  window.activePmProjectRow = resolvedProjRow;
   currentProjectDetailTab = ''; // Landing page is empty until user clicks Expenses or other button
   activeColumnFilters = {};
   updateURL();

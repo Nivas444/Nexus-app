@@ -5566,7 +5566,7 @@
 
         <!-- PO Capex Modal Tab (PO No - Revision No (Capex)) -->
         <div class="side-form-card project-info-modal-card" id="poCapexModal"
-          style="display: none; width: 1240px; max-width: 96vw;">
+          style="display: none; width: 1340px; max-width: 97vw;">
           <!-- Header Ribbon: Slanted Green Title Badge, Summation Total on Left & Red Close Button on Right -->
           <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
             <div style="display: flex; align-items: center; gap: 16px; height: 100%;">
@@ -5575,7 +5575,7 @@
                 PO No - Revision No (Capex)</div>
               <div style="display: flex; align-items: center; gap: 8px;">
                 <img src="icons/summation.svg" alt="Summation" style="width: 24px; height: 24px; display: block; object-fit: contain;">
-                <span id="lblPoCapexTotalAmount" style="color: #0454e4; font-weight: 700; font-size: 1.15rem; font-family: inherit; line-height: 1;">2,21,000.00</span>
+                <span id="lblPoCapexTotalAmount" style="color: #0454e4; font-weight: 700; font-size: 1.15rem; font-family: inherit; line-height: 1;">0.00</span>
               </div>
             </div>
             <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center;">
@@ -5586,7 +5586,7 @@
           <div style="height: 14px;"></div>
 
           <!-- Table Container with Centered Headers and Exact Content Alignments/Widths -->
-          <div class="contact-table-wrap" style="padding: 0 28px 24px; overflow-x: auto;">
+          <div class="contact-table-wrap" style="padding: 0 24px 24px; overflow-x: auto;">
             <table class="projects-custom-table" id="tblPoCapexItems" style="width: 100%; border-collapse: collapse;">
               <thead>
                 <tr style="background-color: #8c9399;">
@@ -5594,11 +5594,23 @@
                     style="text-align: center; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 10px 8px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap;">
                     Line No</th>
                   <th
-                    style="text-align: center; width: 30ch; min-width: 30ch; max-width: 30ch; padding: 10px 8px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap;">
-                    Item Code</th>
+                    style="text-align: center; width: 22ch; min-width: 22ch; max-width: 22ch; padding: 10px 8px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap;">
+                    <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: center; gap: 6px;">
+                      <span>Item Code</span>
+                      <button type="button" class="th-filter-btn" id="btnPoCapexFilterItemCode" onclick="openPoCapexFilterDropdown('itemCode', event)" aria-label="Filter Item Code" title="Filter Item Code" style="background: none; border: none; cursor: pointer; padding: 2px; display: inline-flex; align-items: center;">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="color: #ffffff;"><path d="M3 4h18l-7 8v6l-4 2v-8L3 4z"/></svg>
+                      </button>
+                    </div>
+                  </th>
                   <th
-                    style="text-align: center; min-width: 35ch; padding: 10px 12px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap;">
-                    Item Description</th>
+                    style="text-align: center; min-width: 30ch; padding: 10px 12px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap;">
+                    <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: center; gap: 6px;">
+                      <span>Item Description</span>
+                      <button type="button" class="th-filter-btn" id="btnPoCapexFilterDescription" onclick="openPoCapexFilterDropdown('description', event)" aria-label="Filter Description" title="Filter Description" style="background: none; border: none; cursor: pointer; padding: 2px; display: inline-flex; align-items: center;">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="color: #ffffff;"><path d="M3 4h18l-7 8v6l-4 2v-8L3 4z"/></svg>
+                      </button>
+                    </div>
+                  </th>
                   <th
                     style="text-align: center; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 10px 8px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap;">
                     Uom</th>
@@ -5613,74 +5625,7 @@
                     Amount</th>
                 </tr>
               </thead>
-              <tbody id="tblPoCapexBody">
-                <tr style="border-bottom: 1px solid #e2e8f0;">
-                  <td
-                    style="text-align: center; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">
-                    10</td>
-                  <td
-                    style="text-align: left; width: 30ch; min-width: 30ch; max-width: 30ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">
-                    ITEM-DG-001</td>
-                  <td style="text-align: left; min-width: 35ch; padding: 12px 12px; color: #334155; font-size: 0.9rem;">
-                    Diesel Generator Set 15kVA Silent Type</td>
-                  <td
-                    style="text-align: right; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">
-                    NOS</td>
-                  <td
-                    style="text-align: right; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">
-                    1.00</td>
-                  <td
-                    style="text-align: right; width: 15ch; min-width: 15ch; max-width: 15ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">
-                    1,50,000.00</td>
-                  <td
-                    style="text-align: right; width: 15ch; min-width: 15ch; max-width: 15ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">
-                    1,50,000.00</td>
-                </tr>
-                <tr style="border-bottom: 1px solid #e2e8f0;">
-                  <td
-                    style="text-align: center; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">
-                    20</td>
-                  <td
-                    style="text-align: left; width: 30ch; min-width: 30ch; max-width: 30ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">
-                    ITEM-CBL-402</td>
-                  <td style="text-align: left; min-width: 35ch; padding: 12px 12px; color: #334155; font-size: 0.9rem;">
-                    4 Core 16 sq mm Armoured Copper Cable</td>
-                  <td
-                    style="text-align: right; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">
-                    MTR</td>
-                  <td
-                    style="text-align: right; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">
-                    120.00</td>
-                  <td
-                    style="text-align: right; width: 15ch; min-width: 15ch; max-width: 15ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">
-                    450.00</td>
-                  <td
-                    style="text-align: right; width: 15ch; min-width: 15ch; max-width: 15ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">
-                    54,000.00</td>
-                </tr>
-                <tr style="border-bottom: 1px solid #e2e8f0;">
-                  <td
-                    style="text-align: center; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">
-                    30</td>
-                  <td
-                    style="text-align: left; width: 30ch; min-width: 30ch; max-width: 30ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">
-                    ITEM-EAR-105</td>
-                  <td style="text-align: left; min-width: 35ch; padding: 12px 12px; color: #334155; font-size: 0.9rem;">
-                    Chemical Earthing Electrode with Compound</td>
-                  <td
-                    style="text-align: right; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">
-                    SET</td>
-                  <td
-                    style="text-align: right; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">
-                    2.00</td>
-                  <td
-                    style="text-align: right; width: 15ch; min-width: 15ch; max-width: 15ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">
-                    8,500.00</td>
-                  <td
-                    style="text-align: right; width: 15ch; min-width: 15ch; max-width: 15ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">
-                    17,000.00</td>
-                </tr>
-              </tbody>
+              <tbody id="tblPoCapexBody"></tbody>
             </table>
           </div>
         </div>
@@ -17559,12 +17504,12 @@
     </div>
   </div>
 
-  <script src="assets/js/api.js?v=20261201_01"></script>
+  <script src="assets/js/api.js?v=20261201_02"></script>
   <script src="assets/js/module-loader.js?v=20261130_01"></script>
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
-  <script src="assets/js/components/excel-filters.js?v=20261012_01"></script>
-  <script src="assets/js/home.js?v=20261201_05"></script>
+  <script src="assets/js/components/excel-filters.js?v=20261201_01"></script>
+  <script src="assets/js/home.js?v=20261201_07"></script>
 </body>
 
 </html>

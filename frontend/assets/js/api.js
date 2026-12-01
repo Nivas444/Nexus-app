@@ -309,8 +309,14 @@
     }
   }
 
+  let _loaderHideTimer = null;
+
   function _beginGlobalLoader(label = 'Processing...', immediate = true) {
     _loaderCount += 1;
+    if (_loaderHideTimer) {
+      clearTimeout(_loaderHideTimer);
+      _loaderHideTimer = null;
+    }
     const showNow = () => {
       if (_loaderCount <= 0) return;
       const overlay = _ensureGlobalLoaderDom();
@@ -333,7 +339,7 @@
       _loaderDelayTimer = setTimeout(() => {
         _loaderDelayTimer = null;
         showNow();
-      }, 180);
+      }, 450);
     }
   }
 
@@ -344,8 +350,17 @@
         clearTimeout(_loaderDelayTimer);
         _loaderDelayTimer = null;
       }
-      const overlay = (typeof document !== 'undefined') ? document.getElementById('nexusGlobalLoaderOverlay') : null;
-      if (overlay) overlay.classList.remove('active');
+      if (_loaderHideTimer) {
+        clearTimeout(_loaderHideTimer);
+      }
+      // Debounce hide slightly so sequential requests never flicker the spinner off/on
+      _loaderHideTimer = setTimeout(() => {
+        _loaderHideTimer = null;
+        if (_loaderCount === 0) {
+          const overlay = (typeof document !== 'undefined') ? document.getElementById('nexusGlobalLoaderOverlay') : null;
+          if (overlay) overlay.classList.remove('active');
+        }
+      }, 250);
     }
   }
 
@@ -358,6 +373,10 @@
         if (_loaderDelayTimer) {
           clearTimeout(_loaderDelayTimer);
           _loaderDelayTimer = null;
+        }
+        if (_loaderHideTimer) {
+          clearTimeout(_loaderHideTimer);
+          _loaderHideTimer = null;
         }
         const overlay = (typeof document !== 'undefined') ? document.getElementById('nexusGlobalLoaderOverlay') : null;
         if (overlay) overlay.classList.remove('active');
@@ -386,10 +405,11 @@
 
       const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
       const isMutation = method !== 'GET';
+      // Only auto-show the global spinner on mutations or explicit forceLoader calls;
+      // background GET refreshes load silently without flickering the full-screen loader.
       const useLoader = !_shouldSkipGlobalLoader(urlStr, init) && (
         isMutation ||
-        Boolean(init && init.forceLoader) ||
-        !_hasVisiblePageData()
+        Boolean(init && init.forceLoader)
       );
       if (useLoader) {
         _beginGlobalLoader(_getLoaderLabelForMethod(method), isMutation);

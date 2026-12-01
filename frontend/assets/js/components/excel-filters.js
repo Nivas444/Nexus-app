@@ -424,6 +424,15 @@
           showToast('Filter cleared');
           return;
         }
+        if (dropdown.dataset.filterContext === 'poCapex') {
+          if (window.currentPoCapexFilterCol) {
+            delete window.activePoCapexFilters[window.currentPoCapexFilterCol];
+            if (typeof renderPoCapexTable === 'function') renderPoCapexTable();
+          }
+          closeExcelFilter();
+          showToast('Filter cleared');
+          return;
+        }
         if (dropdown.dataset.filterContext === 'pmMaterialDetail') {
           if (window.currentPmMaterialDetailFilterCol) {
             delete window.activePmMaterialDetailFilters[window.currentPmMaterialDetailFilterCol];
@@ -783,6 +792,23 @@
           return;
         }
   
+        if (dropdown.dataset.filterContext === 'poCapex') {
+          if (!window.currentPoCapexFilterCol) return;
+          const checkedItems = Array.from(document.querySelectorAll('.excel-filter-dynamic-item input[type="checkbox"]:checked'))
+            .map(chk => chk.value);
+          const allItems = Array.from(document.querySelectorAll('.excel-filter-dynamic-item input[type="checkbox"]'))
+            .map(chk => chk.value);
+          if (checkedItems.length === allItems.length) {
+            delete window.activePoCapexFilters[window.currentPoCapexFilterCol];
+          } else {
+            window.activePoCapexFilters[window.currentPoCapexFilterCol] = new Set(checkedItems);
+          }
+          if (typeof renderPoCapexTable === 'function') renderPoCapexTable();
+          closeExcelFilter();
+          showToast('Filter applied');
+          return;
+        }
+
         if (dropdown.dataset.filterContext === 'pmMaterialDetail') {
           if (!window.currentPmMaterialDetailFilterCol) return;
           const checkedItems = Array.from(document.querySelectorAll('.excel-filter-dynamic-item input[type="checkbox"]:checked'))

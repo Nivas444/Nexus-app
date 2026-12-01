@@ -17301,11 +17301,9 @@ window.savePmNewCamMaterial = function() {
   closePmAddCamMaterialsModal();
 };
 
-let poCapexItemsData = [
-  { lineNo: '10', itemCode: 'ITEM-DG-001', description: 'Diesel Generator Set 15kVA Silent Type', uom: 'NOS', qty: 1.00, rate: 150000.00, amount: 150000.00, gst: 27000.00, total: 177000.00 },
-  { lineNo: '20', itemCode: 'ITEM-CBL-402', description: '4 Core 16 sq mm Armoured Copper Cable', uom: 'MTR', qty: 120.00, rate: 450.00, amount: 54000.00, gst: 9720.00, total: 63720.00 },
-  { lineNo: '30', itemCode: 'ITEM-EAR-105', description: 'Chemical Earthing Electrode with Compound', uom: 'SET', qty: 2.00, rate: 8500.00, amount: 17000.00, gst: 3060.00, total: 20060.00 }
-];
+let poCapexItemsData = [];
+window.activePoCapexFilters = {};
+window.currentPoCapexFilterCol = null;
 
 window.updatePoCapexTotalAmount = function() {
   const tbody = document.getElementById('tblPoCapexBody');
@@ -17324,9 +17322,6 @@ window.updatePoCapexTotalAmount = function() {
       }
     });
   }
-  if (sum === 0 && poCapexItemsData && poCapexItemsData.length > 0) {
-    sum = poCapexItemsData.reduce((acc, it) => acc + (parseFloat(it.amount) || 0), 0);
-  }
 
   const lblTotal = document.getElementById('lblPoCapexTotalAmount');
   if (lblTotal) {
@@ -17338,11 +17333,36 @@ window.updatePoCapexTotalAmount = function() {
 window.renderPoCapexTable = function() {
   const tbody = document.getElementById('tblPoCapexBody');
   if (!tbody) return;
-  tbody.innerHTML = poCapexItemsData.map(item => `
+
+  const filters = window.activePoCapexFilters || {};
+  const filtered = (poCapexItemsData || []).filter(item => {
+    for (const [colKey, allowedSet] of Object.entries(filters)) {
+      const cellVal = String(item[colKey] !== undefined && item[colKey] !== null ? item[colKey] : '');
+      if (!allowedSet.has(cellVal)) return false;
+    }
+    return true;
+  });
+
+  // Update active filter indicator on header filter buttons
+  const btnItemCode = document.getElementById('btnPoCapexFilterItemCode');
+  if (btnItemCode) btnItemCode.classList.toggle('has-active-filter', Boolean(filters.itemCode));
+  const btnDesc = document.getElementById('btnPoCapexFilterDescription');
+  if (btnDesc) btnDesc.classList.toggle('has-active-filter', Boolean(filters.description));
+
+  if (filtered.length === 0) {
+    const emptyMsg = (poCapexItemsData && poCapexItemsData.length > 0)
+      ? 'No PO line items match the filter criteria.'
+      : 'No PO line items found for this PO.';
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; padding: 32px; color: #64748b; font-size: 0.92rem;">${emptyMsg}</td></tr>`;
+    updatePoCapexTotalAmount();
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(item => `
     <tr style="border-bottom: 1px solid #e2e8f0;">
       <td style="text-align: center; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">${item.lineNo}</td>
-      <td style="text-align: left; width: 30ch; min-width: 30ch; max-width: 30ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">${item.itemCode}</td>
-      <td style="text-align: left; min-width: 35ch; padding: 12px 12px; color: #334155; font-size: 0.9rem;">${item.description}</td>
+      <td style="text-align: left; width: 22ch; min-width: 22ch; max-width: 22ch; padding: 12px 8px; color: #334155; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${item.itemCode}</td>
+      <td style="text-align: left; min-width: 30ch; padding: 12px 12px; color: #334155; font-size: 0.9rem;">${item.description}</td>
       <td style="text-align: right; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">${item.uom}</td>
       <td style="text-align: right; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">${typeof item.qty === 'number' ? item.qty.toFixed(2) : item.qty}</td>
       <td style="text-align: right; width: 15ch; min-width: 15ch; max-width: 15ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">${(typeof formatIndianCurrency === 'function') ? formatIndianCurrency(item.rate) : Number(item.rate).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
@@ -17350,6 +17370,52 @@ window.renderPoCapexTable = function() {
     </tr>
   `).join('');
   updatePoCapexTotalAmount();
+};
+
+window.openPoCapexFilterDropdown = function(colKey, event) {
+  if (event) event.stopPropagation();
+  const dropdown = document.getElementById('excelFilterDropdown');
+  const chkList = document.getElementById('excelFilterCheckboxList');
+  const chkSelectAll = document.getElementById('chkExcelSelectAll');
+  const searchInput = document.getElementById('excelFilterSearchInput');
+  if (!dropdown || !chkList) return;
+
+  window.currentPoCapexFilterCol = colKey;
+  if (searchInput) searchInput.value = '';
+
+  const uniqueValues = Array.from(new Set((poCapexItemsData || []).map(r => String(r[colKey] !== undefined && r[colKey] !== null ? r[colKey] : ''))))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+  const activeSet = (window.activePoCapexFilters || {})[colKey];
+  chkList.innerHTML = uniqueValues.map(val => {
+    const isChecked = activeSet ? activeSet.has(val) : true;
+    const displayLabel = val === '' ? '(Blanks)' : val;
+    const safeVal = val.replace(/"/g, '&quot;');
+    return `
+      <label class="excel-checkbox-item excel-filter-dynamic-item" data-val="${safeVal}">
+        <input type="checkbox" value="${safeVal}" ${isChecked ? 'checked' : ''}>
+        <span class="chk-label">${displayLabel}</span>
+      </label>
+    `;
+  }).join('');
+
+  if (chkSelectAll) {
+    chkSelectAll.checked = !activeSet || activeSet.size === uniqueValues.length;
+  }
+
+  const targetBtn = event ? event.currentTarget : null;
+  const rect = targetBtn ? targetBtn.getBoundingClientRect() : { left: 200, bottom: 200 };
+  const dropdownWidth = 280;
+  let leftPos = rect.left;
+  if (leftPos + dropdownWidth > window.innerWidth - 16) {
+    leftPos = window.innerWidth - dropdownWidth - 16;
+  }
+
+  dropdown.dataset.filterContext = 'poCapex';
+  dropdown.style.display = 'flex';
+  dropdown.style.top = `${rect.bottom + window.scrollY + 6}px`;
+  dropdown.style.left = `${Math.max(12, leftPos)}px`;
+  if (searchInput) searchInput.focus();
 };
 
 window.openPoCapexModal = async function(titleText) {
@@ -17377,6 +17443,11 @@ window.openPoCapexModal = async function(titleText) {
     const catLabel = poType === 'Capex' ? '0-Capex' : '0-Opex';
     titleBadge.textContent = `${poNo} / ( ${catLabel} )`;
   }
+
+  // Clear previous/static rows immediately before loading this PO's real records
+  poCapexItemsData = [];
+  window.activePoCapexFilters = {};
+  renderPoCapexTable();
 
   const modal = document.getElementById('poCapexModal');
   if (modal) {
@@ -17407,7 +17478,7 @@ window.openPoCapexModal = async function(titleText) {
         });
       }
     } catch (err) {
-      console.warn('Could not load PO details from DB for modal, retaining fallback:', err);
+      console.warn('Could not load PO details from DB for modal:', err);
     }
   }
 
@@ -23039,13 +23110,13 @@ function renderProjectsTableHead() {
   }
 
   const cols = [
+    { key: 'siteName', label: 'Site Name', width: '30ch' },
     { key: 'customer', label: 'Customer', width: '25ch' },
     { key: 'projectId', label: 'Project ID', width: '20ch' },
     { key: 'poNo', label: 'PO No', width: '10ch' },
     { key: 'poAgeing', label: 'PO Ageing' },
     { key: 'poStatus', label: 'PO Status' },
     { key: 'siteId', label: 'Site ID', width: '12ch' },
-    { key: 'siteName', label: 'Site Name', width: '30ch' },
     { key: 'projectType', label: 'Project Type' },
     { key: 'subProjectType', label: 'Sub-Project Type', width: '30ch' },
     { key: 'projectStatus', label: 'Project Status' },
@@ -47882,30 +47953,34 @@ function applyFiltersAndRender() {
         </tr>
       `).join('');
     } else {
-      tbody.innerHTML = filteredDataset.map(row => `
+      tbody.innerHTML = filteredDataset.map(row => {
+        const safeCust = String(row.customer || '').replace(/'/g, "\\'");
+        const safeId = String(row.id || '').replace(/'/g, "\\'");
+        return `
         <tr class="projects-data-row" data-row-id="${row.id}">
-          <td style="width: 25ch; min-width: 25ch; max-width: 25ch;">
-            ${row.customer === 'Indus' ? `
-              <a href="#" class="td-link-blue" onclick="openProjectDetailPage('${row.id}', '${row.customer}'); return false;" style="color: #2563eb; font-weight: 500; text-decoration: underline;">${row.customer || ''}</a>
-            ` : `
-              <span style="color: #1e293b; font-weight: 400;">${row.customer || ''}</span>
-            `}
+          <td style="width: 30ch; min-width: 30ch; max-width: 30ch; text-align: left !important; padding: 10px 12px;">
+            ${row.siteName ? `
+              <a href="#" class="td-link-blue" onclick="openProjectDetailPage('${safeId}', '${safeCust}'); return false;" style="color: #2563eb; font-weight: 500; text-decoration: underline;">${row.siteName}</a>
+            ` : ''}
           </td>
-          <td style="width: 20ch; min-width: 20ch; max-width: 20ch; line-height: 1.3;">${row.projectId || ''}</td>
+          <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: center !important; padding: 10px 12px;">
+            <span style="color: #1e293b; font-weight: 400;">${row.customer || ''}</span>
+          </td>
+          <td style="width: 20ch; min-width: 20ch; max-width: 20ch; line-height: 1.3; text-align: left !important; padding: 10px 12px;">${row.projectId || ''}</td>
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch;">${row.poNo || ''}</td>
           <td>${row.poAgeing || ''}</td>
           <td>${row.poStatus || ''}</td>
           <td style="width: 12ch; min-width: 12ch; max-width: 12ch;">${row.siteId || ''}</td>
-          <td style="width: 30ch; min-width: 30ch; max-width: 30ch;">${row.siteName || ''}</td>
           <td>${row.projectType || ''}</td>
-          <td style="width: 30ch; min-width: 30ch; max-width: 30ch;">${row.subProjectType || ''}</td>
+          <td style="width: 30ch; min-width: 30ch; max-width: 30ch; text-align: left !important; padding: 10px 12px;">${row.subProjectType || ''}</td>
           <td>${row.projectStatus || ''}</td>
           <td style="width: 35ch; min-width: 35ch; max-width: 35ch;">${row.task || ''}</td>
           <td style="width: 30ch; min-width: 30ch; max-width: 30ch;">${row.pendingWith || ''}</td>
           <td style="width: 30ch; min-width: 30ch; max-width: 30ch;">${row.supportRequired || ''}</td>
           <td style="width: 30ch; min-width: 30ch; max-width: 30ch;">${row.pendingWith2 || ''}</td>
         </tr>
-      `).join('');
+      `;
+      }).join('');
     }
   } else if (currentModule === 'inventory') {
     if (currentInventoryView === 'stock_price' || currentInventoryView === 'stock_ledger') {
@@ -63109,13 +63184,36 @@ function getCanonicalBulkUploadTabKey(pageName) {
   return p.replace(/\s+/g, '_');
 }
 
+function pruneBulkUploadHistory(maxPerTab = 10) {
+  if (!Array.isArray(bulkUploadHistoryData)) {
+    bulkUploadHistoryData = [];
+    return bulkUploadHistoryData;
+  }
+  const countsByTab = {};
+  const pruned = [];
+  for (const entry of bulkUploadHistoryData) {
+    if (!entry || typeof entry !== 'object') continue;
+    const key = entry.tabKey || getCanonicalBulkUploadTabKey(entry.page);
+    countsByTab[key] = (countsByTab[key] || 0) + 1;
+    if (countsByTab[key] <= maxPerTab) {
+      pruned.push(entry);
+    }
+  }
+  bulkUploadHistoryData = pruned;
+  try {
+    localStorage.setItem('nexus_bulk_upload_history', JSON.stringify(bulkUploadHistoryData));
+  } catch (e) {}
+  return bulkUploadHistoryData;
+}
+
 function getBulkUploadHistoryForCurrentTab() {
+  pruneBulkUploadHistory(10);
   const targetKey = getCanonicalBulkUploadTabKey(currentBulkUploadPageName || getCurrentBulkPageLabel());
   if (!Array.isArray(bulkUploadHistoryData)) return [];
   return bulkUploadHistoryData.filter(r => {
     const recKey = r.tabKey || getCanonicalBulkUploadTabKey(r.page);
     return recKey === targetKey;
-  });
+  }).slice(0, 10);
 }
 
 function renderBulkUploadTable() {
@@ -63854,17 +63952,13 @@ window.handleBulkCsvFileSelected = async function(input) {
 
     const persistBulkHistory = () => {
       try {
-        if (!Array.isArray(bulkUploadHistoryData)) bulkUploadHistoryData = [];
-        if (bulkUploadHistoryData.length > 50) {
-          bulkUploadHistoryData = bulkUploadHistoryData.slice(0, 50);
+        if (typeof pruneBulkUploadHistory === 'function') {
+          pruneBulkUploadHistory(10);
+          return;
         }
+        if (!Array.isArray(bulkUploadHistoryData)) bulkUploadHistoryData = [];
         localStorage.setItem('nexus_bulk_upload_history', JSON.stringify(bulkUploadHistoryData));
-      } catch (e) {
-        try {
-          const compact = (bulkUploadHistoryData || []).slice(0, 20);
-          localStorage.setItem('nexus_bulk_upload_history', JSON.stringify(compact));
-        } catch (e2) {}
-      }
+      } catch (e) {}
     };
 
     const now = new Date();

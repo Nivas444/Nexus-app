@@ -63871,6 +63871,9 @@ window.handleBulkCsvFileSelected = async function(input) {
         bulkLoaderTimer = null;
       }
       if (loaderOverlay) loaderOverlay.style.display = 'none';
+      if (typeof window.NexusLoader !== 'undefined' && typeof window.NexusLoader.forceHide === 'function') {
+        window.NexusLoader.forceHide();
+      }
       if (triggerBtn) {
         triggerBtn.style.pointerEvents = 'auto';
         triggerBtn.style.opacity = '1';
@@ -63881,8 +63884,17 @@ window.handleBulkCsvFileSelected = async function(input) {
 
     const persistBulkHistory = () => {
       try {
+        if (!Array.isArray(bulkUploadHistoryData)) bulkUploadHistoryData = [];
+        if (bulkUploadHistoryData.length > 50) {
+          bulkUploadHistoryData = bulkUploadHistoryData.slice(0, 50);
+        }
         localStorage.setItem('nexus_bulk_upload_history', JSON.stringify(bulkUploadHistoryData));
-      } catch (e) {}
+      } catch (e) {
+        try {
+          const compact = (bulkUploadHistoryData || []).slice(0, 20);
+          localStorage.setItem('nexus_bulk_upload_history', JSON.stringify(compact));
+        } catch (e2) {}
+      }
     };
 
     const now = new Date();
@@ -63894,6 +63906,7 @@ window.handleBulkCsvFileSelected = async function(input) {
     let invalid = 0;
     let uploadStatus = 'Completed';
     let errorDetails = [];
+    let result = null;
 
     try {
       const pageKey = (currentBulkUploadPageName || '').trim().toLowerCase();
@@ -63919,7 +63932,6 @@ window.handleBulkCsvFileSelected = async function(input) {
 
       showToast(`Uploading "${file.name}" for ${currentBulkUploadPageName}...`);
 
-      let result = null;
       if (pageKey.includes('employee') && typeof NexusApi !== 'undefined' && NexusApi.employees) {
         result = await NexusApi.employees.bulkUpload(file);
         clearApiCache();
@@ -64007,8 +64019,10 @@ window.handleBulkCsvFileSelected = async function(input) {
             result = await NexusApi.commercial.uploadProjects(file);
           }
           clearApiCache();
-          if (typeof loadCommercialProjectsFromApi === 'function') {
-            await loadCommercialProjectsFromApi();
+          // Refresh commercial projects in the background ONLY if rows were imported,
+          // so the bulk upload dialog & history table update immediately without blocking.
+          if (result && Number(result.imported_count || 0) > 0 && typeof loadCommercialProjectsFromApi === 'function') {
+            loadCommercialProjectsFromApi().catch(e => console.error('Background project refresh failed:', e));
           }
         }
       } else if (pageKey.includes('receivable') || (isWorklistOrAccounts && typeof currentWorklistView !== 'undefined' && currentWorklistView === 'receivable')) {
@@ -64049,12 +64063,14 @@ window.handleBulkCsvFileSelected = async function(input) {
       uploadStatus = 'Failed';
       const errMsg = err.message || String(err);
 
-      if (err.response && err.response.data && err.response.data.detail) {
-        const d = err.response.data.detail;
-        if (Array.isArray(d)) {
-          errorDetails = d.map(item => typeof item === 'object' ? (item.msg || JSON.stringify(item)) : String(item));
-        } else if (typeof d === 'string') {
-          errorDetails = d.split('; ').map(s => s.trim()).filter(Boolean);
+      const rawDetail = (err.response && err.response.data && err.response.data.detail)
+        || (err.data && err.data.detail)
+        || err.detail;
+      if (rawDetail) {
+        if (Array.isArray(rawDetail)) {
+          errorDetails = rawDetail.map(item => typeof item === 'object' ? (item.msg || JSON.stringify(item)) : String(item));
+        } else if (typeof rawDetail === 'string') {
+          errorDetails = rawDetail.split('; ').map(s => s.trim()).filter(Boolean);
         }
       } else if (errMsg) {
         errorDetails = [errMsg];
@@ -64069,8 +64085,8 @@ window.handleBulkCsvFileSelected = async function(input) {
 
       const failedLog = {
         id: `blk-${Date.now()}`,
-        page: currentBulkUploadPageName,
-        tabKey: getCanonicalBulkUploadTabKey(currentBulkUploadPageName),
+        page: currentBulkUploadPageName || getCurrentBulkPageLabel(),
+        tabKey: getCanonicalBulkUploadTabKey(currentBulkUploadPageName || getCurrentBulkPageLabel()),
         fileName: file.name,
         started: startedStr,
         completed: completedStr,
@@ -64081,10 +64097,18 @@ window.handleBulkCsvFileSelected = async function(input) {
         errors: errorDetails
       };
 
+      if (!Array.isArray(bulkUploadHistoryData)) bulkUploadHistoryData = [];
       bulkUploadHistoryData.unshift(failedLog);
       persistBulkHistory();
       hideBulkUploadLoader();
       closeAddBulkUploadModal();
+      const bulkPanelAfterErr = document.getElementById('bulkUploadSidePanel');
+      const overlayAfterErr = document.getElementById('sideFormOverlay');
+      if (bulkPanelAfterErr) {
+        bulkPanelAfterErr.classList.remove('card-dimmed-blurred');
+        bulkPanelAfterErr.style.display = 'block';
+      }
+      if (overlayAfterErr) overlayAfterErr.style.display = 'flex';
       renderBulkUploadTable();
 
       showToast(`Bulk upload failed: ${errMsg}`);
@@ -64113,11 +64137,19 @@ window.handleBulkCsvFileSelected = async function(input) {
       errorRows: (result && Array.isArray(result.error_rows)) ? result.error_rows : []
     };
 
+    if (!Array.isArray(bulkUploadHistoryData)) bulkUploadHistoryData = [];
     bulkUploadHistoryData.unshift(newLog);
     persistBulkHistory();
     hideBulkUploadLoader();
 
     closeAddBulkUploadModal();
+    const bulkPanelAfterOk = document.getElementById('bulkUploadSidePanel');
+    const overlayAfterOk = document.getElementById('sideFormOverlay');
+    if (bulkPanelAfterOk) {
+      bulkPanelAfterOk.classList.remove('card-dimmed-blurred');
+      bulkPanelAfterOk.style.display = 'block';
+    }
+    if (overlayAfterOk) overlayAfterOk.style.display = 'flex';
     renderBulkUploadTable();
 
     if (invalid > 0 && valid === 0) {

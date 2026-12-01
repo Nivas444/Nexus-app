@@ -1359,98 +1359,34 @@ class CommercialProjectService:
 
 
         try:
-
-
-
-            wb = openpyxl.load_workbook(io.BytesIO(file_content), data_only=True)
-
-
-
+            wb = openpyxl.load_workbook(io.BytesIO(file_content), data_only=True, read_only=True)
         except Exception as e:
-
-
-
             raise HTTPException(
-
-
-
                 status_code=status.HTTP_400_BAD_REQUEST,
-
-
-
                 detail=f"Invalid Excel workbook or corrupted file: {str(e)}"
-
-
-
             )
 
+        try:
+            # Expected sheet: 'New Project & PO' or active
+            sheet = wb["New Project & PO"] if "New Project & PO" in wb.sheetnames else wb.active
+            if sheet is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="The workbook does not contain an active worksheet."
+                )
 
-
-
-
-
-
-        # Expected sheet: 'New Project & PO' or active
-
-
-
-        sheet = wb["New Project & PO"] if "New Project & PO" in wb.sheetnames else wb.active
-
-
-
-        if sheet is None:
-
-
-
-            raise HTTPException(
-
-
-
-                status_code=status.HTTP_400_BAD_REQUEST,
-
-
-
-                detail="The workbook does not contain an active worksheet."
-
-
-
-            )
-
-
-
-
-
-
+            all_sheet_rows = list(sheet.iter_rows(values_only=True))
+        finally:
+            wb.close()
 
         # Extract headers from row 1
-
-
-
         raw_headers: List[str] = []
-
-
-
-        for col_idx in range(1, sheet.max_column + 1):
-
-
-
-            val = sheet.cell(1, col_idx).value
-
-
-
-            if val is not None and str(val).strip():
-
-
-
-                raw_headers.append(str(val).strip())
-
-
-
-            else:
-
-
-
-                break
+        if all_sheet_rows:
+            for val in all_sheet_rows[0]:
+                if val is not None and str(val).strip():
+                    raw_headers.append(str(val).strip())
+                else:
+                    break
 
 
 
@@ -1571,54 +1507,48 @@ class CommercialProjectService:
 
 
 
-        # Load Master reference sets from Master DB (`SessionLocal`)
-        from app.db.session import SessionLocal
-        from app.models.customer import Customer
-        from app.models.indus_project import IndusCustomerProjectType
-        from app.models.indus_site import IndusSiteDetails
+        # Load all Master + existing Project reference sets in a SINGLE SQL round-trip
+        # reusing self.db (ProjectSessionLocal already has search_path = project, master, public)
+        from sqlalchemy import text
 
         master_customers: Set[str] = set()
         master_project_types: Set[str] = set()
         master_sub_project_types: Set[str] = set()
         master_project_type_pairs: Set[Tuple[str, str]] = set()
         master_site_codes: Set[str] = set()
-
-        master_db = SessionLocal()
-        try:
-            for c_name, c_legal in master_db.query(Customer.customer_name, Customer.legal_name).all():
-                if c_name and str(c_name).strip():
-                    master_customers.add(str(c_name).strip().lower())
-                if c_legal and str(c_legal).strip():
-                    master_customers.add(str(c_legal).strip().lower())
-
-            for pt_val, spt_val in master_db.query(
-                IndusCustomerProjectType.project_type,
-                IndusCustomerProjectType.sub_project_type,
-            ).all():
-                pt_norm = str(pt_val or "").strip().lower()
-                spt_norm = str(spt_val or "").strip().lower()
-                if pt_norm:
-                    master_project_types.add(pt_norm)
-                if spt_norm:
-                    master_sub_project_types.add(spt_norm)
-                if pt_norm and spt_norm:
-                    master_project_type_pairs.add((pt_norm, spt_norm))
-
-            for (s_code,) in master_db.query(IndusSiteDetails.site_code).all():
-                if s_code and str(s_code).strip():
-                    master_site_codes.add(str(s_code).strip().lower())
-        finally:
-            master_db.close()
-
-        # Load existing (po_no, site_id) composite pairs from Project DB
         existing_po_site_pairs: Set[Tuple[str, str]] = set()
-        for existing_po, existing_site in self.db.query(
-            TelecomProject.po_no, TelecomProject.site_id
-        ).all():
-            po_norm = str(existing_po or "").strip().lower()
-            site_norm = str(existing_site or "").strip().lower()
-            if po_norm and site_norm:
-                existing_po_site_pairs.add((po_norm, site_norm))
+
+        ref_rows = self.db.execute(text("""
+            SELECT 'cust' AS kind, customer_name AS v1, legal_name AS v2 FROM customer
+            UNION ALL
+            SELECT 'pt'   AS kind, project_type AS v1, sub_project_type AS v2 FROM indus_customer_project_type
+            UNION ALL
+            SELECT 'site' AS kind, site_code AS v1, NULL AS v2 FROM indus_site_details
+            UNION ALL
+            SELECT 'proj' AS kind, po_no AS v1, site_id AS v2 FROM telecom_project
+        """)).fetchall()
+
+        for kind, v1, v2 in ref_rows:
+            s1 = str(v1 or "").strip().lower()
+            s2 = str(v2 or "").strip().lower()
+            if kind == "cust":
+                if s1:
+                    master_customers.add(s1)
+                if s2:
+                    master_customers.add(s2)
+            elif kind == "pt":
+                if s1:
+                    master_project_types.add(s1)
+                if s2:
+                    master_sub_project_types.add(s2)
+                if s1 and s2:
+                    master_project_type_pairs.add((s1, s2))
+            elif kind == "site":
+                if s1:
+                    master_site_codes.add(s1)
+            elif kind == "proj":
+                if s1 and s2:
+                    existing_po_site_pairs.add((s1, s2))
 
         def _format_cell_for_report(val: Any) -> str:
             if val is None:
@@ -1629,34 +1559,39 @@ class CommercialProjectService:
                 return val.strftime("%d/%m/%Y")
             return str(val).strip()
 
+        def _cell(vals: Tuple[Any, ...], one_based_idx: Optional[int]) -> Any:
+            if not one_based_idx or one_based_idx > len(vals):
+                return None
+            return vals[one_based_idx - 1]
+
         row_errors: List[str] = []
         error_rows: List[Dict[str, Any]] = []
         valid_records: List[Dict[str, Any]] = []
         seen_file_po_sites: Set[Tuple[str, str]] = set()
         total_data_rows = 0
+        num_headers = len(raw_headers)
 
-        for row_idx in range(2, sheet.max_row + 1):
-            # Check if row is completely empty
-            row_values = [sheet.cell(row_idx, c).value for c in range(1, len(raw_headers) + 1)]
+        for row_idx, raw_tuple in enumerate(all_sheet_rows[1:], start=2):
+            row_values = list(raw_tuple[:num_headers]) + [None] * max(0, num_headers - len(raw_tuple))
             if not any(v is not None and str(v).strip() for v in row_values):
                 continue
 
             total_data_rows += 1
             raw_row_map: Dict[str, Any] = {
                 raw_headers[c_idx]: _format_cell_for_report(row_values[c_idx])
-                for c_idx in range(len(raw_headers))
+                for c_idx in range(num_headers)
             }
 
-            customer = str(sheet.cell(row_idx, idx_customer).value or "").strip() if idx_customer else ""
-            po_no = str(sheet.cell(row_idx, idx_pono).value or "").strip() if idx_pono else ""
-            po_date_raw = sheet.cell(row_idx, idx_podate).value if idx_podate else None
-            po_type = str(sheet.cell(row_idx, idx_potype).value or "").strip() if idx_potype else ""
-            project_code = str(sheet.cell(row_idx, idx_projid).value or "").strip() if idx_projid else ""
-            project_type = str(sheet.cell(row_idx, idx_projtype).value or "").strip() if idx_projtype else ""
-            sub_project_type = str(sheet.cell(row_idx, idx_subprojtype).value or "").strip() if idx_subprojtype else ""
-            site_id = str(sheet.cell(row_idx, idx_siteid).value or "").strip() if idx_siteid else ""
-            site_name = str(sheet.cell(row_idx, idx_sitename).value or "").strip() if idx_sitename else ""
-            po_amount_raw = sheet.cell(row_idx, idx_poamount).value if idx_poamount else None
+            customer = str(_cell(raw_tuple, idx_customer) or "").strip()
+            po_no = str(_cell(raw_tuple, idx_pono) or "").strip()
+            po_date_raw = _cell(raw_tuple, idx_podate)
+            po_type = str(_cell(raw_tuple, idx_potype) or "").strip()
+            project_code = str(_cell(raw_tuple, idx_projid) or "").strip()
+            project_type = str(_cell(raw_tuple, idx_projtype) or "").strip()
+            sub_project_type = str(_cell(raw_tuple, idx_subprojtype) or "").strip()
+            site_id = str(_cell(raw_tuple, idx_siteid) or "").strip()
+            site_name = str(_cell(raw_tuple, idx_sitename) or "").strip()
+            po_amount_raw = _cell(raw_tuple, idx_poamount)
 
             row_specific_errors: List[str] = []
 

@@ -158,6 +158,7 @@ async function loadCommercialProjectsFromApi() {
     try {
       const response = await NexusApi.commercial.getProjects();
       if (response && Array.isArray(response.items)) {
+        window._commercialProjectsLoadedFromApi = true;
         commercialWorklistData = response.items;
         if (typeof localStorage !== 'undefined') {
           localStorage.setItem('commercialWorklistData', JSON.stringify(commercialWorklistData));
@@ -241,18 +242,9 @@ async function loadCommercialProjectsFromApi() {
           localStorage.setItem('siteFeatureSettingsMap', JSON.stringify(siteFeatureSettingsMap));
           localStorage.setItem('pmStatusDataStore', JSON.stringify(pmStatusDataStore));
         } catch(e) {}
-      } else if (!commercialWorklistData || commercialWorklistData.length === 0) {
-        if (typeof defaultCommercialProjects !== 'undefined') {
-          commercialWorklistData = defaultCommercialProjects.map(p => ({ ...p }));
-        }
       }
     } catch (err) {
       console.error('Error fetching commercial projects from API:', err);
-      if (!commercialWorklistData || commercialWorklistData.length === 0) {
-        if (typeof defaultCommercialProjects !== 'undefined') {
-          commercialWorklistData = defaultCommercialProjects.map(p => ({ ...p }));
-        }
-      }
     }
   }
 
@@ -295,7 +287,8 @@ async function loadCommercialProjectsFromApi() {
           submitDate: item.submitDate || item.date || ''
         }));
       } else {
-        currentDataset = (commercialWorklistData || []).map(item => ({ ...item }));
+        // Commercial Manager -> New Project stores uploaded data in DB only and keeps this table empty
+        currentDataset = [];
       }
       filteredDataset = [...currentDataset];
     } else if (currentWorklistView === 'jms') {
@@ -383,6 +376,16 @@ async function loadCommercialProjectsFromApi() {
     }
     if (typeof renderWorklistToolbar === 'function') {
       renderWorklistToolbar();
+    }
+  } else if (currentModule === 'projects' && currentProjectsSubpage !== 'supply' && currentProjectsView === 'main') {
+    if (typeof loadProjectsDataset === 'function') {
+      loadProjectsDataset();
+      filteredDataset = [...currentDataset];
+    }
+    if (typeof applyFiltersAndRender === 'function') {
+      applyFiltersAndRender();
+    } else if (typeof renderTableBody === 'function') {
+      renderTableBody();
     }
   }
 }
@@ -3766,7 +3769,7 @@ const defaultCommercialProjects = [
   }
 ];
 
-let commercialWorklistData = defaultCommercialProjects.map(p => ({ ...p }));
+let commercialWorklistData = [];
 
 let pmStatusDataStore = [];
 
@@ -22203,7 +22206,29 @@ function loadProjectsDataset() {
   } else if (currentProjectsSubpage === 'supply') {
     currentDataset = [...projectsSupplyData];
   } else {
-    currentDataset = [...projectsMainData];
+    if (typeof loadCommercialProjectsFromApi === 'function' && !window._commercialProjectsLoadedFromApi && !window._fetchingCommercialProjects) {
+      window._fetchingCommercialProjects = true;
+      loadCommercialProjectsFromApi().finally(() => {
+        window._fetchingCommercialProjects = false;
+      });
+    }
+    currentDataset = (commercialWorklistData || []).map(item => ({
+      id: item.id,
+      customer: item.customerName || item.customer || '',
+      projectId: item.projectId || '',
+      poNo: item.poNo || '',
+      poAgeing: item.ageing || item.poAgeing || '0 Days',
+      poStatus: item.poStatus || 'Open',
+      siteId: item.siteId || '',
+      siteName: item.siteName || '',
+      projectType: item.projectType || '',
+      subProjectType: item.subProjectType || '',
+      projectStatus: item.projectStatus || item.status || 'New',
+      task: item.task || '',
+      pendingWith: item.pendingWith || '',
+      supportRequired: item.supportRequired || '',
+      pendingWith2: item.pendingWith2 || ''
+    }));
   }
 }
 
@@ -36505,6 +36530,12 @@ function loadWorklistDataset() {
 
   if (role === 'Project Manager') {
     if (currentWorklistView === 'new_project') {
+      if (typeof loadCommercialProjectsFromApi === 'function' && !window._commercialProjectsLoadedFromApi && !window._fetchingCommercialProjects) {
+        window._fetchingCommercialProjects = true;
+        loadCommercialProjectsFromApi().finally(() => {
+          window._fetchingCommercialProjects = false;
+        });
+      }
       const pendingProjects = (commercialWorklistData || []).filter(item => {
         const s = (item.projectStatus || item.status || '').trim();
         return !s || s === 'New' || s === 'Pending';
@@ -36645,17 +36676,17 @@ function loadWorklistDataset() {
 
   const isCommercialView = (role === 'Commercial Manager') || ['new_project', 'jms', 'po_amend', 'wcc', 'invoice', 'receivable', 'po_to_be_open', 'email', 'jms_detail', 'po_amend_detail', 'wcc_detail'].includes(currentWorklistView);
   if (isCommercialView) {
-    if (typeof loadCommercialProjectsFromApi === 'function' && (!commercialWorklistData || commercialWorklistData.length === 0)) {
-      loadCommercialProjectsFromApi();
+    if (typeof loadCommercialProjectsFromApi === 'function' && !window._commercialProjectsLoadedFromApi && !window._fetchingCommercialProjects) {
+      window._fetchingCommercialProjects = true;
+      loadCommercialProjectsFromApi().finally(() => {
+        window._fetchingCommercialProjects = false;
+      });
     }
     if (currentWorklistView === 'new_project') {
-      if (!commercialWorklistData || commercialWorklistData.length === 0) {
-        if (typeof defaultCommercialProjects !== 'undefined') {
-          commercialWorklistData = defaultCommercialProjects.map(p => ({ ...p }));
-        }
-      }
-      currentDataset = (commercialWorklistData || []).map(item => ({ ...item }));
-      filteredDataset = [...currentDataset];
+      // Uploaded project data in Commercial Manager -> New Project is stored in DB only
+      // and shown in Projects landing page & Project Manager -> New Project instead.
+      currentDataset = [];
+      filteredDataset = [];
     } else if (currentWorklistView === 'jms') {
       syncCommercialJmsDataWithNewProject();
       let visibleData = (commercialJmsData || []).filter(item => {
@@ -63188,41 +63219,58 @@ window.downloadBulkUploadErrors = function(logId) {
   }
 
   const csvRows = [];
-  csvRows.push(['Row Number', 'Module', 'Error Reason / Description', 'Offending Field / Details'].map(escapeCsv).join(','));
+  const hasStructuredErrorRows =
+    Array.isArray(log.errorRows) &&
+    log.errorRows.length > 0 &&
+    Array.isArray(log.templateHeaders) &&
+    log.templateHeaders.length > 0;
 
-  if (errors.length === 0) {
-    csvRows.push([
-      escapeCsv('N/A'),
-      escapeCsv(pageName),
-      escapeCsv(log.status || 'Validation error encountered during upload'),
-      escapeCsv('Please check source file columns, types and required fields.')
-    ].join(','));
-  } else {
-    errors.forEach((errItem, idx) => {
-      let rowNum = 'N/A';
-      let errMsg = typeof errItem === 'object' ? JSON.stringify(errItem) : String(errItem || '');
-      let fieldDetails = '';
-
-      const rowMatch = errMsg.match(/^Row\s+(\d+)\s*:\s*(.*)$/i);
-      if (rowMatch) {
-        rowNum = rowMatch[1];
-        errMsg = rowMatch[2];
-      } else {
-        rowNum = String(idx + 1);
-      }
-
-      const fieldMatch = errMsg.match(/\[(.*?)\]|field ['"](.*?)['"]|for field\s+([a-zA-Z0-9_]+)/i);
-      if (fieldMatch) {
-        fieldDetails = fieldMatch[1] || fieldMatch[2] || fieldMatch[3] || '';
-      }
-
-      csvRows.push([
-        escapeCsv(rowNum),
-        escapeCsv(pageName),
-        escapeCsv(errMsg),
-        escapeCsv(fieldDetails)
-      ].join(','));
+  if (hasStructuredErrorRows) {
+    // Keep the exact downloadable template column headers and append only "Error Remarks"
+    const headersWithRemarks = [...log.templateHeaders, 'Error Remarks'];
+    csvRows.push(headersWithRemarks.map(escapeCsv).join(','));
+    log.errorRows.forEach(errRow => {
+      const rowCells = log.templateHeaders.map(h => escapeCsv(errRow && errRow[h] !== undefined ? errRow[h] : ''));
+      rowCells.push(escapeCsv(errRow && errRow['Error Remarks'] !== undefined ? errRow['Error Remarks'] : ''));
+      csvRows.push(rowCells.join(','));
     });
+  } else {
+    csvRows.push(['Row Number', 'Module', 'Error Reason / Description', 'Offending Field / Details'].map(escapeCsv).join(','));
+
+    if (errors.length === 0) {
+      csvRows.push([
+        escapeCsv('N/A'),
+        escapeCsv(pageName),
+        escapeCsv(log.status || 'Validation error encountered during upload'),
+        escapeCsv('Please check source file columns, types and required fields.')
+      ].join(','));
+    } else {
+      errors.forEach((errItem, idx) => {
+        let rowNum = 'N/A';
+        let errMsg = typeof errItem === 'object' ? JSON.stringify(errItem) : String(errItem || '');
+        let fieldDetails = '';
+
+        const rowMatch = errMsg.match(/^Row\s+(\d+)\s*:\s*(.*)$/i);
+        if (rowMatch) {
+          rowNum = rowMatch[1];
+          errMsg = rowMatch[2];
+        } else {
+          rowNum = String(idx + 1);
+        }
+
+        const fieldMatch = errMsg.match(/\[(.*?)\]|field ['"](.*?)['"]|for field\s+([a-zA-Z0-9_]+)/i);
+        if (fieldMatch) {
+          fieldDetails = fieldMatch[1] || fieldMatch[2] || fieldMatch[3] || '';
+        }
+
+        csvRows.push([
+          escapeCsv(rowNum),
+          escapeCsv(pageName),
+          escapeCsv(errMsg),
+          escapeCsv(fieldDetails)
+        ].join(','));
+      });
+    }
   }
 
   const csvString = '\uFEFF' + csvRows.join('\r\n');
@@ -64060,7 +64108,9 @@ window.handleBulkCsvFileSelected = async function(input) {
       validCount: String(valid),
       invalidCount: String(invalid),
       status: uploadStatus,
-      errors: errorDetails
+      errors: errorDetails,
+      templateHeaders: (result && Array.isArray(result.template_headers)) ? result.template_headers : [],
+      errorRows: (result && Array.isArray(result.error_rows)) ? result.error_rows : []
     };
 
     bulkUploadHistoryData.unshift(newLog);
@@ -64070,14 +64120,27 @@ window.handleBulkCsvFileSelected = async function(input) {
     closeAddBulkUploadModal();
     renderBulkUploadTable();
 
-    const successMsg = (currentBulkUploadPageName || '').toLowerCase().includes('employee')
-      ? 'Employees uploaded successfully!'
-      : `Bulk upload completed for ${currentBulkUploadPageName} (${valid} valid records processed)!`;
-
-    if (typeof showSvgSuccessPopup === 'function') {
-      showSvgSuccessPopup(successMsg, 'Task Completed');
+    if (invalid > 0 && valid === 0) {
+      const failMsg = (result && result.message)
+        ? result.message
+        : `Bulk upload failed for ${currentBulkUploadPageName}: ${invalid} error row(s) found. Click the invalid count to download the error file.`;
+      if (typeof showSvgErrorPopup === 'function') {
+        showSvgErrorPopup(failMsg, 'Bulk Upload Error');
+      } else {
+        showToast(failMsg);
+      }
     } else {
-      showToast(successMsg);
+      const successMsg = (currentBulkUploadPageName || '').toLowerCase().includes('employee')
+        ? 'Employees uploaded successfully!'
+        : (invalid > 0
+            ? `Bulk upload completed with errors for ${currentBulkUploadPageName} (${valid} valid, ${invalid} invalid). Click the invalid count to download the error file.`
+            : `Bulk upload completed for ${currentBulkUploadPageName} (${valid} valid records processed)!`);
+
+      if (typeof showSvgSuccessPopup === 'function') {
+        showSvgSuccessPopup(successMsg, 'Task Completed');
+      } else {
+        showToast(successMsg);
+      }
     }
   }
 };

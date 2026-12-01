@@ -1511,25 +1511,14 @@ class CommercialProjectService:
 
 
         def get_col_index(needle: str) -> Optional[int]:
-
-
-
             needle_norm = _normalize_header(needle)
-
-
-
+            # Exact match first so e.g. 'subprojecttype' does not match 'projecttype'
             for idx, nh in enumerate(norm_headers, 1):
-
-
-
-                if needle_norm in nh or nh in needle_norm:
-
-
-
+                if nh == needle_norm:
                     return idx
-
-
-
+            for idx, nh in enumerate(norm_headers, 1):
+                if needle_norm in nh or nh in needle_norm:
+                    return idx
             return None
 
 
@@ -1582,466 +1571,225 @@ class CommercialProjectService:
 
 
 
+        # Load Master reference sets from Master DB (`SessionLocal`)
+        from app.db.session import SessionLocal
+        from app.models.customer import Customer
+        from app.models.indus_project import IndusCustomerProjectType
+        from app.models.indus_site import IndusSiteDetails
+
+        master_customers: Set[str] = set()
+        master_project_types: Set[str] = set()
+        master_sub_project_types: Set[str] = set()
+        master_project_type_pairs: Set[Tuple[str, str]] = set()
+        master_site_codes: Set[str] = set()
+
+        master_db = SessionLocal()
+        try:
+            for c_name, c_legal in master_db.query(Customer.customer_name, Customer.legal_name).all():
+                if c_name and str(c_name).strip():
+                    master_customers.add(str(c_name).strip().lower())
+                if c_legal and str(c_legal).strip():
+                    master_customers.add(str(c_legal).strip().lower())
+
+            for pt_val, spt_val in master_db.query(
+                IndusCustomerProjectType.project_type,
+                IndusCustomerProjectType.sub_project_type,
+            ).all():
+                pt_norm = str(pt_val or "").strip().lower()
+                spt_norm = str(spt_val or "").strip().lower()
+                if pt_norm:
+                    master_project_types.add(pt_norm)
+                if spt_norm:
+                    master_sub_project_types.add(spt_norm)
+                if pt_norm and spt_norm:
+                    master_project_type_pairs.add((pt_norm, spt_norm))
+
+            for (s_code,) in master_db.query(IndusSiteDetails.site_code).all():
+                if s_code and str(s_code).strip():
+                    master_site_codes.add(str(s_code).strip().lower())
+        finally:
+            master_db.close()
+
+        # Load existing (po_no, site_id) composite pairs from Project DB
+        existing_po_site_pairs: Set[Tuple[str, str]] = set()
+        for existing_po, existing_site in self.db.query(
+            TelecomProject.po_no, TelecomProject.site_id
+        ).all():
+            po_norm = str(existing_po or "").strip().lower()
+            site_norm = str(existing_site or "").strip().lower()
+            if po_norm and site_norm:
+                existing_po_site_pairs.add((po_norm, site_norm))
+
+        def _format_cell_for_report(val: Any) -> str:
+            if val is None:
+                return ""
+            if isinstance(val, datetime):
+                return val.strftime("%d/%m/%Y")
+            if isinstance(val, date):
+                return val.strftime("%d/%m/%Y")
+            return str(val).strip()
+
         row_errors: List[str] = []
-
-
-
-        parsed_records: List[Dict[str, Any]] = []
-
-
-
-        seen_file_pos: Set[str] = set()
-
-
-
-
-
-
+        error_rows: List[Dict[str, Any]] = []
+        valid_records: List[Dict[str, Any]] = []
+        seen_file_po_sites: Set[Tuple[str, str]] = set()
+        total_data_rows = 0
 
         for row_idx in range(2, sheet.max_row + 1):
-
-
-
             # Check if row is completely empty
-
-
-
             row_values = [sheet.cell(row_idx, c).value for c in range(1, len(raw_headers) + 1)]
-
-
-
             if not any(v is not None and str(v).strip() for v in row_values):
-
-
-
                 continue
 
-
-
-
-
-
+            total_data_rows += 1
+            raw_row_map: Dict[str, Any] = {
+                raw_headers[c_idx]: _format_cell_for_report(row_values[c_idx])
+                for c_idx in range(len(raw_headers))
+            }
 
             customer = str(sheet.cell(row_idx, idx_customer).value or "").strip() if idx_customer else ""
-
-
-
             po_no = str(sheet.cell(row_idx, idx_pono).value or "").strip() if idx_pono else ""
-
-
-
             po_date_raw = sheet.cell(row_idx, idx_podate).value if idx_podate else None
-
-
-
             po_type = str(sheet.cell(row_idx, idx_potype).value or "").strip() if idx_potype else ""
-
-
-
             project_code = str(sheet.cell(row_idx, idx_projid).value or "").strip() if idx_projid else ""
-
-
-
             project_type = str(sheet.cell(row_idx, idx_projtype).value or "").strip() if idx_projtype else ""
-
-
-
             sub_project_type = str(sheet.cell(row_idx, idx_subprojtype).value or "").strip() if idx_subprojtype else ""
-
-
-
             site_id = str(sheet.cell(row_idx, idx_siteid).value or "").strip() if idx_siteid else ""
-
-
-
             site_name = str(sheet.cell(row_idx, idx_sitename).value or "").strip() if idx_sitename else ""
-
-
-
             po_amount_raw = sheet.cell(row_idx, idx_poamount).value if idx_poamount else None
 
+            row_specific_errors: List[str] = []
 
-
-
-
-
-
-            # Validation
-
-
-
+            # 1. Required fields & Master existence checks
             if not customer:
-
-
-
-                row_errors.append(f"Row {row_idx}: Customer name is required.")
-
-
+                row_specific_errors.append("Customer name is required.")
+            elif customer.lower() not in master_customers:
+                row_specific_errors.append(f"Customer '{customer}' not found in Master Customers.")
 
             if not po_no:
+                row_specific_errors.append("PO No is required.")
 
+            if not project_type:
+                row_specific_errors.append("Project Type is required.")
+            elif project_type.lower() not in master_project_types:
+                row_specific_errors.append(f"Project Type '{project_type}' not found in Master Projects.")
 
-
-                row_errors.append(f"Row {row_idx}: PO No is required.")
-
-
+            if not sub_project_type:
+                row_specific_errors.append("Sub-Project Type is required.")
+            elif sub_project_type.lower() not in master_sub_project_types:
+                row_specific_errors.append(f"Sub-Project Type '{sub_project_type}' not found in Master Projects.")
+            elif project_type and project_type.lower() in master_project_types:
+                if (project_type.lower(), sub_project_type.lower()) not in master_project_type_pairs:
+                    row_specific_errors.append(
+                        f"Project Type '{project_type}' with Sub-Project Type '{sub_project_type}' not found in Master Projects."
+                    )
 
             if not site_id:
-
-
-
-                row_errors.append(f"Row {row_idx}: Site ID is required.")
-
-
-
-
-
-
+                row_specific_errors.append("Site ID is required.")
+            elif site_id.lower() not in master_site_codes:
+                row_specific_errors.append(f"Site ID '{site_id}' not found in Master Sites.")
 
             po_date = _parse_date(po_date_raw)
-
-
-
             if po_date_raw is not None and str(po_date_raw).strip() and po_date is None:
-
-
-
-                row_errors.append(f"Row {row_idx}: Invalid date format '{po_date_raw}' for PO Date. Please use DD/MM/YYYY or YYYY-MM-DD.")
-
-
-
-
-
-
+                row_specific_errors.append(
+                    f"Invalid date format '{po_date_raw}' for PO Date. Please use DD/MM/YYYY or YYYY-MM-DD."
+                )
 
             po_amount = _parse_numeric(po_amount_raw)
 
-
-
-
-
-
-
-            # Check duplicate within file
-
-
-
-            if po_no:
-
-
-
-                norm_po = po_no.lower()
-
-
-
-                if norm_po in seen_file_pos:
-
-
-
-                    row_errors.append(f"Row {row_idx}: Duplicate PO No '{po_no}' within upload file.")
-
-
-
+            # 2. Composite (PO No, Site ID) uniqueness:
+            #    Same PO No + same Site ID is NOT allowed (within file or DB),
+            #    but same PO No with different Site ID AND same Site ID with different PO No ARE allowed.
+            if po_no and site_id:
+                po_site_key = (po_no.lower(), site_id.lower())
+                if po_site_key in seen_file_po_sites:
+                    row_specific_errors.append(
+                        f"Duplicate PO No '{po_no}' with Site ID '{site_id}' within upload file."
+                    )
+                elif po_site_key in existing_po_site_pairs:
+                    row_specific_errors.append(
+                        f"PO No '{po_no}' with Site ID '{site_id}' already exists in database."
+                    )
                 else:
+                    seen_file_po_sites.add(po_site_key)
 
+            if row_specific_errors:
+                remark_text = "; ".join(row_specific_errors)
+                err_row = dict(raw_row_map)
+                err_row["Error Remarks"] = remark_text
+                error_rows.append(err_row)
+                row_errors.append(f"Row {row_idx}: {remark_text}")
+            else:
+                valid_records.append({
+                    "row_idx": row_idx,
+                    "customer_name": customer,
+                    "po_no": po_no,
+                    "po_date": po_date,
+                    "po_type": po_type,
+                    "project_code": project_code,
+                    "project_type": project_type,
+                    "sub_project_type": sub_project_type,
+                    "site_id": site_id,
+                    "site_name": site_name,
+                    "po_amount": po_amount,
+                })
 
-
-                    seen_file_pos.add(norm_po)
-
-
-
-
-
-
-
-            parsed_records.append({
-
-
-
-                "row_idx": row_idx,
-
-
-
-                "customer_name": customer,
-
-
-
-                "po_no": po_no,
-
-
-
-                "po_date": po_date,
-
-
-
-                "po_type": po_type,
-
-
-
-                "project_code": project_code,
-
-
-
-                "project_type": project_type,
-
-
-
-                "sub_project_type": sub_project_type,
-
-
-
-                "site_id": site_id,
-
-
-
-                "site_name": site_name,
-
-
-
-                "po_amount": po_amount
-
-
-
-            })
-
-
-
-
-
-
-
-        if not parsed_records:
-
-
-
+        if total_data_rows == 0:
             raise HTTPException(
-
-
-
                 status_code=status.HTTP_400_BAD_REQUEST,
-
-
-
                 detail="No data rows found in uploaded file."
-
-
-
             )
 
-
-
-
-
-
-
-        # Check duplicates against database
-
-
-
-        if seen_file_pos:
-
-
-
-            existing_pos = self.db.query(TelecomProject.po_no).filter(
-
-
-
-                func.lower(TelecomProject.po_no).in_(list(seen_file_pos))
-
-
-
-            ).all()
-
-
-
-            existing_po_set = {row[0].lower() for row in existing_pos if row[0]}
-
-
-
-            for item in parsed_records:
-
-
-
-                if item["po_no"] and item["po_no"].lower() in existing_po_set:
-
-
-
-                    row_errors.append(f"Row {item['row_idx']}: PO No '{item['po_no']}' already exists in database.")
-
-
-
-
-
-
-
-        if row_errors:
-
-
-
-            raise HTTPException(
-
-
-
-                status_code=status.HTTP_400_BAD_REQUEST,
-
-
-
-                detail="; ".join(row_errors)
-
-
-
-            )
-
-
-
-
-
-
-
-        # Transactional insert
-
-
-
-        try:
-
-
-
-            new_projects = []
-
-
-
-            for item in parsed_records:
-
-
-
-                proj = TelecomProject(
-
-
-
-                    company_name="Nexus",
-
-
-
-                    customer_name=item["customer_name"],
-
-
-
-                    po_no=item["po_no"],
-
-
-
-                    po_date=item["po_date"],
-
-
-
-                    po_type=item["po_type"],
-
-
-
-                    project_code=item["project_code"],
-
-
-
-                    project_type=item["project_type"],
-
-
-
-                    sub_project_type=item["sub_project_type"],
-
-
-
-                    site_id=item["site_id"],
-
-
-
-                    site_name=item["site_name"],
-
-
-
-                    po_amount=item["po_amount"]
-
-
-
+        # Insert valid rows into telecom_project
+        imported_count = 0
+        if valid_records:
+            try:
+                new_projects = []
+                for item in valid_records:
+                    proj = TelecomProject(
+                        company_name="Nexus",
+                        customer_name=item["customer_name"],
+                        po_no=item["po_no"],
+                        po_date=item["po_date"],
+                        po_type=item["po_type"],
+                        project_code=item["project_code"],
+                        project_type=item["project_type"],
+                        sub_project_type=item["sub_project_type"],
+                        site_id=item["site_id"],
+                        site_name=item["site_name"],
+                        po_amount=item["po_amount"],
+                        project_status="New",
+                        po_status="Open",
+                    )
+                    new_projects.append(proj)
+
+                self.db.add_all(new_projects)
+                self.db.commit()
+                imported_count = len(new_projects)
+            except Exception as e:
+                self.db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Database transaction failed: {str(e)}"
                 )
 
-
-
-                new_projects.append(proj)
-
-
-
-
-
-
-
-            self.db.add_all(new_projects)
-
-
-
-            self.db.commit()
-
-
-
-        except Exception as e:
-
-
-
-            self.db.rollback()
-
-
-
-            raise HTTPException(
-
-
-
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-
-
-
-                detail=f"Database transaction failed: {str(e)}"
-
-
-
-            )
-
-
-
-
-
-
-
-        imported_count = len(new_projects)
-
-
+        error_count = len(error_rows)
+        if error_count == 0:
+            msg = f"Successfully imported {imported_count} project record(s)."
+        elif imported_count > 0:
+            msg = f"Imported {imported_count} project record(s) with {error_count} error row(s)."
+        else:
+            msg = f"Upload failed: {error_count} error row(s) found. Download the error report for details."
 
         return CommercialBulkUploadResponse(
-
-
-
-            success=True,
-
-
-
-            message=f"Successfully imported {imported_count} project records into telecom_project.",
-
-
-
+            success=(error_count == 0),
+            message=msg,
             imported_count=imported_count,
-
-
-
-            total_count=imported_count,
-
-
-
-            error_count=0,
-
-
-
-            errors=[]
-
-
-
+            total_count=total_data_rows,
+            error_count=error_count,
+            errors=row_errors,
+            template_headers=raw_headers,
+            error_rows=error_rows,
         )
 
 
@@ -2239,25 +1987,14 @@ class CommercialProjectService:
 
 
         def get_col_index(needle: str) -> Optional[int]:
-
-
-
             needle_norm = _normalize_header(needle)
-
-
-
+            # Exact match first so e.g. 'subprojecttype' does not match 'projecttype'
             for idx, nh in enumerate(norm_headers, 1):
-
-
-
-                if needle_norm in nh or nh in needle_norm:
-
-
-
+                if nh == needle_norm:
                     return idx
-
-
-
+            for idx, nh in enumerate(norm_headers, 1):
+                if needle_norm in nh or nh in needle_norm:
+                    return idx
             return None
 
 

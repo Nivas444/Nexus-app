@@ -98,6 +98,8 @@ class CommercialBulkUploadResponse(BaseModel):
     total_count: int
     error_count: int
     errors: List[str]
+    template_headers: List[str] = []
+    error_rows: List[Dict[str, Any]] = []
 
 
 class CommercialProjectDeleteRequest(BaseModel):

@@ -205,6 +205,8 @@ async function loadCommercialProjectsFromApi() {
               status: pStatus,
               projectId: p.projectId || '',
               siteId: p.siteId || '',
+              district: p.district || '',
+              town: p.town || '',
               projectType: p.projectType || 'New Build',
               subProjectType: p.subProjectType || 'Civil',
               stn: p.stn || '',
@@ -15264,11 +15266,37 @@ window.openPmProjectDetailsModal = function(rowId) {
     }
   }
 
-  // Ensure District and Town are disabled, other fields are editable by default
-  const districtSelects = document.querySelectorAll('#pmDistrictSelect, #pmNonNbDistrictSelect, #pmTownSelect, #pmNonNbTownSelect');
-  districtSelects.forEach(sel => {
+  // Populate respective District and Town from row (Master Site) and keep disabled
+  let resolvedDistrict = (row.district || '').trim();
+  let resolvedTown = (row.town || '').trim();
+  if ((!resolvedDistrict || !resolvedTown) && typeof indusSitesData !== 'undefined' && Array.isArray(indusSitesData)) {
+    const sIdLower = String(row.siteId || '').trim().toLowerCase();
+    const sNameLower = String(row.siteName || '').trim().toLowerCase();
+    const matchedSite = indusSitesData.find(s =>
+      (sIdLower && String(s.siteCode || s.siteId || '').trim().toLowerCase() === sIdLower) ||
+      (sNameLower && String(s.siteName || '').trim().toLowerCase() === sNameLower)
+    );
+    if (matchedSite) {
+      if (!resolvedDistrict) resolvedDistrict = (matchedSite.district || '').trim();
+      if (!resolvedTown) resolvedTown = (matchedSite.town || '').trim();
+    }
+  }
+  const setReadonlySelectValue = (selId, val) => {
+    const sel = document.getElementById(selId);
+    if (!sel) return;
+    sel.innerHTML = '';
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = val;
+    opt.selected = true;
+    sel.appendChild(opt);
+    sel.value = val;
     sel.disabled = true;
-  });
+  };
+  setReadonlySelectValue('pmDistrictSelect', resolvedDistrict);
+  setReadonlySelectValue('pmNonNbDistrictSelect', resolvedDistrict);
+  setReadonlySelectValue('pmTownSelect', resolvedTown);
+  setReadonlySelectValue('pmNonNbTownSelect', resolvedTown);
 
   const editableSelects = document.querySelectorAll('#pmTowerTypeSelect, #pmTowerHeightSelect, #pmSbcSelect, #pmWindSpeedSelect');
   editableSelects.forEach(sel => {

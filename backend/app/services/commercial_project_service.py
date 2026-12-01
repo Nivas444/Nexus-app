@@ -616,15 +616,40 @@ class CommercialProjectService:
 
         projects = self.db.query(TelecomProject).order_by(TelecomProject.project_id.desc()).all()
 
-
+        # Enrich with respective District and Town from Master Sites (`indus_site_details`)
+        site_loc_by_code: Dict[str, Tuple[str, str]] = {}
+        site_loc_by_name: Dict[str, Tuple[str, str]] = {}
+        if projects:
+            try:
+                from sqlalchemy import text
+                site_rows = self.db.execute(text(
+                    "SELECT site_code, site_name, district, town FROM indus_site_details"
+                )).fetchall()
+                for s_code, s_name, s_dist, s_town in site_rows:
+                    dist_val = str(s_dist or "").strip()
+                    town_val = str(s_town or "").strip()
+                    if s_code and str(s_code).strip():
+                        site_loc_by_code[str(s_code).strip().lower()] = (dist_val, town_val)
+                    if s_name and str(s_name).strip():
+                        site_loc_by_name[str(s_name).strip().lower()] = (dist_val, town_val)
+            except Exception:
+                pass
 
         today = date.today()
-
-
-
-        items = [self._map_project_to_item(p, today) for p in projects]
-
-
+        items = []
+        for p in projects:
+            item = self._map_project_to_item(p, today)
+            loc = (
+                site_loc_by_code.get((p.site_id or "").strip().lower())
+                or site_loc_by_name.get((p.site_name or "").strip().lower())
+            )
+            if loc:
+                item.district = loc[0]
+                item.town = loc[1]
+            else:
+                item.district = ""
+                item.town = ""
+            items.append(item)
 
         return CommercialProjectListResponse(items=items, total=len(items))
 

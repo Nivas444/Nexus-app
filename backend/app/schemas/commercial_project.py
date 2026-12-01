@@ -12,6 +12,8 @@ class CommercialProjectItem(BaseModel):
     projectId: Optional[str] = None
     siteId: Optional[str] = None
     siteName: Optional[str] = None
+    district: Optional[str] = None
+    town: Optional[str] = None
     projectType: Optional[str] = None
     subProjectType: Optional[str] = None
     poType: Optional[str] = None
@@ -311,6 +313,8 @@ class WccPoDetailResponse(BaseModel):
     poNo: str
     siteId: Optional[str] = None
     siteName: Optional[str] = None
+    district: Optional[str] = None
+    town: Optional[str] = None
     projectId: Optional[str] = None
     customerName: Optional[str] = None
     projectType: Optional[str] = None
@@ -355,6 +359,8 @@ class PoAmendPoDetailResponse(BaseModel):
     poNo: str
     siteId: Optional[str] = None
     siteName: Optional[str] = None
+    district: Optional[str] = None
+    town: Optional[str] = None
     projectId: Optional[str] = None
     customerName: Optional[str] = None
     projectType: Optional[str] = None
@@ -475,6 +481,8 @@ class CommercialInvoiceItem(BaseModel):
     projectId: Optional[str] = None
     siteId: Optional[str] = None
     siteName: Optional[str] = None
+    district: Optional[str] = None
+    town: Optional[str] = None
     projectType: Optional[str] = None
     subProjectType: Optional[str] = None
     task: Optional[str] = None

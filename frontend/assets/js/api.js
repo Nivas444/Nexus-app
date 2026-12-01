@@ -2370,6 +2370,9 @@
         });
       },
       jms: {
+        async getProjects() {
+          return await request('/commercial/jms/projects', { method: 'GET' });
+        },
         async getPoDetails(poNo, siteId) {
           const url = `/commercial/jms/po-details?po_no=${encodeURIComponent(poNo || '')}${siteId ? '&site_id=' + encodeURIComponent(siteId) : ''}`;
           return await request(url, { method: 'GET' });

@@ -36,6 +36,16 @@ from app.schemas.commercial_project import (
 router = APIRouter(prefix="/commercial/jms", tags=["Commercial Manager - JMS Workflow"])
 
 
+@router.get("/projects", summary="List uploaded PO records for JMS page")
+def list_jms_projects(
+    project_db: Session = Depends(get_project_db),
+    _auth: AuthenticatedUser = Depends(get_current_user)
+):
+    from app.services.commercial_project_service import CommercialProjectService
+    service = CommercialProjectService(project_db)
+    return service.get_jms_projects_list()
+
+
 @router.get("/po-details", response_model=JmsPoDetailResponse, summary="Get JMS PO Details & Line Items")
 def get_jms_po_details(
     po_no: str = Query(..., description="PO Number"),

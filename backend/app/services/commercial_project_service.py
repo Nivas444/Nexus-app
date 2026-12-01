@@ -1782,148 +1782,46 @@ class CommercialProjectService:
 
 
         try:
-
-
-
-            wb = openpyxl.load_workbook(io.BytesIO(file_content), data_only=True)
-
-
-
+            wb = openpyxl.load_workbook(io.BytesIO(file_content), data_only=True, read_only=True)
         except Exception as e:
-
-
-
             raise HTTPException(
-
-
-
                 status_code=status.HTTP_400_BAD_REQUEST,
-
-
-
                 detail=f"Invalid Excel workbook or corrupted file: {str(e)}"
-
-
-
             )
 
-
-
-
-
-
-
-        sheet = wb["New Project & PO"] if "New Project & PO" in wb.sheetnames else wb.active
-
-
-
-        if sheet is None:
-
-
-
-            raise HTTPException(
-
-
-
-                status_code=status.HTTP_400_BAD_REQUEST,
-
-
-
-                detail="The workbook does not contain an active worksheet."
-
-
-
-            )
-
-
-
-
-
-
+        try:
+            sheet = wb["New Project & PO"] if "New Project & PO" in wb.sheetnames else wb.active
+            if sheet is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="The workbook does not contain an active worksheet."
+                )
+            all_sheet_rows = list(sheet.iter_rows(values_only=True))
+        finally:
+            wb.close()
 
         raw_headers: List[str] = []
-
-
-
-        for col_idx in range(1, sheet.max_column + 1):
-
-
-
-            val = sheet.cell(1, col_idx).value
-
-
-
-            if val is not None and str(val).strip():
-
-
-
-                raw_headers.append(str(val).strip())
-
-
-
-            else:
-
-
-
-                break
-
-
-
-
-
-
+        if all_sheet_rows:
+            for val in all_sheet_rows[0]:
+                if val is not None and str(val).strip():
+                    raw_headers.append(str(val).strip())
+                else:
+                    break
 
         norm_headers = [_normalize_header(h) for h in raw_headers]
 
-
-
-
-
-
-
-        # Verify required PO template headers: PO No, Site ID, Line No, Item Code, Description, Uom, Qty, Rate, GST, Amount
-
-
-
+        # Verify required PO template headers
         required_po_headers = ["pono", "siteid", "itemcode"]
-
-
-
         missing_headers = [req for req in required_po_headers if not any(req in nh for nh in norm_headers)]
 
-
-
-
-
-
-
         if missing_headers:
-
-
-
             raise HTTPException(
-
-
-
                 status_code=status.HTTP_400_BAD_REQUEST,
-
-
-
-                detail="Invalid PO template. Expected headers: PO No, Site ID, Line No, Item Code, Description, Uom, Qty, Rate, GST, Amount."
-
-
-
+                detail="Invalid PO template. Expected headers: PO No, Site ID, Line No, Item Code, Description, Qty, Rate."
             )
-
-
-
-
-
-
 
         def get_col_index(needle: str) -> Optional[int]:
             needle_norm = _normalize_header(needle)
-            # Exact match first so e.g. 'subprojecttype' does not match 'projecttype'
             for idx, nh in enumerate(norm_headers, 1):
                 if nh == needle_norm:
                     return idx
@@ -1932,648 +1830,262 @@ class CommercialProjectService:
                     return idx
             return None
 
-
-
-
-
-
-
         idx_pono = get_col_index("pono")
-
-
-
         idx_siteid = get_col_index("siteid")
-
-
-
         idx_lineno = get_col_index("lineno") or get_col_index("line")
-
-
-
         idx_itemcode = get_col_index("itemcode")
-
-
-
         idx_desc = get_col_index("description") or get_col_index("desc")
-
-
-
         idx_uom = get_col_index("uom")
-
-
-
         idx_qty = get_col_index("qty") or get_col_index("quantity")
-
-
-
         idx_rate = get_col_index("rate") or get_col_index("price")
-
-
-
         idx_gst = get_col_index("gst")
-
-
-
         idx_amount = get_col_index("amount")
 
+        # Load uploaded projects, Master GBPA items, and existing PO (po_no, item_code) pairs in ONE SQL round-trip
+        from sqlalchemy import text
+        uploaded_project_po_sites: Dict[Tuple[str, str], str] = {}
+        gbpa_items_by_code: Dict[str, Dict[str, Any]] = {}
+        existing_po_item_pairs: Set[Tuple[str, str]] = set()
 
+        ref_rows = self.db.execute(text("""
+            SELECT 'proj' AS kind, po_no AS v1, site_id AS v2, customer_name AS v3, NULL::numeric AS n1, NULL::numeric AS n2
+            FROM telecom_project
+            UNION ALL
+            SELECT 'gbpa' AS kind, item_code AS v1, uom AS v2, NULL AS v3, gst_rate AS n1, rate AS n2
+            FROM indus_customer_gbpa
+            WHERE item_code IS NOT NULL AND TRIM(item_code) <> ''
+            UNION ALL
+            SELECT 'po'   AS kind, po_no AS v1, item_code AS v2, NULL AS v3, NULL::numeric AS n1, NULL::numeric AS n2
+            FROM telecom_indus_po
+            WHERE po_no IS NOT NULL AND item_code IS NOT NULL
+        """)).fetchall()
 
+        for kind, v1, v2, v3, n1, n2 in ref_rows:
+            s1 = str(v1 or "").strip().lower()
+            s2 = str(v2 or "").strip().lower()
+            if kind == "proj":
+                if s1 and s2:
+                    uploaded_project_po_sites[(s1, s2)] = str(v3 or "").strip() or "Indus Towers Ltd"
+            elif kind == "gbpa":
+                if s1:
+                    gbpa_items_by_code[s1] = {
+                        "uom": str(v2 or "").strip(),
+                        "gst_rate": _parse_numeric(n1),
+                        "rate": _parse_numeric(n2),
+                    }
+            elif kind == "po":
+                if s1 and s2:
+                    existing_po_item_pairs.add((s1, s2))
 
+        # Rule 1: Project template MUST be uploaded before PO template
+        if not uploaded_project_po_sites:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please upload the Project template first before uploading the PO template."
+            )
 
+        def _format_cell_for_report(val: Any) -> str:
+            if val is None:
+                return ""
+            if isinstance(val, (datetime, date)):
+                return val.strftime("%d/%m/%Y")
+            return str(val).strip()
 
+        def _cell(vals: Tuple[Any, ...], one_based_idx: Optional[int]) -> Any:
+            if not one_based_idx or one_based_idx > len(vals):
+                return None
+            return vals[one_based_idx - 1]
 
         row_errors: List[str] = []
+        error_rows: List[Dict[str, Any]] = []
+        valid_records: List[Dict[str, Any]] = []
+        seen_file_po_items: Set[Tuple[str, str]] = set()
+        total_data_rows = 0
+        num_headers = len(raw_headers)
 
-
-
-        parsed_records: List[Dict[str, Any]] = []
-
-
-
-
-
-
-
-        # Duplicate tracking: composite key = (po_no, site_id, item_code)
-
-
-
-        seen_composite_keys: Set[Tuple[str, str, str]] = set()
-
-
-
-
-
-
-
-        for row_idx in range(2, sheet.max_row + 1):
-
-
-
-            row_values = [sheet.cell(row_idx, c).value for c in range(1, len(raw_headers) + 1)]
-
-
-
+        for row_idx, raw_tuple in enumerate(all_sheet_rows[1:], start=2):
+            row_values = list(raw_tuple[:num_headers]) + [None] * max(0, num_headers - len(raw_tuple))
             if not any(v is not None and str(v).strip() for v in row_values):
-
-
-
                 continue
 
-
-
-
-
-
-
-            po_no = str(sheet.cell(row_idx, idx_pono).value or "").strip() if idx_pono else ""
-
-
-
-            site_id = str(sheet.cell(row_idx, idx_siteid).value or "").strip() if idx_siteid else ""
-
-
-
-            line_no = str(sheet.cell(row_idx, idx_lineno).value or "").strip() if idx_lineno else ""
-
-
-
-            item_code = str(sheet.cell(row_idx, idx_itemcode).value or "").strip() if idx_itemcode else ""
-
-
-
-            description = str(sheet.cell(row_idx, idx_desc).value or "").strip() if idx_desc else ""
-
-
-
-            uom = str(sheet.cell(row_idx, idx_uom).value or "").strip() if idx_uom else ""
-
-
-
-            qty_raw = sheet.cell(row_idx, idx_qty).value if idx_qty else None
-
-
-
-            rate_raw = sheet.cell(row_idx, idx_rate).value if idx_rate else None
-
-
-
-            gst_raw = sheet.cell(row_idx, idx_gst).value if idx_gst else None
-
-
-
-            amount_raw = sheet.cell(row_idx, idx_amount).value if idx_amount else None
-
-
-
-
-
-
-
-            # Validation
-
-
-
-            if not po_no:
-
-
-
-                row_errors.append(f"Row {row_idx}: PO No is required.")
-
-
-
-            if not site_id:
-
-
-
-                row_errors.append(f"Row {row_idx}: Site ID is required.")
-
-
-
-            if not item_code:
-
-
-
-                row_errors.append(f"Row {row_idx}: Item Code is required.")
-
-
-
-
-
-
-
-            qty = _parse_numeric(qty_raw)
-
-
-
-            rate = _parse_numeric(rate_raw)
-
-
-
-            gst = _parse_numeric(gst_raw)
-
-
-
-            amount = _parse_numeric(amount_raw)
-
-
-
-
-
-
-
-            # Auto-calculate amount if not provided: (qty * rate) + gst
-
-
-
-            if amount == Decimal("0") and (qty > 0 or rate > 0):
-
-
-
-                base_amt = qty * rate
-
-
-
-                amount = base_amt + gst
-
-
-
-
-
-
-
-            # Enforce duplicate rule within uploaded workbook
-
-
-
-            if po_no and site_id and item_code:
-
-
-
-                comp_key = (po_no.lower(), site_id.lower(), item_code.lower())
-
-
-
-                if comp_key in seen_composite_keys:
-
-
-
-                    row_errors.append(
-
-
-
-                        f"Row {row_idx}: Duplicate Item Code '{item_code}' for PO '{po_no}' and Site ID '{site_id}' within upload file."
-
-
-
-                    )
-
-
-
-                else:
-
-
-
-                    seen_composite_keys.add(comp_key)
-
-
-
-
-
-
-
-            parsed_records.append({
-
-
-
-                "row_idx": row_idx,
-
-
-
-                "po_no": po_no,
-
-
-
-                "site_id": site_id,
-
-
-
-                "line_number": line_no,
-
-
-
-                "item_code": item_code,
-
-
-
-                "item_description": description,
-
-
-
-                "uom": uom,
-
-
-
-                "po_qty": qty,
-
-
-
-                "po_rate": rate,
-
-
-
-                "gst_amount": gst,
-
-
-
-                "po_amount": qty * rate if (qty * rate) > 0 else amount,
-
-
-
-                "po_total_amount": amount
-
-
-
-            })
-
-
-
-
-
-
-
-        if not parsed_records:
-
-
-
-            raise HTTPException(
-
-
-
-                status_code=status.HTTP_400_BAD_REQUEST,
-
-
-
-                detail="No PO data rows found in uploaded file."
-
-
-
-            )
-
-
-
-
-
-
-
-        # Enforce duplicate rule against existing database records
-
-
-
-        if seen_composite_keys:
-
-
-
-            # Query existing records for these PO numbers
-
-
-
-            po_nos_list = list({item["po_no"] for item in parsed_records if item["po_no"]})
-
-
-
-            existing_db_records = self.db.query(
-
-
-
-                TelecomIndusPo.po_no,
-
-
-
-                TelecomIndusPo.site_id,
-
-
-
-                TelecomIndusPo.item_code
-
-
-
-            ).filter(
-
-
-
-                TelecomIndusPo.po_no.in_(po_nos_list)
-
-
-
-            ).all()
-
-
-
-
-
-
-
-            existing_db_keys: Set[Tuple[str, str, str]] = {
-
-
-
-                (
-
-
-
-                    (r[0] or "").strip().lower(),
-
-
-
-                    (r[1] or "").strip().lower(),
-
-
-
-                    (r[2] or "").strip().lower()
-
-
-
-                )
-
-
-
-                for r in existing_db_records
-
-
-
+            total_data_rows += 1
+            raw_row_map: Dict[str, Any] = {
+                raw_headers[c_idx]: _format_cell_for_report(row_values[c_idx])
+                for c_idx in range(num_headers)
             }
 
+            po_no = str(_cell(raw_tuple, idx_pono) or "").strip()
+            site_id = str(_cell(raw_tuple, idx_siteid) or "").strip()
+            line_no = str(_cell(raw_tuple, idx_lineno) or "").strip()
+            item_code = str(_cell(raw_tuple, idx_itemcode) or "").strip()
+            description = str(_cell(raw_tuple, idx_desc) or "").strip()
+            uom = str(_cell(raw_tuple, idx_uom) or "").strip()
+            qty_raw = _cell(raw_tuple, idx_qty)
+            rate_raw = _cell(raw_tuple, idx_rate)
+            gst_raw = _cell(raw_tuple, idx_gst)
+            amount_raw = _cell(raw_tuple, idx_amount)
 
+            row_specific_errors: List[str] = []
 
+            # Require every column present in the uploaded PO template to have a value
+            for c_idx in range(num_headers):
+                col_val = row_values[c_idx]
+                if col_val is None or not str(col_val).strip():
+                    row_specific_errors.append(f"{raw_headers[c_idx]} is required.")
 
+            if not idx_pono and not po_no:
+                row_specific_errors.append("PO No is required.")
+            if not idx_siteid and not site_id:
+                row_specific_errors.append("Site ID is required.")
+            if not idx_itemcode and not item_code:
+                row_specific_errors.append("Item Code is required.")
 
-
-
-            for item in parsed_records:
-
-
-
-                if item["po_no"] and item["site_id"] and item["item_code"]:
-
-
-
-                    check_key = (
-
-
-
-                        item["po_no"].lower(),
-
-
-
-                        item["site_id"].lower(),
-
-
-
-                        item["item_code"].lower()
-
-
-
+            # Rule 2: (PO No, Site ID) must match an uploaded Project template record
+            matched_customer = "Indus Towers Ltd"
+            if po_no and site_id:
+                po_site_key = (po_no.lower(), site_id.lower())
+                if po_site_key not in uploaded_project_po_sites:
+                    row_specific_errors.append(
+                        f"PO No '{po_no}' with Site ID '{site_id}' does not match any uploaded Project record. Please upload the Project template first."
                     )
+                else:
+                    matched_customer = uploaded_project_po_sites[po_site_key]
 
+            # Rule 3: Item Code must match GBPA page in Master login
+            gbpa_info: Dict[str, Any] = {}
+            if item_code:
+                gbpa_match = gbpa_items_by_code.get(item_code.lower())
+                if gbpa_match is None:
+                    row_specific_errors.append(f"Item Code '{item_code}' not found in Master GBPA.")
+                else:
+                    gbpa_info = gbpa_match
 
+            # Rule 4: No duplicate (PO No, Item Code) within file or in database
+            if po_no and item_code:
+                po_item_key = (po_no.lower(), item_code.lower())
+                if po_item_key in seen_file_po_items:
+                    row_specific_errors.append(
+                        f"Duplicate PO No '{po_no}' with Item Code '{item_code}' within upload file."
+                    )
+                elif po_item_key in existing_po_item_pairs:
+                    row_specific_errors.append(
+                        f"PO No '{po_no}' with Item Code '{item_code}' already exists in database."
+                    )
+                else:
+                    seen_file_po_items.add(po_item_key)
 
-                    if check_key in existing_db_keys:
+            # Retrieve UOM, GST, Amount from Master GBPA
+            if not uom and gbpa_info.get("uom"):
+                uom = gbpa_info["uom"]
 
+            qty = _parse_numeric(qty_raw)
+            rate = _parse_numeric(rate_raw)
+            if rate == Decimal("0") and gbpa_info.get("rate"):
+                rate = gbpa_info["rate"]
 
+            base_amt = (qty * rate).quantize(Decimal("0.01"))
 
-                        row_errors.append(
+            gst = _parse_numeric(gst_raw)
+            if gst == Decimal("0") and gbpa_info.get("gst_rate"):
+                gst = (base_amt * gbpa_info["gst_rate"] / Decimal("100")).quantize(Decimal("0.01"))
 
+            amount = _parse_numeric(amount_raw)
+            if amount == Decimal("0") and (base_amt > 0 or gst > 0):
+                amount = (base_amt + gst).quantize(Decimal("0.01"))
 
+            if row_specific_errors:
+                remark_text = "; ".join(row_specific_errors)
+                err_row = dict(raw_row_map)
+                err_row["Error Remarks"] = remark_text
+                error_rows.append(err_row)
+                row_errors.append(f"Row {row_idx}: {remark_text}")
+            else:
+                valid_records.append({
+                    "row_idx": row_idx,
+                    "customer_name": matched_customer,
+                    "po_no": po_no,
+                    "site_id": site_id,
+                    "line_number": line_no,
+                    "item_code": item_code,
+                    "item_description": description,
+                    "uom": uom,
+                    "po_qty": qty,
+                    "po_rate": rate,
+                    "gst_amount": gst,
+                    "po_amount": base_amt if base_amt > 0 else amount,
+                    "po_total_amount": amount,
+                })
 
-                            f"Row {item['row_idx']}: Duplicate Item Code '{item['item_code']}' already exists in database for PO '{item['po_no']}' and Site ID '{item['site_id']}'."
-
-
-
-                        )
-
-
-
-
-
-
-
-        if row_errors:
-
-
-
+        if total_data_rows == 0:
             raise HTTPException(
-
-
-
                 status_code=status.HTTP_400_BAD_REQUEST,
-
-
-
-                detail="; ".join(row_errors)
-
-
-
+                detail="No PO data rows found in uploaded file."
             )
 
+        imported_count = 0
+        if valid_records:
+            try:
+                new_pos = []
+                for item in valid_records:
+                    po_entry = TelecomIndusPo(
+                        company_name="Nexus",
+                        customer_name=item["customer_name"],
+                        po_no=item["po_no"],
+                        site_id=item["site_id"],
+                        line_number=item["line_number"],
+                        item_code=item["item_code"],
+                        item_description=item["item_description"],
+                        uom=item["uom"],
+                        po_qty=item["po_qty"],
+                        po_rate=item["po_rate"],
+                        po_amount=item["po_amount"],
+                        gst_amount=item["gst_amount"],
+                        po_total_amount=item["po_total_amount"],
+                    )
+                    new_pos.append(po_entry)
 
-
-
-
-
-
-        # Transactional insert
-
-
-
-        try:
-
-
-
-            new_pos = []
-
-
-
-            for item in parsed_records:
-
-
-
-                po_entry = TelecomIndusPo(
-
-
-
-                    company_name="Nexus",
-
-
-
-                    customer_name="Indus Towers Ltd",
-
-
-
-                    po_no=item["po_no"],
-
-
-
-                    site_id=item["site_id"],
-
-
-
-                    line_number=item["line_number"],
-
-
-
-                    item_code=item["item_code"],
-
-
-
-                    item_description=item["item_description"],
-
-
-
-                    uom=item["uom"],
-
-
-
-                    po_qty=item["po_qty"],
-
-
-
-                    po_rate=item["po_rate"],
-
-
-
-                    po_amount=item["po_amount"],
-
-
-
-                    gst_amount=item["gst_amount"],
-
-
-
-                    po_total_amount=item["po_total_amount"]
-
-
-
+                self.db.add_all(new_pos)
+                # Mark matching telecom_project rows as "JMS to be validate" if no task is set yet
+                uploaded_po_site_keys = {
+                    (item["po_no"].lower(), item["site_id"].lower())
+                    for item in valid_records
+                    if item["po_no"] and item["site_id"]
+                }
+                if uploaded_po_site_keys:
+                    po_nos_uploaded = list({k[0] for k in uploaded_po_site_keys})
+                    matching_projects = self.db.query(TelecomProject).filter(
+                        func.lower(TelecomProject.po_no).in_(po_nos_uploaded)
+                    ).all()
+                    for mp in matching_projects:
+                        k = ((mp.po_no or "").strip().lower(), (mp.site_id or "").strip().lower())
+                        if k in uploaded_po_site_keys and not (mp.current_task or "").strip():
+                            mp.current_task = "JMS to be validate"
+                self.db.commit()
+                imported_count = len(new_pos)
+            except Exception as e:
+                self.db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Database transaction failed: {str(e)}"
                 )
 
-
-
-                new_pos.append(po_entry)
-
-
-
-
-
-
-
-            self.db.add_all(new_pos)
-
-
-
-            self.db.commit()
-
-
-
-        except Exception as e:
-
-
-
-            self.db.rollback()
-
-
-
-            raise HTTPException(
-
-
-
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-
-
-
-                detail=f"Database transaction failed: {str(e)}"
-
-
-
-            )
-
-
-
-
-
-
-
-        imported_count = len(new_pos)
-
-
+        error_count = len(error_rows)
+        if error_count == 0:
+            msg = f"Successfully imported {imported_count} PO record(s)."
+        elif imported_count > 0:
+            msg = f"Imported {imported_count} PO record(s) with {error_count} error row(s)."
+        else:
+            msg = f"PO upload failed: {error_count} error row(s) found. Download the error report for details."
 
         return CommercialBulkUploadResponse(
-
-
-
-            success=True,
-
-
-
-            message=f"Successfully imported {imported_count} PO records into telecom_indus_po.",
-
-
-
+            success=(error_count == 0),
+            message=msg,
             imported_count=imported_count,
-
-
-
-            total_count=imported_count,
-
-
-
-            error_count=0,
-
-
-
-            errors=[]
-
-
-
+            total_count=total_data_rows,
+            error_count=error_count,
+            errors=row_errors,
+            template_headers=raw_headers,
+            error_rows=error_rows,
         )
 
 
@@ -2581,6 +2093,112 @@ class CommercialProjectService:
 
 
 
+
+    def get_jms_projects_list(self) -> Dict[str, Any]:
+        """
+        Return uploaded PO records grouped by (po_no, site_id) from `telecom_indus_po`
+        enriched with matching `telecom_project` metadata for the Commercial Manager JMS page.
+        Defaults task to 'JMS to be validate'.
+        """
+        from sqlalchemy import text
+
+        rows = self.db.execute(text("""
+            WITH po_summary AS (
+                SELECT
+                    MIN(project_po_line_item_id) AS first_po_id,
+                    TRIM(po_no) AS po_no,
+                    TRIM(site_id) AS site_id,
+                    MAX(customer_name) AS customer_name,
+                    COALESCE(SUM(COALESCE(po_total_amount, po_amount, 0)), 0) AS total_amount,
+                    COUNT(*) AS line_count,
+                    MIN(created_at) AS first_created_at
+                FROM telecom_indus_po
+                WHERE po_no IS NOT NULL AND TRIM(po_no) <> ''
+                GROUP BY TRIM(po_no), TRIM(site_id)
+            )
+            SELECT
+                ps.first_po_id,
+                ps.po_no,
+                ps.site_id,
+                COALESCE(NULLIF(TRIM(tp.customer_name), ''), ps.customer_name, 'Indus Towers Ltd') AS customer_name,
+                ps.total_amount,
+                ps.line_count,
+                ps.first_created_at,
+                tp.project_id,
+                tp.project_code,
+                tp.site_name,
+                tp.project_type,
+                tp.sub_project_type,
+                tp.po_type,
+                tp.po_date,
+                tp.completion_date,
+                tp.current_task,
+                tp.support_required,
+                tp.pending_with,
+                tp.remarks
+            FROM po_summary ps
+            LEFT JOIN telecom_project tp
+                ON LOWER(TRIM(tp.po_no)) = LOWER(ps.po_no)
+               AND LOWER(TRIM(tp.site_id)) = LOWER(COALESCE(ps.site_id, ''))
+            ORDER BY ps.first_po_id DESC
+        """)).fetchall()
+
+        today = date.today()
+        items: List[Dict[str, Any]] = []
+        for r in rows:
+            (
+                first_po_id, po_no, site_id, customer_name, total_amount, line_count, first_created_at,
+                project_id, project_code, site_name, project_type, sub_project_type, po_type,
+                po_date, completion_date, current_task, support_required, pending_with, remarks
+            ) = r
+
+            raw_task = str(current_task or "").strip()
+            t_low = raw_task.lower()
+            if any(skip in t_low for skip in ("wcc", "po amend", "amendment", "receivable", "invoice")):
+                continue
+
+            if "reject" in t_low:
+                norm_task = "Rejected"
+            elif "pending" in t_low or "approval" in t_low:
+                norm_task = "Approval Pending"
+            else:
+                norm_task = "JMS to be validate"
+
+            if po_date:
+                date_str = po_date.strftime("%d/%m/%Y")
+            elif first_created_at:
+                date_str = first_created_at.strftime("%d/%m/%Y")
+            else:
+                date_str = today.strftime("%d/%m/%Y")
+
+            if completion_date:
+                end_d = completion_date.date() if isinstance(completion_date, datetime) else completion_date
+                ageing_str = f"{max(0, (today - end_d).days)} Days"
+            else:
+                ageing_str = "0 Days"
+
+            raw_amt = float(total_amount or 0)
+            items.append({
+                "id": f"prj-{project_id}" if project_id else f"po-{first_po_id}",
+                "customerName": customer_name or "",
+                "date": date_str,
+                "poNo": po_no or "",
+                "projectId": project_code or "",
+                "siteId": site_id or "",
+                "siteName": site_name or "",
+                "projectType": project_type or "",
+                "subProjectType": sub_project_type or "",
+                "poType": po_type or "",
+                "supportRequired": support_required or "",
+                "pendingWith": pending_with or "",
+                "remarks": remarks or "",
+                "task": norm_task,
+                "ageing": ageing_str,
+                "rawAmount": raw_amt,
+                "lineCount": int(line_count or 0),
+            })
+
+        return {"items": items, "total": len(items)}
 
     def get_po_amend_projects_list(self) -> CommercialProjectListResponse:
 

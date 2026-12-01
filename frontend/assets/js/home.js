@@ -319,14 +319,11 @@ async function loadCommercialProjectsFromApi() {
           };
         });
       } else {
-        const jmsStates = ["JMS to be validate", "Approval Pending", "Rejected"];
-        currentDataset = visibleData.map((item, idx) => {
+        currentDataset = visibleData.map(item => {
           const rawT = (item.task || '').toLowerCase();
           let normTask = 'JMS to be validate';
           if (rawT.includes('reject')) normTask = 'Rejected';
           else if (rawT.includes('pending') || rawT.includes('approval')) normTask = 'Approval Pending';
-          else if (rawT.includes('validate')) normTask = 'JMS to be validate';
-          else normTask = jmsStates[idx % jmsStates.length];
           return {
             ...item,
             task: normTask
@@ -3906,7 +3903,57 @@ const defaultJmsItems = [
   }
 ];
 
-let commercialJmsData = [...defaultJmsItems];
+let commercialJmsData = [];
+
+async function loadCommercialJmsFromApi() {
+  if (typeof NexusApi === 'undefined' || !NexusApi.commercial || !NexusApi.commercial.jms || !NexusApi.commercial.jms.getProjects) {
+    return;
+  }
+  try {
+    const response = await NexusApi.commercial.jms.getProjects();
+    window._commercialJmsLoadedFromApi = true;
+    const rawItems = (response && Array.isArray(response.items)) ? response.items : [];
+    commercialJmsData = rawItems.map(item => {
+      const rawAmt = Number(item.rawAmount || 0);
+      return {
+        ...item,
+        task: item.task || 'JMS to be validate',
+        amount: typeof formatIndianCurrency === 'function' ? formatIndianCurrency(rawAmt) : String(rawAmt),
+        rawAmount: rawAmt
+      };
+    });
+  } catch (err) {
+    console.error('Error fetching commercial JMS projects from API:', err);
+  }
+
+  if (currentModule === 'worklist' && typeof currentWorklistView !== 'undefined' && currentWorklistView === 'jms') {
+    const role = (typeof getAuthenticatedUserRole === 'function') ? getAuthenticatedUserRole() : '';
+    let visibleData = (commercialJmsData || []).filter(item => {
+      const tLower = (item.task || '').trim().toLowerCase();
+      return !tLower.includes('wcc') && !tLower.includes('po amend') && !tLower.includes('amendment') && !tLower.includes('receivable');
+    });
+    currentDataset = visibleData.map(item => {
+      const rawT = (item.task || '').toLowerCase();
+      let normTask = 'JMS to be validate';
+      if (rawT.includes('reject')) normTask = 'Rejected';
+      else if (rawT.includes('pending') || rawT.includes('approval')) normTask = 'Approval Pending';
+      if (role === 'Project Manager' && normTask === 'JMS to be validate') {
+        normTask = 'Approval Pending';
+      }
+      return { ...item, task: normTask };
+    });
+    filteredDataset = [...currentDataset];
+    if (typeof applyFiltersAndRender === 'function') {
+      applyFiltersAndRender();
+    } else if (typeof renderWorklistTableBody === 'function') {
+      renderWorklistTableBody();
+    }
+    if (typeof renderWorklistFooter === 'function') {
+      renderWorklistFooter();
+    }
+  }
+}
+window.loadCommercialJmsFromApi = loadCommercialJmsFromApi;
 
 function calculateAgeingFromEndDate(endDateStr) {
   if (!endDateStr) return "0 Days";
@@ -3943,68 +3990,16 @@ function calculateAgeingFromEndDate(endDateStr) {
 window.calculateAgeingFromEndDate = calculateAgeingFromEndDate;
 
 function syncCommercialJmsDataWithNewProject() {
-  if (typeof commercialWorklistData === 'undefined' || !Array.isArray(commercialWorklistData) || commercialWorklistData.length === 0) {
-    if (typeof localStorage !== 'undefined') {
-      try {
-        const saved = localStorage.getItem('commercialWorklistData');
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            commercialWorklistData = parsed;
-          }
-        }
-      } catch (e) {}
-    }
+  // JMS page is strictly populated from uploaded PO template records via /commercial/jms/projects
+  if (!Array.isArray(commercialJmsData)) {
+    commercialJmsData = [];
   }
-
-  if (typeof commercialWorklistData === 'undefined' || !Array.isArray(commercialWorklistData) || commercialWorklistData.length === 0) {
-    commercialJmsData = defaultJmsItems.map(item => ({ ...item }));
-    return;
+  if (typeof loadCommercialJmsFromApi === 'function' && !window._commercialJmsLoadedFromApi && !window._fetchingCommercialJms) {
+    window._fetchingCommercialJms = true;
+    loadCommercialJmsFromApi().finally(() => {
+      window._fetchingCommercialJms = false;
+    });
   }
-  const jmsEligible = commercialWorklistData.filter(np => {
-    const t = (np.task || np.current_task || '').toLowerCase();
-    const s = (np.projectStatus || np.status || '').toLowerCase();
-    if (t.includes('wcc') || s.includes('wcc')) return false;
-    if (t.includes('po amend') || t.includes('amendment') || s.includes('po amend') || s.includes('amendment')) return false;
-    if (t.includes('receivable') || s.includes('receivable')) return false;
-    if (t.includes('invoice') || s.includes('invoice')) return false;
-    return true;
-  });
-  const sourceList = jmsEligible.length > 0 ? jmsEligible : (commercialWorklistData.length > 0 ? commercialWorklistData.slice(0, 5) : defaultJmsItems);
-  const jmsStates = ["JMS to be validate", "Approval Pending", "Rejected"];
-  commercialJmsData = sourceList.map((np, idx) => {
-    const existing = (commercialJmsData || []).find(j => String(j.id) === String(np.id) || (np.poNo && j.poNo === np.poNo));
-    
-    // Distribute randomized states across the 3 tasks unless user explicitly modified it in session
-    let assignedTask = "";
-    if (existing && existing.task && jmsStates.includes(existing.task) && existing._userModified) {
-      assignedTask = existing.task;
-    } else {
-      assignedTask = jmsStates[idx % jmsStates.length];
-    }
-    
-    const rawAmt = np.poAmount || (existing ? (existing.rawAmount || 245000) : 245000);
-    const computedAgeing = np.ageing || (np.completionDate ? calculateAgeingFromEndDate(np.completionDate) : "0 Days");
-    return {
-      id: np.id || `jms-${idx + 1}`,
-      date: np.date || np.submitDate || (existing && existing.date) || "12/08/2026",
-      poNo: np.poNo || (existing && existing.poNo) || "",
-      projectId: np.projectId || np.project_code || (existing && existing.projectId) || "",
-      siteName: np.siteName || (existing && existing.siteName) || "",
-      siteId: np.siteId || (existing && existing.siteId) || "",
-      projectType: np.projectType || (existing && existing.projectType) || "New Build",
-      subProjectType: np.subProjectType || (existing && existing.subProjectType) || "Civil",
-      poType: np.poType || (existing && existing.poType) || "Opex",
-      supportRequired: np.supportRequired || (existing && existing.supportRequired) || "Site Survey Documentation",
-      pendingWith: np.pendingWith || (existing && existing.pendingWith) || "Project Manager",
-      remarks: np.remarks || (existing && existing.remarks) || "Pending verification",
-      task: assignedTask,
-      _userModified: existing ? !!existing._userModified : false,
-      ageing: computedAgeing,
-      amount: formatIndianCurrency(rawAmt),
-      rawAmount: rawAmt
-    };
-  });
 }
 
 function formatIndianCurrency(num) {
@@ -36688,23 +36683,18 @@ function loadWorklistDataset() {
       currentDataset = [];
       filteredDataset = [];
     } else if (currentWorklistView === 'jms') {
-      syncCommercialJmsDataWithNewProject();
+      if (typeof loadCommercialJmsFromApi === 'function') {
+        loadCommercialJmsFromApi();
+      }
       let visibleData = (commercialJmsData || []).filter(item => {
         const tLower = (item.task || '').trim().toLowerCase();
         return !tLower.includes('wcc') && !tLower.includes('po amend') && !tLower.includes('amendment') && !tLower.includes('receivable');
       });
-      const realItems = visibleData.filter(item => !String(item.id || '').startsWith('cw-') && !String(item.siteId || '').startsWith('IN-12345'));
-      if (realItems.length > 0) {
-        visibleData = realItems;
-      }
-      const jmsStates = ["JMS to be validate", "Approval Pending", "Rejected"];
-      currentDataset = visibleData.map((item, idx) => {
+      currentDataset = visibleData.map(item => {
         const rawT = (item.task || '').toLowerCase();
         let normTask = 'JMS to be validate';
         if (rawT.includes('reject')) normTask = 'Rejected';
         else if (rawT.includes('pending') || rawT.includes('approval')) normTask = 'Approval Pending';
-        else if (rawT.includes('validate')) normTask = 'JMS to be validate';
-        else normTask = jmsStates[idx % jmsStates.length];
         return {
           ...item,
           task: normTask
@@ -45582,19 +45572,10 @@ function applyFiltersAndRender() {
 
   if (currentModule === 'worklist' && isCommercialWorklistView) {
     if (currentWorklistView === 'new_project') {
-      if (!currentDataset || currentDataset.length === 0 || !currentDataset.some(r => r.customerName)) {
-        currentDataset = commercialWorklistData.map(item => ({ ...item }));
-      }
-
-      filteredDataset = currentDataset.filter(row => {
-        for (const [colKey, allowedSet] of Object.entries(activeColumnFilters)) {
-          const cellVal = String(row[colKey] !== undefined ? row[colKey] : '');
-          if (!allowedSet.has(cellVal)) {
-            return false;
-          }
-        }
-        return true;
-      });
+      // Commercial Manager -> New Project stores uploaded data in DB only
+      // and displays it in Projects landing page & Project Manager -> New Project instead.
+      currentDataset = [];
+      filteredDataset = [];
       updateCommercialWorklistFooterCount();
 
       if (filteredDataset.length === 0) {
@@ -45657,15 +45638,13 @@ function applyFiltersAndRender() {
             const tLower = (item.task || '').trim().toLowerCase();
             return !tLower.includes('wcc') && !tLower.includes('po amend') && !tLower.includes('amendment') && !tLower.includes('receivable');
           })
-          .map((item, idx) => {
-            let assignedTask = jmsStates[idx % jmsStates.length];
+          .map(item => {
+            let assignedTask = "JMS to be validate";
             const tLower = (item.task || '').toLowerCase();
             if (tLower.includes('reject')) {
               assignedTask = "Rejected";
             } else if (tLower.includes('pending') || tLower.includes('submit') || tLower.includes('approval')) {
               assignedTask = "Approval Pending";
-            } else if (tLower.includes('validate')) {
-              assignedTask = "JMS to be validate";
             }
             return {
               ...item,
@@ -45673,15 +45652,13 @@ function applyFiltersAndRender() {
             };
           });
       } else {
-        currentDataset = currentDataset.map((item, idx) => {
-          let assignedTask = jmsStates[idx % jmsStates.length];
+        currentDataset = currentDataset.map(item => {
+          let assignedTask = "JMS to be validate";
           const tLower = (item.task || '').toLowerCase();
           if (tLower.includes('reject')) {
             assignedTask = "Rejected";
           } else if (tLower.includes('pending') || tLower.includes('submit') || tLower.includes('approval')) {
             assignedTask = "Approval Pending";
-          } else if (tLower.includes('validate')) {
-            assignedTask = "JMS to be validate";
           }
           return {
             ...item,
@@ -63850,26 +63827,19 @@ window.handleBulkCsvFileSelected = async function(input) {
 
     const triggerBtn = document.getElementById('btnTriggerBulkCsvUpload');
     const loaderOverlay = document.getElementById('bulkUploadLoaderOverlay');
-    const loaderText = document.getElementById('lblBulkUploadLoaderText');
+    if (loaderOverlay) loaderOverlay.style.display = 'none';
     if (triggerBtn) {
       triggerBtn.style.pointerEvents = 'none';
       triggerBtn.style.opacity = '0.6';
     }
     isBulkUploadingActive = true;
 
-    // Show loader spinner only if extraction/DB insert takes >250ms (avoids unnecessary flash on fast uploads)
-    let bulkLoaderTimer = setTimeout(() => {
-      if (loaderOverlay && isBulkUploadingActive) {
-        if (loaderText) loaderText.textContent = `Extracting & saving ${currentBulkUploadPageName || 'records'}...`;
-        loaderOverlay.style.display = 'flex';
-      }
-    }, 250);
+    // Use the regular global app spinner instead of the inline loader inside the Bulk Upload card
+    if (typeof window.NexusLoader !== 'undefined' && typeof window.NexusLoader.show === 'function') {
+      window.NexusLoader.show(`Uploading ${currentBulkUploadPageName || 'records'}...`);
+    }
 
     const hideBulkUploadLoader = () => {
-      if (bulkLoaderTimer) {
-        clearTimeout(bulkLoaderTimer);
-        bulkLoaderTimer = null;
-      }
       if (loaderOverlay) loaderOverlay.style.display = 'none';
       if (typeof window.NexusLoader !== 'undefined' && typeof window.NexusLoader.forceHide === 'function') {
         window.NexusLoader.forceHide();
@@ -64019,10 +63989,14 @@ window.handleBulkCsvFileSelected = async function(input) {
             result = await NexusApi.commercial.uploadProjects(file);
           }
           clearApiCache();
-          // Refresh commercial projects in the background ONLY if rows were imported,
+          // Refresh commercial projects / JMS in the background ONLY if rows were imported,
           // so the bulk upload dialog & history table update immediately without blocking.
-          if (result && Number(result.imported_count || 0) > 0 && typeof loadCommercialProjectsFromApi === 'function') {
-            loadCommercialProjectsFromApi().catch(e => console.error('Background project refresh failed:', e));
+          if (result && Number(result.imported_count || 0) > 0) {
+            if (uploadTypeVal === 'po' && typeof loadCommercialJmsFromApi === 'function') {
+              loadCommercialJmsFromApi().catch(e => console.error('Background JMS refresh failed:', e));
+            } else if (typeof loadCommercialProjectsFromApi === 'function') {
+              loadCommercialProjectsFromApi().catch(e => console.error('Background project refresh failed:', e));
+            }
           }
         }
       } else if (pageKey.includes('receivable') || (isWorklistOrAccounts && typeof currentWorklistView !== 'undefined' && currentWorklistView === 'receivable')) {

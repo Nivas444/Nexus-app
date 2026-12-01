@@ -3318,7 +3318,9 @@
             <div class="form-row-group">
               <label class="form-label" for="inpMaterialDescription">Material Description</label>
               <div class="form-input-wrap">
-                <input type="text" class="form-input-control" id="inpMaterialDescription" placeholder="">
+                <select class="form-input-control" id="inpMaterialDescription">
+                  <option value="">Select Material Description</option>
+                </select>
               </div>
             </div>
 
@@ -6390,6 +6392,34 @@
         </div>
 
         <!-- Expense Details Modal Tab -->
+        <!-- PO Expense Items Modal Tab (Opened when clicking PO Expense inside Expense Details) -->
+        <div class="side-form-card project-info-modal-card" id="poExpenseItemsModal"
+          style="display: none; width: 760px !important; max-width: 96vw; margin: auto;">
+          <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
+            <div class="side-form-title-badge" id="lblPoExpenseItemsTitle"
+              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap;">
+              PO Expense
+            </div>
+            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center;">
+              <button type="button" class="side-form-close-btn" id="btnClosePoExpenseItemsModal" onclick="closePoExpenseItemsModal()"
+                aria-label="Close" style="color: #ef4444; font-size: 32px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0;">&times;</button>
+            </div>
+          </div>
+          <div style="height: 10px;"></div>
+          <div class="contact-table-wrap" style="padding: 0 24px 24px; max-height: 62vh; overflow-y: auto; overflow-x: hidden;">
+            <table class="projects-custom-table" id="tblPoExpenseItemsTable" style="width: 100%; border-collapse: collapse; table-layout: fixed; border-radius: 8px; overflow: hidden; border: 1px solid #cbd5e1;">
+              <thead>
+                <tr style="background-color: #8c9399;">
+                  <th style="text-align: center; padding: 12px 16px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.95rem;">
+                    Item Name
+                  </th>
+                </tr>
+              </thead>
+              <tbody id="tblPoExpenseItemsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
         <div class="side-form-card project-info-modal-card" id="pmExpenseDetailsModal"
           style="display: none; width: 820px !important; max-width: 96vw; margin: auto;">
           <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
@@ -17488,12 +17518,12 @@
     </div>
   </div>
 
-  <script src="assets/js/api.js?v=20261201_02"></script>
+  <script src="assets/js/api.js?v=20261201_03"></script>
   <script src="assets/js/module-loader.js?v=20261130_01"></script>
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
   <script src="assets/js/components/excel-filters.js?v=20261201_01"></script>
-  <script src="assets/js/home.js?v=20261201_09"></script>
+  <script src="assets/js/home.js?v=20261201_13"></script>
 </body>
 
 </html>

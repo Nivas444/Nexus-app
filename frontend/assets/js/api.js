@@ -339,7 +339,7 @@
       _loaderDelayTimer = setTimeout(() => {
         _loaderDelayTimer = null;
         showNow();
-      }, 450);
+      }, 150);
     }
   }
 
@@ -353,14 +353,14 @@
       if (_loaderHideTimer) {
         clearTimeout(_loaderHideTimer);
       }
-      // Debounce hide slightly so sequential requests never flicker the spinner off/on
+      // Smooth hide debounce (350ms) so sequential initial GETs merge into one steady loader without flickering
       _loaderHideTimer = setTimeout(() => {
         _loaderHideTimer = null;
         if (_loaderCount === 0) {
           const overlay = (typeof document !== 'undefined') ? document.getElementById('nexusGlobalLoaderOverlay') : null;
           if (overlay) overlay.classList.remove('active');
         }
-      }, 250);
+      }, 350);
     }
   }
 
@@ -405,11 +405,12 @@
 
       const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
       const isMutation = method !== 'GET';
-      // Only auto-show the global spinner on mutations or explicit forceLoader calls;
-      // background GET refreshes load silently without flickering the full-screen loader.
+      // Show global spinner on mutations, explicit forceLoader calls, or when table has no visible data yet
+      // (hide debounce merges back-to-back initial GETs into a single smooth spinner with no flicker)
       const useLoader = !_shouldSkipGlobalLoader(urlStr, init) && (
         isMutation ||
-        Boolean(init && init.forceLoader)
+        Boolean(init && init.forceLoader) ||
+        !_hasVisiblePageData()
       );
       if (useLoader) {
         _beginGlobalLoader(_getLoaderLabelForMethod(method), isMutation);
@@ -1910,6 +1911,7 @@
         if (params.page_size || params.limit) query.set('page_size', params.page_size || params.limit);
         if (params.search) query.set('search', params.search);
         if (params.tower_type) query.set('tower_type', params.tower_type);
+        if (params.customer_name) query.set('customer_name', params.customer_name);
         if (params.status) query.set('status', params.status);
         if (params.sort_by) query.set('sort_by', params.sort_by);
         if (params.sort_desc !== undefined) query.set('sort_desc', params.sort_desc);
@@ -1943,9 +1945,12 @@
           body: JSON.stringify(payload)
         });
       },
-      async bulkUpload(file) {
+      async bulkUpload(file, customerName) {
         const formData = new FormData();
         formData.append('file', file);
+        if (customerName && String(customerName).trim()) {
+          formData.append('customer_name', String(customerName).trim());
+        }
         return await request('/customer/indus/sites/bulk-upload', {
           method: 'POST',
           body: formData
@@ -1960,6 +1965,7 @@
         if (params.page_size || params.limit) query.set('page_size', params.page_size || params.limit);
         if (params.search) query.set('search', params.search);
         if (params.item_type) query.set('item_type', params.item_type);
+        if (params.customer_name) query.set('customer_name', params.customer_name);
         if (params.status) query.set('status', params.status);
         if (params.sort_by) query.set('sort_by', params.sort_by);
         if (params.sort_desc !== undefined) query.set('sort_desc', params.sort_desc);
@@ -1981,9 +1987,12 @@
           body: JSON.stringify(payload)
         });
       },
-      async bulkUpload(file) {
+      async bulkUpload(file, customerName) {
         const formData = new FormData();
         formData.append('file', file);
+        if (customerName && String(customerName).trim()) {
+          formData.append('customer_name', String(customerName).trim());
+        }
         return await request('/customer/indus/gbpa/bulk-upload', {
           method: 'POST',
           body: formData
@@ -2022,9 +2031,12 @@
       async delete(materialId) {
         return await request(`/customer/indus/gbpa/materials/${materialId}`, { method: 'DELETE' });
       },
-      async bulkUpload(file) {
+      async bulkUpload(file, customerName) {
         const formData = new FormData();
         formData.append('file', file);
+        if (customerName && String(customerName).trim()) {
+          formData.append('customer_name', String(customerName).trim());
+        }
         return await request('/customer/indus/gbpa/materials/bulk-upload', {
           method: 'POST',
           body: formData
@@ -2063,9 +2075,12 @@
       async delete(expenseId) {
         return await request(`/customer/indus/gbpa/expenses/${expenseId}`, { method: 'DELETE' });
       },
-      async bulkUpload(file) {
+      async bulkUpload(file, customerName) {
         const formData = new FormData();
         formData.append('file', file);
+        if (customerName && String(customerName).trim()) {
+          formData.append('customer_name', String(customerName).trim());
+        }
         return await request('/customer/indus/gbpa/expenses/bulk-upload', {
           method: 'POST',
           body: formData
@@ -2138,9 +2153,12 @@
       async delete(infraId) {
         return await request(`/customer/indus/infra/${infraId}`, { method: 'DELETE' });
       },
-      async bulkUpload(file) {
+      async bulkUpload(file, customerName) {
         const formData = new FormData();
         formData.append('file', file);
+        if (customerName && String(customerName).trim()) {
+          formData.append('customer_name', String(customerName).trim());
+        }
         return await request('/customer/indus/infra/bulk-upload', {
           method: 'POST',
           body: formData

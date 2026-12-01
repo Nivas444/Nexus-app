@@ -175,7 +175,7 @@
 
   async function fetchIndusSites(renderAfter = true) {
     try {
-      const resp = await NexusApi.indusSites.getAll({ page: 1, page_size: 500 });
+      const resp = await NexusApi.indusSites.getAll({ customer_name: getActiveGbpaCustomerName(), page: 1, page_size: 500 });
       indusSiteData = (resp && resp.items) ? resp.items : [];
       if (currentIndusSubpage === 'site') {
         currentDataset = [...indusSiteData];
@@ -204,7 +204,7 @@
   async function fetchIndusGbpa(renderAfter = true) {
     try {
       if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpa) {
-        const resp = await NexusApi.indusGbpa.getAll({ page: 1, page_size: 500 });
+        const resp = await NexusApi.indusGbpa.getAll({ customer_name: getActiveGbpaCustomerName(), page: 1, page_size: 500 });
         const rawItems = (resp && resp.items) ? resp.items : [];
         indusProductsData = rawItems.map(item => {
           const isNsActive = Boolean(item.non_standard === true || item.nonStandard === true || String(item.non_standard).toLowerCase() === 'true' || String(item.non_standard).toLowerCase() === 'active');
@@ -242,7 +242,7 @@
   async function fetchIndusInfra(renderAfter = true) {
     try {
       if (typeof NexusApi !== 'undefined' && NexusApi.indusInfra) {
-        const resp = await NexusApi.indusInfra.getAll({ customer_name: 'Indus Tower Ltd', page: 1, page_size: 500 });
+        const resp = await NexusApi.indusInfra.getAll({ customer_name: getActiveGbpaCustomerName(), page: 1, page_size: 500 });
         indusInfraData = (resp && resp.items) ? resp.items : [];
       }
       if (currentIndusSubpage === 'infra') {

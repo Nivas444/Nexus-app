@@ -23,6 +23,7 @@ def list_gbpa(
     search: Optional[str] = Query(None, description="Search by item code, name, description, HSN/SAC code, UOM"),
     item_type: Optional[str] = Query(None, description="Filter by item type (Capex / Opex)"),
     status: Optional[str] = Query(None, description="Filter by Active or In - Active"),
+    customer_name: Optional[str] = Query(None, description="Filter by Customer Name"),
     sort_by: str = Query("item_id", description="Column to sort by"),
     sort_desc: bool = Query(False, description="Sort descending if true"),
     db: Session = Depends(get_db)
@@ -38,7 +39,8 @@ def list_gbpa(
         item_type=item_type,
         status_filter=status,
         sort_by=sort_by,
-        sort_desc=sort_desc
+        sort_desc=sort_desc,
+        customer_name=customer_name
     )
 
 @router.get("/customer/indus/gbpa/{item_id}", response_model=IndusGbpaResponse, summary="Get Indus GBPA Item")
@@ -98,7 +100,7 @@ def delete_gbpa(
     service = IndusGbpaService(db)
     return service.delete_gbpa(item_id)
 
-from fastapi import File, UploadFile
+from fastapi import File, Form, UploadFile
 
 @router.post("/customer/indus/gbpa/bulk-upload", summary="Bulk Upload GBPA Items")
 @router.post("/customer/indus/products/bulk-upload", summary="Bulk Upload GBPA Items (Products Alias)", include_in_schema=False)
@@ -106,6 +108,7 @@ from fastapi import File, UploadFile
 @router.post("/indus/products/bulk-upload", summary="Bulk Upload GBPA Items (Direct Products Alias)", include_in_schema=False)
 async def bulk_upload_gbpa(
     file: UploadFile = File(..., description="Official Indus GBPA Excel (.xlsx/.xls) or CSV template file"),
+    customer_name: Optional[str] = Form(None, description="Active customer name"),
     db: Session = Depends(get_db)
 ):
     """
@@ -113,6 +116,6 @@ async def bulk_upload_gbpa(
     """
     content = await file.read()
     service = IndusGbpaService(db)
-    return service.process_bulk_upload(content, filename=file.filename or "")
+    return service.process_bulk_upload(content, filename=file.filename or "", default_customer_name=customer_name)
 
 

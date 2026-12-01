@@ -47,7 +47,7 @@ class ProductService:
         msq_val = _fmt_clean(prod.msq)
         moq_val = _fmt_clean(prod.moq)
 
-        cmp_val = float(prod.cmp) if prod.cmp is not None else 450000.00
+        cmp_val = float(prod.cmp) if prod.cmp is not None else 0.00
         formatted_price = f"{cmp_val:,.2f}"
 
         return ProductResponse(

@@ -26,6 +26,7 @@ def list_sites(
     search: Optional[str] = Query(None, description="Search by site code, name, WH ID, town, district, FSE, AOM"),
     tower_type: Optional[str] = Query(None, description="Filter by tower type (GBT, RTT, Pole)"),
     status: Optional[str] = Query(None, description="Filter by Active or In - Active"),
+    customer_name: Optional[str] = Query(None, description="Filter by Customer Name"),
     sort_by: str = Query("site_id", description="Column to sort by"),
     sort_desc: bool = Query(True, description="Sort descending if true"),
     db: Session = Depends(get_db)
@@ -41,7 +42,8 @@ def list_sites(
         tower_type=tower_type,
         status_filter=status,
         sort_by=sort_by,
-        sort_desc=sort_desc
+        sort_desc=sort_desc,
+        customer_name=customer_name
     )
 
 @router.get("/customer/indus/sites/{site_id}", response_model=IndusSiteResponse, summary="Get Indus Site Details")
@@ -125,13 +127,14 @@ def save_site_contact(
     service = IndusSiteService(db)
     return service.save_site_contact(site_id, payload)
 
-from fastapi import File, UploadFile
+from fastapi import File, Form, UploadFile
 
 @router.post("/customer/indus/sites/bulk-upload", summary="Bulk Upload Indus Sites")
 @router.post("/master/indus/sites/bulk-upload", summary="Bulk Upload Indus Sites (Master Alias)", include_in_schema=False)
 @router.post("/indus/sites/bulk-upload", summary="Bulk Upload Indus Sites (Direct Alias)", include_in_schema=False)
 async def bulk_upload_sites(
     file: UploadFile = File(..., description="Official Indus Site Excel (.xlsx/.xls) or CSV template file"),
+    customer_name: Optional[str] = Form(None, description="Active customer name"),
     db: Session = Depends(get_db)
 ):
     """
@@ -139,5 +142,5 @@ async def bulk_upload_sites(
     """
     content = await file.read()
     service = IndusSiteService(db)
-    return service.process_bulk_upload(content, filename=file.filename or "")
+    return service.process_bulk_upload(content, filename=file.filename or "", default_customer_name=customer_name)
 

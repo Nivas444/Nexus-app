@@ -60,10 +60,6 @@ def resolve_customer_name(db: Session, customer_identifier: Optional[str]) -> st
     if cust and cust.customer_name:
         return cust.customer_name
 
-    # 3. If "indus" in string, normalize to canonical "Indus Tower Ltd"
-    if "indus" in raw.lower():
-        return "Indus Tower Ltd"
-
     return raw
 
 
@@ -240,7 +236,7 @@ class GbpaMaterialsService:
             )
         return {"success": True, "message": f"Material {material_id} deleted successfully."}
 
-    def process_bulk_upload(self, file_content: bytes, filename: str = "") -> Dict[str, Any]:
+    def process_bulk_upload(self, file_content: bytes, filename: str = "", default_customer_name: Optional[str] = None) -> Dict[str, Any]:
         """Parses Excel or CSV content and bulk-inserts records into indus_customer_gpba_materials."""
         import re
         from app.core.bulk_upload_utils import extract_bulk_upload_rows
@@ -276,7 +272,10 @@ class GbpaMaterialsService:
                                 return rv
                     return default
 
-                cust_name = resolve_customer_name(self.db, str(get_val("Customer", default="Indus Tower Ltd") or "Indus Tower Ltd"))
+                if default_customer_name and default_customer_name.strip():
+                    cust_name = resolve_customer_name(self.db, default_customer_name.strip())
+                else:
+                    cust_name = resolve_customer_name(self.db, str(get_val("Customer", default="Indus Tower Ltd") or "Indus Tower Ltd"))
                 item_code = str(get_val("Item Code", "ItemCode", default="") or "").strip()
                 mat_head = str(get_val("Material Head", "MaterialHead", "Head", default="") or "").strip()
                 mat_cat = str(get_val("Material Categry", "Material Category", "Category", default="Material") or "Material").strip()
@@ -501,7 +500,7 @@ class GbpaExpensesService:
             )
         return {"success": True, "message": f"Expense {expense_id} deleted successfully."}
 
-    def process_bulk_upload(self, file_content: bytes, filename: str = "") -> Dict[str, Any]:
+    def process_bulk_upload(self, file_content: bytes, filename: str = "", default_customer_name: Optional[str] = None) -> Dict[str, Any]:
         """Parses Excel or CSV content and bulk-inserts records into indus_customer_gbpa_expenses."""
         import re
         from app.core.bulk_upload_utils import extract_bulk_upload_rows
@@ -537,7 +536,10 @@ class GbpaExpensesService:
                                 return rv
                     return default
 
-                cust_name = resolve_customer_name(self.db, str(get_val("Customer", default="Indus Tower Ltd") or "Indus Tower Ltd"))
+                if default_customer_name and default_customer_name.strip():
+                    cust_name = resolve_customer_name(self.db, default_customer_name.strip())
+                else:
+                    cust_name = resolve_customer_name(self.db, str(get_val("Customer", default="Indus Tower Ltd") or "Indus Tower Ltd"))
                 item_code = str(get_val("Item Code", "ItemCode", default="") or "").strip()
                 exp_head = str(get_val("Expense Head", "ExpenseHead", "Head", default="") or "").strip()
                 exp_cat = str(get_val("Expense Categry", "Expense Category", "Category", default="Expense") or "Expense").strip()

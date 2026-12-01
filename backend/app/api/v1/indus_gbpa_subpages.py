@@ -93,18 +93,19 @@ def delete_material(
     service = GbpaMaterialsService(db)
     return service.delete_material(material_id)
 
-from fastapi import File, UploadFile
+from fastapi import File, Form, UploadFile
 
 @router.post("/customer/indus/gbpa/materials/bulk-upload", summary="Bulk Upload GBPA Materials")
 @router.post("/customer/gbpa/materials/bulk-upload", summary="Bulk Upload GBPA Materials (Alias)", include_in_schema=False)
 @router.post("/indus/gbpa/materials/bulk-upload", summary="Bulk Upload GBPA Materials (Direct Alias)", include_in_schema=False)
 async def bulk_upload_materials(
     file: UploadFile = File(..., description="Official Indus GBPA Materials Excel (.xlsx/.xls) or CSV template file"),
+    customer_name: Optional[str] = Form(None, description="Active customer name"),
     db: Session = Depends(get_db)
 ):
     content = await file.read()
     service = GbpaMaterialsService(db)
-    return service.process_bulk_upload(content, filename=file.filename or "")
+    return service.process_bulk_upload(content, filename=file.filename or "", default_customer_name=customer_name)
 
 
 # =========================================================================
@@ -180,11 +181,12 @@ def delete_expense(
 @router.post("/indus/gbpa/expenses/bulk-upload", summary="Bulk Upload GBPA Expenses (Direct Alias)", include_in_schema=False)
 async def bulk_upload_expenses(
     file: UploadFile = File(..., description="Official Indus GBPA Expenses Excel (.xlsx/.xls) or CSV template file"),
+    customer_name: Optional[str] = Form(None, description="Active customer name"),
     db: Session = Depends(get_db)
 ):
     content = await file.read()
     service = GbpaExpensesService(db)
-    return service.process_bulk_upload(content, filename=file.filename or "")
+    return service.process_bulk_upload(content, filename=file.filename or "", default_customer_name=customer_name)
 
 
 

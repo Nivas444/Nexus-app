@@ -19,9 +19,6 @@ def resolve_customer_name(db: Session, customer_identifier: Optional[str]) -> st
     if not clean_id or clean_id.lower() in ["undefined", "null"]:
         return "Indus Tower Ltd"
 
-    if "indus" in clean_id.lower():
-        return "Indus Tower Ltd"
-
     cust = None
     if clean_id.isdigit():
         cust = db.query(Customer).filter(Customer.customer_id == int(clean_id)).first()

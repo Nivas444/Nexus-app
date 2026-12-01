@@ -124,7 +124,7 @@ class IndusInfraService:
             )
         return {"success": True, "message": f"Infrastructure record {item_id} deleted successfully."}
 
-    def process_bulk_upload(self, file_content: bytes, filename: str = "") -> dict:
+    def process_bulk_upload(self, file_content: bytes, filename: str = "", default_customer_name: Optional[str] = None) -> dict:
         """Parses Excel or CSV content and bulk-inserts records into indus_customer_infra."""
         import re
         from app.models.indus_infra import IndusCustomerInfra
@@ -163,7 +163,10 @@ class IndusInfraService:
                                 return rv
                     return default
 
-                cust_name = resolve_customer_name(self.db, str(get_val("Customer", default="Indus Tower Ltd") or "Indus Tower Ltd"))
+                if default_customer_name and default_customer_name.strip():
+                    cust_name = resolve_customer_name(self.db, default_customer_name.strip())
+                else:
+                    cust_name = resolve_customer_name(self.db, str(get_val("Customer", default="Indus Tower Ltd") or "Indus Tower Ltd"))
                 item_code = str(get_val("Item Code", "ItemCode", default="") or "").strip()
                 cat = str(get_val("Item Categry", "Item Category", "Infra Category", default="Infra Item") or "Infra Item").strip()
                 desc = str(get_val("Item Description", "Infra Description", "Description", default="") or "").strip() or cat

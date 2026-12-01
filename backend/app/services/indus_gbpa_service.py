@@ -105,7 +105,8 @@ class IndusGbpaService:
         item_type: Optional[str] = None,
         status_filter: Optional[str] = None,
         sort_by: str = "item_id",
-        sort_desc: bool = False
+        sort_desc: bool = False,
+        customer_name: Optional[str] = None
     ) -> IndusGbpaListResponse:
         skip = (page - 1) * page_size
         items, total = self.repo.list_items(
@@ -115,7 +116,8 @@ class IndusGbpaService:
             item_type=item_type,
             status_filter=status_filter,
             sort_by=sort_by,
-            sort_desc=sort_desc
+            sort_desc=sort_desc,
+            customer_name=customer_name if (customer_name and customer_name.strip()) else None
         )
 
         pages = math.ceil(total / page_size) if total > 0 else 1
@@ -258,7 +260,7 @@ class IndusGbpaService:
             )
         return {"success": True, "message": f"GBPA Item {item_id} deleted successfully."}
 
-    def process_bulk_upload(self, file_content: bytes, filename: str = "") -> Dict[str, Any]:
+    def process_bulk_upload(self, file_content: bytes, filename: str = "", default_customer_name: Optional[str] = None) -> Dict[str, Any]:
         """Parses Excel or CSV content and bulk-inserts records into indus_customer_gbpa."""
         import re
         from app.core.bulk_upload_utils import extract_bulk_upload_rows
@@ -295,7 +297,10 @@ class IndusGbpaService:
                                 return rv
                     return default
 
-                cust_name = str(get_val("Customer", default="Indus Tower Ltd") or "Indus Tower Ltd").strip()
+                if default_customer_name and default_customer_name.strip():
+                    cust_name = default_customer_name.strip()
+                else:
+                    cust_name = str(get_val("Customer", default="Indus Tower Ltd") or "Indus Tower Ltd").strip()
                 item_code = str(get_val("Item Code", "ItemCode", default="") or "").strip()
                 item_name = str(get_val("Item Name", "ItemName", default="") or "").strip()
                 if not item_code and not item_name:

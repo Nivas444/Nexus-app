@@ -90,12 +90,13 @@ def delete_infra(
     service = IndusInfraService(db)
     return service.delete_infra(item_id)
 
-from fastapi import File, UploadFile
+from fastapi import File, Form, UploadFile
 
 @router.post("/customer/indus/infra/bulk-upload", summary="Bulk Upload Indus Infrastructure")
 @router.post("/indus/infra/bulk-upload", summary="Bulk Upload Indus Infrastructure (Direct Alias)", include_in_schema=False)
 async def bulk_upload_infra(
     file: UploadFile = File(..., description="Official Indus Infra Excel (.xlsx/.xls) or CSV template file"),
+    customer_name: Optional[str] = Form(None, description="Active customer name"),
     db: Session = Depends(get_db)
 ):
     """
@@ -103,5 +104,5 @@ async def bulk_upload_infra(
     """
     content = await file.read()
     service = IndusInfraService(db)
-    return service.process_bulk_upload(content, filename=file.filename or "")
+    return service.process_bulk_upload(content, filename=file.filename or "", default_customer_name=customer_name)
 

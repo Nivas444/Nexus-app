@@ -164,8 +164,8 @@ class ProductResponse(BaseModel):
     gst_rate: Optional[float] = None
     gstRate: Optional[str] = None
     gst: Optional[str] = None
-    price: Optional[str] = "4,50,000.00"
-    stockPrices: Optional[str] = "4,50,000.00"
+    price: Optional[str] = "0.00"
+    stockPrices: Optional[str] = "0.00"
     status: str = "Active"
     company_name: Optional[str] = None
     created_at: Optional[datetime] = None

@@ -96,7 +96,8 @@ class IndusSiteService:
         tower_type: Optional[str] = None,
         status_filter: Optional[str] = None,
         sort_by: str = "site_id",
-        sort_desc: bool = True
+        sort_desc: bool = True,
+        customer_name: Optional[str] = None
     ) -> IndusSiteListResponse:
         items, total = self.repo.list_sites(
             page=page,
@@ -105,7 +106,8 @@ class IndusSiteService:
             tower_type=tower_type,
             status_filter=status_filter,
             sort_by=sort_by,
-            sort_desc=sort_desc
+            sort_desc=sort_desc,
+            customer_name=customer_name
         )
         return IndusSiteListResponse(
             total=total,
@@ -349,7 +351,7 @@ class IndusSiteService:
             items=contacts
         )
 
-    def process_bulk_upload(self, file_content: bytes, filename: str = "") -> Dict[str, Any]:
+    def process_bulk_upload(self, file_content: bytes, filename: str = "", default_customer_name: Optional[str] = None) -> Dict[str, Any]:
         """Parses Excel or CSV content and bulk-inserts or updates records in indus_site_details."""
         import re
         from app.core.bulk_upload_utils import extract_bulk_upload_rows
@@ -389,7 +391,10 @@ class IndusSiteService:
                                 return rv
                     return default
 
-                cust_name = str(get_val("Customer", default="Indus Tower Ltd") or "Indus Tower Ltd").strip()
+                if default_customer_name and default_customer_name.strip():
+                    cust_name = default_customer_name.strip()
+                else:
+                    cust_name = str(get_val("Customer", default="Indus Tower Ltd") or "Indus Tower Ltd").strip()
                 site_code = str(get_val("Site ID", "SiteID", "Site Code", default="") or "").strip()
                 wh_id = str(get_val("WH ID", "WHID", "Warehouse ID", default="") or "").strip()
                 site_name = str(get_val("Site Name", "SiteName", default="") or "").strip()

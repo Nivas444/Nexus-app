@@ -38,9 +38,15 @@ class IndusSiteRepository:
         tower_type: Optional[str] = None,
         status_filter: Optional[str] = None,
         sort_by: str = "site_id",
-        sort_desc: bool = True
+        sort_desc: bool = True,
+        customer_name: Optional[str] = None
     ) -> Tuple[List[IndusSiteDetails], int]:
         query = self.db.query(IndusSiteDetails)
+
+        if customer_name and customer_name.strip():
+            query = query.filter(
+                func.lower(func.trim(IndusSiteDetails.customer_name)) == customer_name.strip().lower()
+            )
 
         if search and search.strip():
             term = f"%{search.strip()}%"

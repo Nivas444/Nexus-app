@@ -16601,12 +16601,19 @@ async function populatePmInfraDropdowns(selectedCategory = '', selectedDesc = ''
 
   try {
     let items = [];
-    if (window.NexusApi && window.NexusApi.indusInfra && typeof window.NexusApi.indusInfra.getAll === 'function') {
-      const resp = await window.NexusApi.indusInfra.getAll({ customer_name: 'Indus Tower Ltd', page: 1, page_size: 500 });
-      items = (resp && Array.isArray(resp.items)) ? resp.items : [];
+    const activeCustomer = (window.activePmProjectRow && (window.activePmProjectRow.customer || window.activePmProjectRow.customer_name)) || '';
+    if (window.NexusApi && window.NexusApi.indusGbpaInfra && typeof window.NexusApi.indusGbpaInfra.getAll === 'function') {
+      if (activeCustomer) {
+        const respCust = await window.NexusApi.indusGbpaInfra.getAll({ customer_name: activeCustomer, page: 1, page_size: 500 });
+        items = (respCust && Array.isArray(respCust.items)) ? respCust.items : [];
+      }
+      if (items.length === 0) {
+        const resp = await window.NexusApi.indusGbpaInfra.getAll({ page: 1, page_size: 500 });
+        items = (resp && Array.isArray(resp.items)) ? resp.items : [];
+      }
     } else {
       const apiBase = (window.NexusApi && window.NexusApi.baseUrl) ? window.NexusApi.baseUrl : 'http://127.0.0.1:8000/api/v1';
-      const res = await fetch(`${apiBase}/customer/indus/infra?page_size=500`);
+      const res = await fetch(`${apiBase}/customer/indus/gbpa/infra?page_size=500`);
       if (res.ok) {
         const json = await res.json();
         items = Array.isArray(json.items) ? json.items : (Array.isArray(json) ? json : []);
@@ -16616,7 +16623,7 @@ async function populatePmInfraDropdowns(selectedCategory = '', selectedDesc = ''
 
     const esc = (typeof escapeHtml === 'function') ? escapeHtml : (s => String(s));
 
-    // Categories
+    // Categories from GBPA Infra page
     const categories = Array.from(new Set(items.map(it => it.infra_category || it.infraCategory).filter(Boolean))).sort();
     if (selCat) {
       selCat.innerHTML = '<option value="" disabled selected>Select Infra Category</option>' +
@@ -16626,13 +16633,20 @@ async function populatePmInfraDropdowns(selectedCategory = '', selectedDesc = ''
       }
     }
 
-    // Descriptions
-    const descriptions = Array.from(new Set(items.map(it => it.infra_description || it.infraDescription).filter(Boolean))).sort();
+    // Descriptions strictly filtered by selected Infra Category
     if (selDesc) {
-      selDesc.innerHTML = '<option value="" disabled selected>Select Infra Description</option>' +
-        descriptions.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
-      if (selectedDesc && descriptions.includes(selectedDesc)) {
-        selDesc.value = selectedDesc;
+      const effectiveCat = (selCat && selCat.value) ? selCat.value : selectedCategory;
+      if (effectiveCat) {
+        const normCat = String(effectiveCat).trim().toLowerCase();
+        const filtered = items.filter(it => String(it.infra_category || it.infraCategory || '').trim().toLowerCase() === normCat);
+        const descriptions = Array.from(new Set(filtered.map(it => it.infra_description || it.infraDescription).filter(Boolean))).sort();
+        selDesc.innerHTML = '<option value="" disabled selected>Select Infra Description</option>' +
+          descriptions.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+        if (selectedDesc && descriptions.includes(selectedDesc)) {
+          selDesc.value = selectedDesc;
+        }
+      } else {
+        selDesc.innerHTML = '<option value="" disabled selected>Select Infra Description</option>';
       }
     }
   } catch (err) {
@@ -16644,8 +16658,11 @@ window.populatePmInfraDropdowns = populatePmInfraDropdowns;
 window.handlePmInfraCategoryChange = function(categoryVal) {
   const selDesc = document.getElementById('inpPmStnInfraDesc');
   if (!selDesc || !window.pmInfraItemsCache) return;
-  const filtered = window.pmInfraItemsCache.filter(it => (it.infra_category || it.infraCategory) === categoryVal);
-  const descs = Array.from(new Set((filtered.length > 0 ? filtered : window.pmInfraItemsCache).map(it => it.infra_description || it.infraDescription).filter(Boolean))).sort();
+  const normCat = String(categoryVal || '').trim().toLowerCase();
+  const filtered = normCat
+    ? window.pmInfraItemsCache.filter(it => String(it.infra_category || it.infraCategory || '').trim().toLowerCase() === normCat)
+    : [];
+  const descs = Array.from(new Set(filtered.map(it => it.infra_description || it.infraDescription).filter(Boolean))).sort();
   const currentVal = selDesc.value;
   const esc = (typeof escapeHtml === 'function') ? escapeHtml : (s => String(s));
   selDesc.innerHTML = '<option value="" disabled selected>Select Infra Description</option>' +
@@ -20852,12 +20869,7 @@ window.openAddExpenseFromPoExpenseItem = async function(selectedItemName) {
   window.selectedPoExpenseItemName = selectedItemName || '';
   const poModal = document.getElementById('poExpenseItemsModal');
   if (poModal) poModal.style.display = 'none';
-  await openWmPaymentAddExpensesModal('PO Expense');
-  const descSel = document.getElementById('selWmExpenseDescription') || document.getElementById('selEditExpenseDescription');
-  if (descSel && selectedItemName) {
-    const matchOpt = Array.from(descSel.options).find(o => o.value === selectedItemName);
-    if (matchOpt) descSel.value = selectedItemName;
-  }
+  await openWmPaymentAddExpensesModal('PO Expense', selectedItemName || 'Add Expenses');
 };
 
 window.openEditExpenseModal = async function(itemName) {
@@ -28589,18 +28601,45 @@ window.populateExpenseDescriptionOptions = async function(category, selectElemen
     ];
     selectElement.innerHTML = operationalOptions.map(opt => `<option value="${opt}">${opt}</option>`).join('');
   } else if (cat.includes('po expense') || cat.includes('po_expense')) {
-    // Populate Expense Description options from GBPA items where Expense toggle is enabled
-    const uniqueNames = (typeof window.getGbpaExpenseEnabledItemNames === 'function')
-      ? await window.getGbpaExpenseEnabledItemNames()
-      : (window._gbpaPoExpenseEnabledItemNames || []);
+    // Populate Expense Description options from Master Expenses matching the selected PO Expense item name as Expense Category
+    let expenses = (typeof masterExpensesData !== 'undefined' && Array.isArray(masterExpensesData))
+      ? masterExpensesData
+      : (window.masterExpensesData || []);
+    if ((!expenses || expenses.length === 0) && typeof NexusApi !== 'undefined' && NexusApi.expenses) {
+      try {
+        const resp = await NexusApi.expenses.getAll({ limit: 500 });
+        expenses = Array.isArray(resp) ? resp : (resp?.items || []);
+        if (typeof masterExpensesData !== 'undefined') masterExpensesData = expenses;
+        window.masterExpensesData = expenses;
+      } catch (e) {
+        console.warn('Failed to load master expenses for PO Expense description dropdown:', e);
+      }
+    }
+
+    const targetCat = String(window.selectedPoExpenseItemName || '').trim().toLowerCase();
+    let matched = expenses.filter(e => {
+      const expCat = String(e.expense_category || e.expenseCategory || '').trim().toLowerCase();
+      return targetCat && expCat === targetCat;
+    });
+    if (matched.length === 0 && targetCat) {
+      const targetSing = targetCat.replace(/s$/, '');
+      matched = expenses.filter(e => {
+        const expCat = String(e.expense_category || e.expenseCategory || '').trim().toLowerCase();
+        return expCat && (expCat.replace(/s$/, '') === targetSing || expCat.includes(targetCat) || targetCat.includes(expCat));
+      });
+    }
+
+    const uniqueNames = Array.from(new Set(
+      matched.map(e => String(e.expense_name || e.expenseName || '').trim()).filter(Boolean)
+    ));
 
     if (uniqueNames.length > 0) {
-      selectElement.innerHTML = uniqueNames.map(opt => `<option value="${opt.replace(/"/g, '&quot;')}">${opt}</option>`).join('');
-      if (window.selectedPoExpenseItemName && uniqueNames.includes(window.selectedPoExpenseItemName)) {
-        selectElement.value = window.selectedPoExpenseItemName;
-      }
+      selectElement.innerHTML = uniqueNames.map(opt => {
+        const safe = opt.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        return `<option value="${safe}">${safe}</option>`;
+      }).join('');
     } else {
-      selectElement.innerHTML = `<option value="">No Expense-enabled GBPA items found</option>`;
+      selectElement.innerHTML = `<option value="">No matching expenses found</option>`;
     }
   } else {
     const defaultOptions = [
@@ -28616,7 +28655,7 @@ window.populateExpenseDescriptionOptions = async function(category, selectElemen
   }
 };
 
-window.openWmPaymentAddExpensesModal = async function(itemName) {
+window.openWmPaymentAddExpensesModal = async function(itemName, customTitle) {
   const overlay = document.getElementById('sideFormOverlay');
   if (!overlay) return;
 
@@ -28681,7 +28720,7 @@ window.openWmPaymentAddExpensesModal = async function(itemName) {
 
   const titleEl = document.getElementById('lblWmPaymentExpensesTitle');
   if (titleEl) {
-    titleEl.textContent = 'Add Expenses';
+    titleEl.textContent = (customTitle && String(customTitle).trim()) ? String(customTitle).trim() : 'Add Expenses';
   }
 
   // Populate expense description options based on category
@@ -58413,6 +58452,17 @@ function _populateSelectUnique(selectEl, values, placeholder, selectedVal) {
   }
 }
 
+function handleGbpaMaterialCategoryChange(selectedCat = '', selectedDesc = '') {
+  const products = (typeof masterProductsData !== 'undefined' && Array.isArray(masterProductsData)) ? masterProductsData : (window.masterProductsData || []);
+  const normCat = String(selectedCat || '').trim().toLowerCase();
+  const matchingProducts = normCat
+    ? products.filter(p => String(p.material_category || p.productCategory || p.product_category || '').trim().toLowerCase() === normCat)
+    : [];
+  const prodNames = matchingProducts.map(p => p.product_name || p.productName);
+  _populateSelectUnique(document.getElementById('inpMaterialDescription'), prodNames, 'Select Material Description', selectedDesc);
+}
+window.handleGbpaMaterialCategoryChange = handleGbpaMaterialCategoryChange;
+
 async function populateGbpaMaterialDropdowns(selectedHead = '', selectedCat = '', selectedDesc = '') {
   let products = (typeof masterProductsData !== 'undefined' && Array.isArray(masterProductsData)) ? masterProductsData : (window.masterProductsData || []);
   if ((!products || products.length === 0) && typeof NexusApi !== 'undefined' && NexusApi.products) {
@@ -58425,10 +58475,10 @@ async function populateGbpaMaterialDropdowns(selectedHead = '', selectedCat = ''
   }
   const heads = products.map(p => p.material_head || p.productHead || p.product_head);
   const cats = products.map(p => p.material_category || p.productCategory || p.product_category);
-  const prodNames = products.map(p => p.product_name || p.productName);
   _populateSelectUnique(document.getElementById('inpMaterialHead'), heads, 'Select Material Head', selectedHead);
   _populateSelectUnique(document.getElementById('inpMaterialCategory'), cats, 'Select Material Category', selectedCat);
-  _populateSelectUnique(document.getElementById('inpMaterialDescription'), prodNames, 'Select Material Description', selectedDesc);
+  const effectiveCat = selectedCat || (document.getElementById('inpMaterialCategory')?.value || '');
+  handleGbpaMaterialCategoryChange(effectiveCat, selectedDesc);
 }
 window.populateGbpaMaterialDropdowns = populateGbpaMaterialDropdowns;
 

@@ -1564,14 +1564,6 @@
               </div>
             </div>
 
-            <!-- 3. Expense Type -->
-            <div class="form-row-group">
-              <label class="form-label" for="inpExpenseSubCategory">Expense Type</label>
-              <div class="form-input-wrap">
-                <input type="text" class="form-input-control" id="inpExpenseSubCategory" placeholder="">
-              </div>
-            </div>
-
             <!-- 4. Expense Head (Capex / Opex) -->
             <div class="form-row-group">
               <label class="form-label" for="inpExpenseHead">Expense Head</label>
@@ -3308,7 +3300,7 @@
             <div class="form-row-group">
               <label class="form-label" for="inpMaterialCategory">Material Category</label>
               <div class="form-input-wrap">
-                <select class="form-select-control" id="inpMaterialCategory">
+                <select class="form-select-control" id="inpMaterialCategory" onchange="handleGbpaMaterialCategoryChange(this.value)">
                   <option value="">Select Material Category</option>
                 </select>
               </div>
@@ -17523,7 +17515,7 @@
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
   <script src="assets/js/components/excel-filters.js?v=20261201_01"></script>
-  <script src="assets/js/home.js?v=20261201_13"></script>
+  <script src="assets/js/home.js?v=20261202_01"></script>
 </body>
 
 </html>

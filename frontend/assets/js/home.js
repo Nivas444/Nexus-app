@@ -22051,19 +22051,22 @@ window.openAddItemNameModal = async function() {
     const dropdown = document.getElementById('dropdownAddExpenseItemName');
     if (dropdown) dropdown.style.display = 'none';
 
-    // Fetch Capex/Opex line items according to active PO number
+    // Load GBPA items for Capex/Opex filtering based on the active project's PO Type
     const activeProject = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
-    const poNo = activeProject ? (activeProject.poNo || activeProject.po_no || activeProject.poNumber) : null;
+    const activeCust = (activeProject && (activeProject.customerName || activeProject.customer)) || '';
 
-    window.activePoLineItemsList = [];
-    if (poNo && window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.getPoLineItems === 'function') {
+    window._gbpaItemsForProjectExpenseLineItem = [];
+    if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpa && typeof NexusApi.indusGbpa.getAll === 'function') {
       try {
-        const res = await window.NexusApi.commercial.getPoLineItems(poNo);
-        if (res && res.data) {
-          window.activePoLineItemsList = res.data;
+        const gbpaResp = await NexusApi.indusGbpa.getAll(activeCust ? { customer_name: activeCust, page: 1, page_size: 500 } : { page: 1, page_size: 500 });
+        let gbpaItems = (gbpaResp && Array.isArray(gbpaResp.items)) ? gbpaResp.items : [];
+        if (gbpaItems.length === 0 && activeCust) {
+          const gbpaAll = await NexusApi.indusGbpa.getAll({ page: 1, page_size: 500 });
+          gbpaItems = (gbpaAll && Array.isArray(gbpaAll.items)) ? gbpaAll.items : [];
         }
+        window._gbpaItemsForProjectExpenseLineItem = gbpaItems;
       } catch (e) {
-        console.warn('Failed to load PO line items for autocomplete:', e);
+        console.warn('Failed to load GBPA items for Add Line Item autocomplete:', e);
       }
     }
   } else {
@@ -22117,10 +22120,32 @@ window.handleExpenseItemNameInput = function(val, forceOpen = false) {
   if (!dropdown) return;
   const query = (val || '').trim().toLowerCase();
 
-  const rawList = window.activePoLineItemsList || [];
-  const stringList = rawList.map(it => {
+  // Determine whether the active project's PO is Capex or Opex
+  const activeProject = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
+  let poTypeRaw = (activeProject && (activeProject.poType || activeProject.po_type)) || '';
+  if (!poTypeRaw) {
+    const bannerPoEl = document.querySelector('#pageBannerTitle .banner-clickable-link[title*="PO"], #lblPmHeaderPoInfo');
+    if (bannerPoEl) poTypeRaw = bannerPoEl.textContent || '';
+  }
+  const poTypeNorm = String(poTypeRaw).toLowerCase().includes('opex')
+    ? 'opex'
+    : (String(poTypeRaw).toLowerCase().includes('capex') ? 'capex' : '');
+
+  // List GBPA items matching the active PO's type (Capex -> Capex items, Opex -> Opex items)
+  const gbpaList = Array.isArray(window._gbpaItemsForProjectExpenseLineItem) && window._gbpaItemsForProjectExpenseLineItem.length > 0
+    ? window._gbpaItemsForProjectExpenseLineItem
+    : (typeof indusProductsData !== 'undefined' && Array.isArray(indusProductsData) ? indusProductsData : []);
+
+  const filteredGbpa = poTypeNorm
+    ? gbpaList.filter(it => {
+        const t = String(it.item_type || it.itemType || it.productType || '').trim().toLowerCase();
+        return t === poTypeNorm || t.includes(poTypeNorm);
+      })
+    : gbpaList;
+
+  const stringList = filteredGbpa.map(it => {
     if (typeof it === 'string') return it.trim();
-    return (it.item_description || it.itemName || it.description || '').trim();
+    return String(it.item_name || it.itemName || it.productName || it.item_description || '').trim();
   }).filter(desc => desc && !/^\d+$/.test(desc));
   const uniqueItems = Array.from(new Set(stringList));
 
@@ -22129,8 +22154,11 @@ window.handleExpenseItemNameInput = function(val, forceOpen = false) {
     : (!query ? uniqueItems : uniqueItems.filter(desc => desc.toLowerCase().includes(query)));
 
   if (matched.length === 0) {
-    if (query) {
-      dropdown.innerHTML = `<div style="padding: 10px 14px; font-size: 0.88rem; color: #94a3b8; font-style: italic;">No matching line items for "${query}"</div>`;
+    if (query || forceOpen) {
+      const msg = query
+        ? `No matching ${poTypeNorm ? poTypeNorm.toUpperCase() + ' ' : ''}GBPA items for "${query.replace(/</g, '&lt;')}"`
+        : `No ${poTypeNorm ? poTypeNorm.toUpperCase() + ' ' : ''}GBPA items found`;
+      dropdown.innerHTML = `<div style="padding: 10px 14px; font-size: 0.88rem; color: #94a3b8; font-style: italic;">${msg}</div>`;
       dropdown.style.display = 'block';
     } else {
       dropdown.style.display = 'none';
@@ -22139,10 +22167,14 @@ window.handleExpenseItemNameInput = function(val, forceOpen = false) {
   }
 
   dropdown.innerHTML = matched.map(item => {
-    const escaped = item.replace(/'/g, "\\'");
+    const safeAttr = String(item)
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
     return `
-      <div onclick="selectExpenseItemName('${escaped}')" style="padding: 10px 14px; font-size: 0.88rem; color: #1e293b; cursor: pointer; border-bottom: 1px solid #f1f5f9; transition: background 0.15s ease;" onmouseover="this.style.backgroundColor='#f8fafc'" onmouseout="this.style.backgroundColor='#ffffff'">
-        ${item}
+      <div data-item-name="${safeAttr}" onclick="selectExpenseItemName(this.getAttribute('data-item-name'))" style="padding: 10px 14px; line-height: 20px; font-size: 0.88rem; color: #1e293b; cursor: pointer; border-bottom: 1px solid #f1f5f9; transition: background 0.15s ease; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" onmouseover="this.style.backgroundColor='#f8fafc'" onmouseout="this.style.backgroundColor='#ffffff'">
+        ${safeAttr}
       </div>
     `;
   }).join('');
@@ -28595,7 +28627,6 @@ window.populateExpenseDescriptionOptions = async function(category, selectElemen
       'Transportation Cost',
       'Lodging & Accommodation Charges',
       'Labour Cost',
-      'Service Vendor Cost',
       'Travelling Expenses',
       'Staff Welfare Expenses'
     ];
@@ -58492,7 +58523,7 @@ async function populateGbpaExpenseDropdowns(selectedHead = '', selectedType = ''
     } catch (e) { console.warn('Failed to load master expenses for GBPA Expense dropdowns:', e); }
   }
   const heads = expenses.map(e => e.expense_head || e.expenseHead);
-  const types = expenses.map(e => e.expense_sub_category || e.expenseSubCategory || e.expense_description);
+  const types = expenses.map(e => e.expense_category || e.expenseCategory);
   const descs = expenses.map(e => e.expense_name || e.expenseName || e.expense_description || e.expenseDescription);
   _populateSelectUnique(document.getElementById('inpProdExpenseHead'), heads, 'Select Expense Head', selectedHead);
   _populateSelectUnique(document.getElementById('inpProdExpenseCategory'), types, 'Select Expense Type', selectedType);

@@ -141,22 +141,23 @@ class IndusGbpaService:
         return _format_gbpa_response(item)
 
     def create_gbpa(self, payload: IndusGbpaCreate) -> IndusGbpaResponse:
-        # Check uniqueness of item_code if provided
+        target_customer = (payload.customer_name or "Indus Tower Ltd").strip()
+        # Check uniqueness of item_code if provided (scoped to customer)
         if payload.item_code and payload.item_code.strip():
-            existing_code = self.repo.get_by_item_code(payload.item_code.strip())
+            existing_code = self.repo.get_by_item_code(payload.item_code.strip(), customer_name=target_customer)
             if existing_code:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail=f"GBPA Item Code '{payload.item_code.strip()}' already exists for Indus Tower Ltd."
+                    detail=f"GBPA Item Code '{payload.item_code.strip()}' already exists for {target_customer}."
                 )
 
-        # Check uniqueness of item_name if provided
+        # Check uniqueness of item_name if provided (scoped to customer)
         if payload.item_name and payload.item_name.strip():
-            existing_name = self.repo.get_by_item_name(payload.item_name.strip())
+            existing_name = self.repo.get_by_item_name(payload.item_name.strip(), customer_name=target_customer)
             if existing_name:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail=f"GBPA Item Name '{payload.item_name.strip()}' already exists for Indus Tower Ltd."
+                    detail=f"GBPA Item Name '{payload.item_name.strip()}' already exists for {target_customer}."
                 )
 
         item_dict = {
@@ -191,23 +192,35 @@ class IndusGbpaService:
                 detail=f"GBPA Item with ID {item_id} not found."
             )
 
-        # Check uniqueness of item_code if changed
-        if payload.item_code and payload.item_code.strip():
-            existing_code = self.repo.get_by_item_code(payload.item_code.strip())
-            if existing_code and existing_code.item_id != item_id:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=f"GBPA Item Code '{payload.item_code.strip()}' is already in use by another record."
-                )
+        target_customer = (
+            payload.customer_name.strip()
+            if payload.customer_name and payload.customer_name.strip()
+            else (item.customer_name or "Indus Tower Ltd").strip()
+        )
 
-        # Check uniqueness of item_name if changed
+        # Check uniqueness of item_code only if changed (scoped to customer)
+        if payload.item_code and payload.item_code.strip():
+            new_code = payload.item_code.strip()
+            old_code = (item.item_code or "").strip()
+            if new_code.lower() != old_code.lower():
+                existing_code = self.repo.get_by_item_code(new_code, customer_name=target_customer)
+                if existing_code and existing_code.item_id != item_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=f"GBPA Item Code '{new_code}' is already in use by another record."
+                    )
+
+        # Check uniqueness of item_name only if changed (scoped to customer)
         if payload.item_name and payload.item_name.strip():
-            existing_name = self.repo.get_by_item_name(payload.item_name.strip())
-            if existing_name and existing_name.item_id != item_id:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=f"GBPA Item Name '{payload.item_name.strip()}' is already in use by another record."
-                )
+            new_name = payload.item_name.strip()
+            old_name = (item.item_name or "").strip()
+            if new_name.lower() != old_name.lower():
+                existing_name = self.repo.get_by_item_name(new_name, customer_name=target_customer)
+                if existing_name and existing_name.item_id != item_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=f"GBPA Item Name '{new_name}' is already in use by another record."
+                    )
 
         update_dict: Dict[str, Any] = {}
         if payload.company_name is not None:

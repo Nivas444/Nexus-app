@@ -967,7 +967,11 @@ window.loadProjectInfraFromApi = async function() {
 let projectDprData = [];
 
 window.getActiveDprProjectIdentifiers = function() {
-  const row = activePmModalRow ||
+  const selectedRow = (typeof currentDataset !== 'undefined' && Array.isArray(currentDataset))
+    ? currentDataset.find(r => r && r.selected && (r.poNo || r.po_no || r.siteId || r.site_id))
+    : null;
+  const row = selectedRow ||
+              activePmModalRow ||
               (typeof getActivePmProject === 'function' ? getActivePmProject() : null) ||
               window.activePmProjectRow ||
               (selectedProjectId && typeof pmStatusDataStore !== 'undefined' ? pmStatusDataStore.find(r => String(r.id) === String(selectedProjectId) || r.siteName === selectedProjectId || r.siteId === selectedProjectId) : null) ||
@@ -18466,7 +18470,9 @@ window.loadPmMembersFromApi = async function() {
     const params = new URLSearchParams();
     if (ids.poNo) params.set('po_no', ids.poNo);
     if (ids.siteId) params.set('site_id', ids.siteId);
-    const res = await fetch(`/api/v1/commercial/dpr/members?${params.toString()}`);
+    const token = localStorage.getItem('nexus_access_token') || sessionStorage.getItem('nexus_access_token') || '';
+    const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
+    const res = await fetch(`/api/v1/commercial/dpr/members?${params.toString()}`, { headers, cache: 'no-store' });
     if (res.ok) {
       const json = await res.json();
       const rows = Array.isArray(json.data) ? json.data : [];
@@ -18474,6 +18480,7 @@ window.loadPmMembersFromApi = async function() {
         .filter(r => (r.status || 'Active').toLowerCase() === 'active' && !window.deactivatedPmMemberNames.has(String(r.name || '').trim().toLowerCase()))
         .map(r => ({
           id: r.id,
+          employeeId: r.employeeId || r.employee_id || '',
           name: r.name || r.employeeName || '',
           designation: r.designation || 'Supervisor',
           contact: r.contact || r.contactNumber || '',
@@ -18522,15 +18529,15 @@ window.renderPmMembersTable = function() {
     const isActive = (row.status || 'Active') === 'Active';
     return `
       <tr style="border-bottom: 1px solid #e2e8f0; background: ${row.selected ? '#f0fdf4' : 'transparent'};">
-        <td style="width: 60px; min-width: 60px; max-width: 60px; text-align: center !important; vertical-align: middle; padding: 10px 6px;">
+        <td style="width: 68px; min-width: 68px; max-width: 68px; text-align: center !important; vertical-align: middle; padding: 10px 6px;">
           <div class="circular-radio-btn" onclick="togglePmMemberSelect('${row.id}')" style="width: 18px; height: 18px; border-radius: 50%; border: 2px solid ${row.selected ? '#008744' : '#94a3b8'}; background: ${row.selected ? '#008744' : '#ffffff'}; margin: 0 auto; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.15s ease;" title="${row.selected ? 'Unselect' : 'Select'}">
             ${row.selected ? '<div style="width: 6px; height: 6px; border-radius: 50%; background: #ffffff;"></div>' : ''}
           </div>
         </td>
-        <td style="text-align: left; width: 25ch; min-width: 25ch; max-width: 25ch; padding: 12px 12px; color: #334155; font-size: 0.9rem;">${row.name || ''}</td>
-        <td style="text-align: left; width: 20ch; min-width: 20ch; max-width: 20ch; padding: 12px 12px; color: #334155; font-size: 0.9rem;">${row.designation || ''}</td>
-        <td style="text-align: center; width: 15ch; min-width: 15ch; max-width: 15ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">${row.contact || ''}</td>
-        <td style="text-align: center; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px;">
+        <td style="text-align: left; width: 180px; min-width: 180px; padding: 12px 10px; color: #334155; font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${String(row.name || '').replace(/"/g, '&quot;')}">${row.name || ''}</td>
+        <td style="text-align: left; width: 260px; min-width: 260px; padding: 12px 10px; color: #334155; font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${String(row.designation || '').replace(/"/g, '&quot;')}">${row.designation || ''}</td>
+        <td style="text-align: center; width: 150px; min-width: 150px; padding: 12px 8px; color: #334155; font-size: 0.9rem; white-space: nowrap;">${row.contact || ''}</td>
+        <td style="text-align: center; width: 90px; min-width: 90px; padding: 12px 8px; white-space: nowrap;">
           <span style="color: ${isActive ? '#16a34a' : '#ef4444'}; font-weight: 600; font-size: 0.9rem;">${row.status || 'Active'}</span>
         </td>
       </tr>
@@ -18590,8 +18597,13 @@ window.openPmMembersModal = async function() {
 
   const modal = document.getElementById('pmMembersModal');
   if (modal) {
+    modal.classList.remove('card-dimmed-blurred');
     modal.style.display = 'block';
     overlay.style.display = 'flex';
+  }
+  const tbody = document.getElementById('tblMembersBody');
+  if (tbody) {
+    tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; padding: 20px; color: #64748b;">Loading members...</td></tr>`;
   }
   await window.loadPmMembersFromApi();
 };
@@ -18638,28 +18650,39 @@ window.closeAddMemberModal = function() {
   if (parentCard) parentCard.classList.remove('card-dimmed-blurred');
 };
 
+window._savingPmMember = false;
 window.saveNewMember = async function() {
+  if (window._savingPmMember) return;
+  window._savingPmMember = true;
+
   const selDesig = document.getElementById('selMemberDesignation');
   const selName = document.getElementById('selMemberEmployeeName');
   const designation = selDesig ? selDesig.value : 'Supervisor';
   const name = selName ? selName.value : 'Karthik Raja';
 
   let contact = '+91 9840123456';
+  let employeeId = '';
   if (typeof masterEmployeeData !== 'undefined' && Array.isArray(masterEmployeeData)) {
     const matchedEmp = masterEmployeeData.find(e => (e.employeeName || e.employee_name || e.name) === name);
-    if (matchedEmp && (matchedEmp.contactNumber || matchedEmp.contact_number || matchedEmp.mobile)) {
-      contact = matchedEmp.contactNumber || matchedEmp.contact_number || matchedEmp.mobile;
+    if (matchedEmp) {
+      contact = matchedEmp.mobile_number || matchedEmp.contactNumber || matchedEmp.contact_number || matchedEmp.mobile || contact;
+      employeeId = matchedEmp.employee_code || matchedEmp.employeeCode || matchedEmp.employee_id || matchedEmp.employeeId || '';
     }
   }
 
   const ids = window.getActiveDprProjectIdentifiers();
   try {
+    const token = localStorage.getItem('nexus_access_token') || sessionStorage.getItem('nexus_access_token') || '';
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
     const res = await fetch('/api/v1/commercial/dpr/members', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         poNo: ids.poNo,
         siteId: ids.siteId,
+        employeeId: String(employeeId || ''),
         name: name,
         designation: designation,
         contact: contact,
@@ -18667,10 +18690,26 @@ window.saveNewMember = async function() {
       })
     });
     if (res.ok) {
-      await window.loadPmMembersFromApi();
+      const json = await res.json();
+      const saved = json && json.data ? json.data : null;
+      if (saved) {
+        pmMembersDataStore.push({
+          id: saved.id,
+          employeeId: saved.employeeId || saved.employee_id || String(employeeId || ''),
+          name: saved.name || saved.employeeName || name,
+          designation: saved.designation || designation,
+          contact: saved.contact || saved.contactNumber || contact,
+          status: 'Active',
+          selected: false
+        });
+        renderPmMembersTable();
+      } else {
+        await window.loadPmMembersFromApi();
+      }
     } else {
       pmMembersDataStore.push({
         id: 'mem-' + Date.now(),
+        employeeId: String(employeeId || ''),
         name: name,
         designation: designation,
         contact: contact,
@@ -18683,6 +18722,7 @@ window.saveNewMember = async function() {
     console.warn('Error saving member to DB:', err);
     pmMembersDataStore.push({
       id: 'mem-' + Date.now(),
+      employeeId: String(employeeId || ''),
       name: name,
       designation: designation,
       contact: contact,
@@ -18690,6 +18730,8 @@ window.saveNewMember = async function() {
       selected: false
     });
     renderPmMembersTable();
+  } finally {
+    window._savingPmMember = false;
   }
 
   closeAddMemberModal();
@@ -18745,6 +18787,42 @@ window.openPmTaskModal = function(selectedMembers) {
 
     modal.style.display = 'block';
     overlay.style.display = 'flex';
+    if (typeof window.onPmTaskTypeChange === 'function') {
+      window.onPmTaskTypeChange();
+    }
+  }
+};
+
+window.onPmTaskTypeChange = function() {
+  const selTask = document.getElementById('selPmTaskType');
+  const taskVal = String(selTask ? selTask.value : '').trim().toLowerCase();
+  const isProjectComplete = (taskVal === 'project to be complete');
+
+  const rowSiteVisit = document.getElementById('rowPmSiteVisitRequired');
+  const ptwGroup = document.getElementById('containerPmTaskPtwGroup');
+
+  if (rowSiteVisit) {
+    rowSiteVisit.style.display = isProjectComplete ? 'none' : 'flex';
+    if (isProjectComplete) {
+      const chkVisit = document.getElementById('chkPmSiteVisitRequired');
+      if (chkVisit) chkVisit.checked = false;
+    }
+  }
+
+  if (ptwGroup) {
+    ptwGroup.style.display = isProjectComplete ? 'flex' : 'none';
+    if (!isProjectComplete) {
+      ['E', 'H', 'M'].forEach(type => {
+        const container = document.getElementById(`wrapPmTask${type}PtwContainer`);
+        const chk = document.getElementById(`chkPmTask${type}Ptw`);
+        const row = document.getElementById(`rowPmTask${type}PtwDropdown`);
+        const sel = document.getElementById(`selPmTask${type}Ptw`);
+        if (container) container.style.justifyContent = 'center';
+        if (chk) chk.checked = false;
+        if (row) row.style.display = 'none';
+        if (sel) sel.innerHTML = '';
+      });
+    }
   }
 };
 
@@ -18832,23 +18910,86 @@ window.togglePmTaskPtwDropdown = async function(type, isEnabled) {
   }
 };
 
-window.submitPmTaskFinalDetails = function() {
-  const taskType = document.getElementById('selPmTaskType')?.value || 'Survey to be complete';
-  const taskDate = document.getElementById('inpPmTaskDate')?.value || '';
-  const siteVisit = document.getElementById('chkPmSiteVisitRequired')?.checked;
-  const ePtw = document.getElementById('chkPmTaskEPtw')?.checked ? (document.getElementById('selPmTaskEPtw')?.value || '') : '';
-  const hPtw = document.getElementById('chkPmTaskHPtw')?.checked ? (document.getElementById('selPmTaskHPtw')?.value || '') : '';
-  const mPtw = document.getElementById('chkPmTaskMPtw')?.checked ? (document.getElementById('selPmTaskMPtw')?.value || '') : '';
+window.submitPmTaskFinalDetails = async function() {
+  const taskType = (document.getElementById('selPmTaskType')?.value || 'Survey to be complete').trim();
+  const taskDate = (document.getElementById('inpPmTaskDate')?.value || '').trim();
+  const isProjectComplete = taskType.toLowerCase() === 'project to be complete';
+  const siteVisit = isProjectComplete ? false : Boolean(document.getElementById('chkPmSiteVisitRequired')?.checked);
+  const ePtwEnabled = isProjectComplete && Boolean(document.getElementById('chkPmTaskEPtw')?.checked);
+  const hPtwEnabled = isProjectComplete && Boolean(document.getElementById('chkPmTaskHPtw')?.checked);
+  const mPtwEnabled = isProjectComplete && Boolean(document.getElementById('chkPmTaskMPtw')?.checked);
+  const ePtwId = ePtwEnabled ? (document.getElementById('selPmTaskEPtw')?.value || '').trim() : null;
+  const hPtwId = hPtwEnabled ? (document.getElementById('selPmTaskHPtw')?.value || '').trim() : null;
+  const mPtwId = mPtwEnabled ? (document.getElementById('selPmTaskMPtw')?.value || '').trim() : null;
 
-  if (typeof showSvgSuccessPopup === 'function') {
-    showSvgSuccessPopup('Task assigned and submitted successfully!', 'Task Completed', () => {
+  const selectedMembers = (Array.isArray(window._selectedTaskMembers) && window._selectedTaskMembers.length > 0)
+    ? window._selectedTaskMembers
+    : (pmMembersDataStore || []).filter(m => m.selected);
+
+  if (selectedMembers.length === 0) {
+    showToast('Please select at least one member.');
+    return;
+  }
+
+  // Get PO No and Site ID from the selected row in YTS/WIP/HOLD/NR page
+  const selectedRow = (typeof currentDataset !== 'undefined' && Array.isArray(currentDataset))
+    ? currentDataset.find(r => r.selected)
+    : null;
+  const fallbackRow = selectedRow || window.activePmProjectRow || ((typeof getActivePmProject === 'function') ? getActivePmProject() : null);
+  const ids = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
+  const poNo = String((fallbackRow && (fallbackRow.poNo || fallbackRow.po_no || fallbackRow.poNumber)) || ids.poNo || '').trim();
+  const siteId = String((fallbackRow && (fallbackRow.siteId || fallbackRow.site_id)) || ids.siteId || '').trim();
+
+  const payload = {
+    taskName: taskType,
+    activityDate: taskDate,
+    siteVisitRequired: siteVisit,
+    ePtw: ePtwEnabled,
+    hPtw: hPtwEnabled,
+    mPtw: mPtwEnabled,
+    ePtwId: ePtwId,
+    hPtwId: hPtwId,
+    mPtwId: mPtwId,
+    poNo: poNo,
+    siteId: siteId,
+    members: selectedMembers.map(m => ({
+      name: m.name || m.employeeName || '',
+      employeeId: m.employeeId || m.employee_id || ''
+    }))
+  };
+
+  try {
+    const token = localStorage.getItem('nexus_access_token') || sessionStorage.getItem('nexus_access_token') || '';
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    const res = await fetch('/api/v1/commercial/dpr/tasks', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw new Error(errJson.detail || `Failed to save task (${res.status})`);
+    }
+
+    if (typeof showSvgSuccessPopup === 'function') {
+      showSvgSuccessPopup('Task assigned and submitted successfully!', 'Task Completed', () => {
+        closePmTaskModal();
+        closePmMembersModal();
+      });
+    } else {
+      showToast('Task assigned and submitted successfully.');
       closePmTaskModal();
       closePmMembersModal();
-    });
-  } else {
-    showToast('Task assigned and submitted successfully.');
-    closePmTaskModal();
-    closePmMembersModal();
+    }
+  } catch (err) {
+    console.error('Failed to save project task:', err);
+    if (typeof showSvgErrorPopup === 'function') {
+      showSvgErrorPopup(err.message || 'Failed to save task to database.', 'Error');
+    } else {
+      showToast(err.message || 'Failed to save task to database.');
+    }
   }
 };
 
@@ -20711,18 +20852,18 @@ window.getExpenseItemsList = function() {
 
   const items = [
     { id: 'exp-item-op', itemName: 'Operational Expenses' },
-    { id: 'exp-item-nonstd', itemName: 'Non-standard Expenses' },
     { id: 'exp-item-sv', itemName: 'Service Vendor Payment' },
     { id: 'exp-item-po', itemName: 'PO Expense' }
   ];
 
-  // Include any custom or DB saved expense heads
+  // Include any custom or DB saved expense heads (excluding Non-standard Expenses)
   const existingNames = new Set(items.map(it => it.itemName.toLowerCase()));
   if (window.customExpenseItemNames && Array.isArray(window.customExpenseItemNames)) {
     window.customExpenseItemNames.forEach((name, idx) => {
-      if (name && !existingNames.has(name.toLowerCase())) {
+      const lower = String(name || '').trim().toLowerCase();
+      if (name && !lower.includes('non-standard') && !lower.includes('non standard') && !existingNames.has(lower)) {
         items.push({ id: `exp-item-custom-${idx + 1}`, itemName: name });
-        existingNames.add(name.toLowerCase());
+        existingNames.add(lower);
       }
     });
   }
@@ -20730,9 +20871,10 @@ window.getExpenseItemsList = function() {
   if (window.pmCurrentProjectExpenses && Array.isArray(window.pmCurrentProjectExpenses)) {
     window.pmCurrentProjectExpenses.forEach((exp, idx) => {
       const hName = exp.expenseHead || exp.expenseName || exp.expenseType;
-      if (hName && !existingNames.has(hName.toLowerCase())) {
+      const lower = String(hName || '').trim().toLowerCase();
+      if (hName && !lower.includes('non-standard') && !lower.includes('non standard') && !existingNames.has(lower)) {
         items.push({ id: `exp-item-db-${idx + 1}`, itemName: hName });
-        existingNames.add(hName.toLowerCase());
+        existingNames.add(lower);
       }
     });
   }
@@ -22730,18 +22872,14 @@ function renderProjectsToolbar() {
         </div>
       </div>
       <div class="toolbar-right" style="display: flex; align-items: center; gap: 14px;">
-        <button type="button" class="tool-btn" id="btnAddBoqNameModal" title="Add Materials" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center;" onclick="openAddBoqNameModal(); return false;">
-          <img src="icons/Add.svg" alt="Add Materials" style="width: 26px; height: 26px; display: block;">
+        <button type="button" class="tool-btn" id="btnAddBoqNameModal" title="Materials" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center;" onclick="openPmMaterialsItemsModal(); return false;">
+          <img src="icons/Add.svg" alt="Materials" style="width: 26px; height: 26px; display: block;">
         </button>
         <button type="button" class="tool-btn btn-export-pdf" id="btnExportMaterialPdf" title="Documents" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center;" onclick="openMinMrnModal('Documents'); return false;">
           <img src="icons/PDF Download.svg" alt="Documents" style="width: 28px; height: 28px; display: block;">
         </button>
       </div>
     `;
-    toolbar.querySelector('#btnAddBoqNameModal')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      openAddBoqNameModal();
-    });
     toolbar.querySelector('#btnExportMaterialPdf')?.addEventListener('click', (e) => {
       e.preventDefault();
       openMinMrnModal('Documents');
@@ -28632,45 +28770,41 @@ window.populateExpenseDescriptionOptions = async function(category, selectElemen
     ];
     selectElement.innerHTML = operationalOptions.map(opt => `<option value="${opt}">${opt}</option>`).join('');
   } else if (cat.includes('po expense') || cat.includes('po_expense')) {
-    // Populate Expense Description options from Master Expenses matching the selected PO Expense item name as Expense Category
-    let expenses = (typeof masterExpensesData !== 'undefined' && Array.isArray(masterExpensesData))
-      ? masterExpensesData
-      : (window.masterExpensesData || []);
-    if ((!expenses || expenses.length === 0) && typeof NexusApi !== 'undefined' && NexusApi.expenses) {
+    // Populate Expense Description options from GBPA Expense page for the clicked Item Name
+    const targetItem = String(window.selectedPoExpenseItemName || '').trim().toLowerCase();
+    let gbpaExpenses = [];
+    if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaExpenses && typeof NexusApi.indusGbpaExpenses.getAll === 'function') {
       try {
-        const resp = await NexusApi.expenses.getAll({ limit: 500 });
-        expenses = Array.isArray(resp) ? resp : (resp?.items || []);
-        if (typeof masterExpensesData !== 'undefined') masterExpensesData = expenses;
-        window.masterExpensesData = expenses;
+        const activeProj = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
+        const activeCust = (activeProj && (activeProj.customerName || activeProj.customer)) || '';
+        if (activeCust) {
+          const respCust = await NexusApi.indusGbpaExpenses.getAll({ customer_name: activeCust, page: 1, page_size: 500 });
+          gbpaExpenses = (respCust && Array.isArray(respCust.items)) ? respCust.items : [];
+        }
+        if (gbpaExpenses.length === 0) {
+          const respAll = await NexusApi.indusGbpaExpenses.getAll({ page: 1, page_size: 500 });
+          gbpaExpenses = (respAll && Array.isArray(respAll.items)) ? respAll.items : [];
+        }
       } catch (e) {
-        console.warn('Failed to load master expenses for PO Expense description dropdown:', e);
+        console.warn('Failed to load GBPA expenses for PO Expense description dropdown:', e);
       }
     }
 
-    const targetCat = String(window.selectedPoExpenseItemName || '').trim().toLowerCase();
-    let matched = expenses.filter(e => {
-      const expCat = String(e.expense_category || e.expenseCategory || '').trim().toLowerCase();
-      return targetCat && expCat === targetCat;
-    });
-    if (matched.length === 0 && targetCat) {
-      const targetSing = targetCat.replace(/s$/, '');
-      matched = expenses.filter(e => {
-        const expCat = String(e.expense_category || e.expenseCategory || '').trim().toLowerCase();
-        return expCat && (expCat.replace(/s$/, '') === targetSing || expCat.includes(targetCat) || targetCat.includes(expCat));
-      });
-    }
+    const matched = targetItem
+      ? gbpaExpenses.filter(e => String(e.item_name || e.itemName || '').trim().toLowerCase() === targetItem)
+      : gbpaExpenses;
 
-    const uniqueNames = Array.from(new Set(
-      matched.map(e => String(e.expense_name || e.expenseName || '').trim()).filter(Boolean)
+    const uniqueDescs = Array.from(new Set(
+      matched.map(e => String(e.expense_description || e.expenseDescription || '').trim()).filter(Boolean)
     ));
 
-    if (uniqueNames.length > 0) {
-      selectElement.innerHTML = uniqueNames.map(opt => {
+    if (uniqueDescs.length > 0) {
+      selectElement.innerHTML = uniqueDescs.map(opt => {
         const safe = opt.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         return `<option value="${safe}">${safe}</option>`;
       }).join('');
     } else {
-      selectElement.innerHTML = `<option value="">No matching expenses found</option>`;
+      selectElement.innerHTML = `<option value="">No expense descriptions found for this item</option>`;
     }
   } else {
     const defaultOptions = [
@@ -36688,7 +36822,7 @@ function loadWorklistDataset() {
     }
     if (currentWorklistView === 'min') {
       try {
-        const savedMin = sessionStorage.getItem('nexus_wm_min_data');
+        const savedMin = sessionStorage.getItem('nexus_wm_min_data') || localStorage.getItem('nexus_wm_min_data');
         if (savedMin) {
           wmMinDataStore = JSON.parse(savedMin);
         }
@@ -38324,6 +38458,13 @@ window.closeAddBoqNameModal = function() {
   const modal = document.getElementById('addBoqNameModal');
   const overlay = document.getElementById('sideFormOverlay');
   if (modal) modal.style.display = 'none';
+  if (window._addBoqOpenedFromMaterialsModal) {
+    window._addBoqOpenedFromMaterialsModal = false;
+    if (typeof window.openPmMaterialsItemsModal === 'function') {
+      window.openPmMaterialsItemsModal();
+      return;
+    }
+  }
   if (overlay) overlay.style.display = 'none';
 };
 
@@ -38452,6 +38593,26 @@ window.submitAddBoqName = async function() {
     }
   }
 
+  const wasFromMaterialsList = !!window._addBoqOpenedFromMaterialsModal;
+  if (wasFromMaterialsList) {
+    const key = `${poNo || ''}::${siteId || ''}`;
+    if (!window._pmMaterialsAddedItemNamesByKey) window._pmMaterialsAddedItemNamesByKey = {};
+    if (!Array.isArray(window._pmMaterialsAddedItemNamesByKey[key])) window._pmMaterialsAddedItemNamesByKey[key] = [];
+    const exists = window._pmMaterialsAddedItemNamesByKey[key].some(n => String(n).trim().toLowerCase() === selectedMaterial.toLowerCase());
+    if (!exists) window._pmMaterialsAddedItemNamesByKey[key].push(selectedMaterial);
+    window._addBoqOpenedFromMaterialsModal = false;
+    const modal = document.getElementById('addBoqNameModal');
+    if (modal) modal.style.display = 'none';
+    showToast(`"${selectedMaterial}" added to Materials list`);
+    if (typeof loadProjectMaterialsFromApi === 'function') {
+      loadProjectMaterialsFromApi().catch(() => {});
+    }
+    if (typeof window.openPmMaterialsItemsModal === 'function') {
+      await window.openPmMaterialsItemsModal();
+    }
+    return;
+  }
+
   closeAddBoqNameModal();
 
   if (typeof openTaskCompletionModal === 'function') {
@@ -38467,6 +38628,394 @@ window.submitAddBoqName = async function() {
     if (typeof window.loadPmWorklistMaterialsFromApi === 'function') {
       await window.loadPmWorklistMaterialsFromApi(true);
     }
+  }
+};
+
+// =========================================================================
+// PROJECTS -> MATERIAL -> MATERIALS LIST MODAL & ITEM ENTRY -> WH MIN
+// =========================================================================
+window._pmMaterialsAddedItemNamesByKey = window._pmMaterialsAddedItemNamesByKey || {};
+window._pmMaterialEntryRowsByItem = window._pmMaterialEntryRowsByItem || {};
+window._pmMaterialEntryRows = [];
+window._activePmMaterialEntryItemName = '';
+
+function _getActivePmPoTypeNorm() {
+  const activeProject = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
+  let poTypeRaw = (activeProject && (activeProject.poType || activeProject.po_type)) || '';
+  if (!poTypeRaw) {
+    const bannerPoEl = document.querySelector('#pageBannerTitle .banner-clickable-link[title*="PO"], #lblPmHeaderPoInfo');
+    if (bannerPoEl) poTypeRaw = bannerPoEl.textContent || '';
+  }
+  const lower = String(poTypeRaw).toLowerCase();
+  if (lower.includes('opex')) return 'opex';
+  if (lower.includes('capex')) return 'capex';
+  return '';
+}
+
+window.openPmMaterialsItemsModal = async function() {
+  const overlay = document.getElementById('sideFormOverlay');
+  const modal = document.getElementById('pmMaterialsItemsModal');
+  const tbody = document.getElementById('tblPmMaterialsItemsBody');
+  if (!modal || !tbody) return;
+
+  if (overlay) {
+    overlay.querySelectorAll('.side-form-card, .side-contact-popup').forEach(c => {
+      if (c.id !== 'pmMaterialsItemsModal') c.style.display = 'none';
+    });
+    overlay.style.display = 'flex';
+  }
+  modal.classList.remove('card-dimmed-blurred');
+  modal.style.display = 'block';
+
+  tbody.innerHTML = `<tr><td style="text-align: center; padding: 20px; color: #64748b; font-size: 0.92rem;">Loading Materials...</td></tr>`;
+
+  const activeProj = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
+  const activeCust = (activeProj && (activeProj.customerName || activeProj.customer)) || '';
+  let poNo = activeProj ? (activeProj.poNo || activeProj.po_no || activeProj.poNumber) : '';
+  let siteId = activeProj ? (activeProj.siteId || activeProj.site_id) : '';
+  try {
+    if (!poNo) poNo = sessionStorage.getItem('nexus_project_po_no') || '';
+    if (!siteId) siteId = sessionStorage.getItem('nexus_project_site_id') || '';
+  } catch (e) {}
+  if (!poNo) poNo = '4500128934';
+  if (!siteId) siteId = 'IN-123456';
+
+  let gbpaItems = [];
+  if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpa && typeof NexusApi.indusGbpa.getAll === 'function') {
+    try {
+      const resp = await NexusApi.indusGbpa.getAll(activeCust ? { customer_name: activeCust, page: 1, page_size: 500 } : { page: 1, page_size: 500 });
+      gbpaItems = (resp && Array.isArray(resp.items)) ? resp.items : [];
+      if (gbpaItems.length === 0 && activeCust) {
+        const respAll = await NexusApi.indusGbpa.getAll({ page: 1, page_size: 500 });
+        gbpaItems = (respAll && Array.isArray(respAll.items)) ? respAll.items : [];
+      }
+      window._gbpaItemsForProjectMaterial = gbpaItems;
+    } catch (e) {
+      console.warn('Failed to load GBPA items for Materials modal:', e);
+    }
+  }
+
+  const poTypeNorm = _getActivePmPoTypeNorm();
+  const gbpaNames = gbpaItems
+    .filter(item => {
+      const matEnabled = item.materials_enabled === true || String(item.materials_enabled).toLowerCase() === 'true';
+      if (!matEnabled) return false;
+      if (!poTypeNorm) return true;
+      const itemType = String(item.item_type || item.itemType || '').trim().toLowerCase();
+      return itemType === poTypeNorm;
+    })
+    .map(item => String(item.item_name || item.itemName || item.item_description || '').trim())
+    .filter(Boolean);
+
+  const key = `${poNo || ''}::${siteId || ''}`;
+  const manuallyAdded = (window._pmMaterialsAddedItemNamesByKey && Array.isArray(window._pmMaterialsAddedItemNamesByKey[key]))
+    ? window._pmMaterialsAddedItemNamesByKey[key]
+    : [];
+
+  const uniqueNames = [];
+  const seen = new Set();
+  [...gbpaNames, ...manuallyAdded].forEach(name => {
+    const clean = String(name || '').trim();
+    const low = clean.toLowerCase();
+    if (clean && !seen.has(low)) {
+      seen.add(low);
+      uniqueNames.push(clean);
+    }
+  });
+
+  if (uniqueNames.length === 0) {
+    tbody.innerHTML = `<tr><td style="text-align: center; padding: 24px; color: #64748b; font-size: 0.92rem;">No GBPA items found with Material toggle enabled for this PO type.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = uniqueNames.map((name, idx) => {
+    const safeAttr = String(name)
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    return `
+      <tr style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
+        <td style="padding: 12px 18px; text-align: left; color: #1e293b; font-size: 0.95rem; font-weight: 500; border: 1px solid #e2e8f0;">
+          <a href="#" data-item-name="${safeAttr}" onclick="openPmMaterialEntryModal(this.getAttribute('data-item-name')); return false;" style="color: #0454e4; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;">
+            ${safeAttr}
+          </a>
+        </td>
+      </tr>
+    `;
+  }).join('');
+};
+
+window.closePmMaterialsItemsModal = function() {
+  const modal = document.getElementById('pmMaterialsItemsModal');
+  const overlay = document.getElementById('sideFormOverlay');
+  if (modal) modal.style.display = 'none';
+  if (overlay) overlay.style.display = 'none';
+};
+
+window.openAddBoqNameModalFromMaterialsList = async function() {
+  window._addBoqOpenedFromMaterialsModal = true;
+  await window.openAddBoqNameModal();
+};
+
+window.openPmMaterialEntryModal = async function(itemName) {
+  const cleanItemName = String(itemName || '').trim();
+  window._activePmMaterialEntryItemName = cleanItemName;
+
+  const overlay = document.getElementById('sideFormOverlay');
+  const modal = document.getElementById('pmMaterialEntryModal');
+  const titleEl = document.getElementById('lblPmMaterialEntryTitle');
+  const descSel = document.getElementById('selPmMaterialEntryDesc');
+  const qtyInp = document.getElementById('inpPmMaterialEntryQty');
+  const remInp = document.getElementById('inpPmMaterialEntryRemarks');
+
+  if (!modal) return;
+  if (titleEl) titleEl.textContent = cleanItemName || 'Material';
+  if (qtyInp) qtyInp.value = '';
+  if (remInp) remInp.value = '';
+  if (descSel) descSel.innerHTML = '<option value="">Loading Material Descriptions...</option>';
+
+  if (overlay) {
+    overlay.querySelectorAll('.side-form-card, .side-contact-popup').forEach(c => {
+      if (c.id !== 'pmMaterialEntryModal') c.style.display = 'none';
+    });
+    overlay.style.display = 'flex';
+  }
+  modal.style.display = 'block';
+
+  window._pmMaterialEntryRows = Array.isArray(window._pmMaterialEntryRowsByItem[cleanItemName])
+    ? [...window._pmMaterialEntryRowsByItem[cleanItemName]]
+    : [];
+  renderPmMaterialEntryTable();
+
+  // Ensure Master Products are loaded for Scale UoM lookup
+  let products = (typeof masterProductsData !== 'undefined' && Array.isArray(masterProductsData)) ? masterProductsData : (window.masterProductsData || []);
+  if ((!products || products.length === 0) && typeof NexusApi !== 'undefined' && NexusApi.products && typeof NexusApi.products.getAll === 'function') {
+    try {
+      const pResp = await NexusApi.products.getAll({ limit: 500 });
+      products = Array.isArray(pResp) ? pResp : (pResp?.items || []);
+      if (typeof masterProductsData !== 'undefined') masterProductsData = products;
+      window.masterProductsData = products;
+    } catch (e) {
+      console.warn('Failed to load master products for UoM lookup:', e);
+    }
+  }
+
+  // Fetch Material Descriptions from GBPA -> Materials page for this Item Name
+  let gbpaMaterials = [];
+  if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaMaterials && typeof NexusApi.indusGbpaMaterials.getAll === 'function') {
+    try {
+      const activeProj = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
+      const activeCust = (activeProj && (activeProj.customerName || activeProj.customer)) || '';
+      if (activeCust) {
+        const respCust = await NexusApi.indusGbpaMaterials.getAll({ customer_name: activeCust, page: 1, page_size: 500 });
+        gbpaMaterials = (respCust && Array.isArray(respCust.items)) ? respCust.items : [];
+      }
+      if (gbpaMaterials.length === 0) {
+        const respAll = await NexusApi.indusGbpaMaterials.getAll({ page: 1, page_size: 500 });
+        gbpaMaterials = (respAll && Array.isArray(respAll.items)) ? respAll.items : [];
+      }
+    } catch (e) {
+      console.warn('Failed to load GBPA materials for Item Name dropdown:', e);
+    }
+  }
+
+  const targetLower = cleanItemName.toLowerCase();
+  const matched = gbpaMaterials.filter(m => String(m.item_name || m.itemName || '').trim().toLowerCase() === targetLower);
+  const uniqueDescs = Array.from(new Set(
+    matched.map(m => String(m.material_description || m.materialDescription || '').trim()).filter(Boolean)
+  ));
+
+  if (descSel) {
+    if (uniqueDescs.length > 0) {
+      descSel.innerHTML = '<option value="">Select Material Description</option>' + uniqueDescs.map(d => {
+        const safe = d.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        return `<option value="${safe}">${safe}</option>`;
+      }).join('');
+    } else {
+      descSel.innerHTML = '<option value="">No material descriptions found for this item</option>';
+    }
+  }
+};
+
+window.closePmMaterialEntryModal = function() {
+  const modal = document.getElementById('pmMaterialEntryModal');
+  if (modal) modal.style.display = 'none';
+  if (typeof window.openPmMaterialsItemsModal === 'function') {
+    window.openPmMaterialsItemsModal();
+  } else {
+    const overlay = document.getElementById('sideFormOverlay');
+    if (overlay) overlay.style.display = 'none';
+  }
+};
+
+function _resolveMasterScaleUom(materialDesc, itemName) {
+  const products = (typeof masterProductsData !== 'undefined' && Array.isArray(masterProductsData)) ? masterProductsData : (window.masterProductsData || []);
+  const descLow = String(materialDesc || '').trim().toLowerCase();
+  const itemLow = String(itemName || '').trim().toLowerCase();
+
+  let match = products.find(p => String(p.product_name || p.productName || '').trim().toLowerCase() === descLow);
+  if (!match && itemLow) {
+    match = products.find(p => String(p.product_name || p.productName || '').trim().toLowerCase() === itemLow);
+  }
+  if (!match && descLow) {
+    match = products.find(p => String(p.product_name || p.productName || '').trim().toLowerCase().includes(descLow));
+  }
+  if (match) {
+    return match.sale_uom || match.saleUom || match.uom || 'Nos';
+  }
+  return 'Nos';
+}
+
+function renderPmMaterialEntryTable() {
+  const tbody = document.getElementById('tbodyPmMaterialEntry');
+  if (!tbody) return;
+  const rows = window._pmMaterialEntryRows || [];
+  if (rows.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="3" style="text-align: center; padding: 18px; color: #94a3b8; font-size: 0.9rem;">No materials added yet.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = rows.map((r, idx) => {
+    const safeDesc = String(r.materialDescription || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const safeUom = String(r.uom || 'Nos').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const qtyFmt = Number(r.qty || 0).toFixed(2);
+    return `
+      <tr style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
+        <td style="padding: 10px 14px; text-align: left; color: #1e293b; font-size: 0.92rem; border: 1px solid #e2e8f0;">${safeDesc}</td>
+        <td style="padding: 10px 14px; text-align: center; color: #1e293b; font-size: 0.92rem; border: 1px solid #e2e8f0;">${safeUom}</td>
+        <td style="padding: 10px 14px; text-align: right; color: #1e293b; font-weight: 600; font-size: 0.92rem; border: 1px solid #e2e8f0;">${qtyFmt}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+window.savePmMaterialEntryRow = function() {
+  const descSel = document.getElementById('selPmMaterialEntryDesc');
+  const qtyInp = document.getElementById('inpPmMaterialEntryQty');
+  const remInp = document.getElementById('inpPmMaterialEntryRemarks');
+
+  const matDesc = descSel ? descSel.value.trim() : '';
+  const qtyVal = qtyInp ? parseFloat(qtyInp.value) : NaN;
+  const remarksVal = remInp ? remInp.value.trim() : '';
+
+  if (!matDesc) {
+    showToast('Please select a Material Description');
+    return;
+  }
+  if (isNaN(qtyVal) || qtyVal <= 0) {
+    showToast('Please enter a valid Qty');
+    return;
+  }
+
+  const itemName = window._activePmMaterialEntryItemName || '';
+  const uom = _resolveMasterScaleUom(matDesc, itemName);
+
+  const entry = {
+    id: `pm-mat-entry-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    itemName: itemName,
+    materialDescription: matDesc,
+    uom: uom,
+    qty: qtyVal,
+    remarks: remarksVal
+  };
+
+  window._pmMaterialEntryRows.push(entry);
+  window._pmMaterialEntryRowsByItem[itemName] = [...window._pmMaterialEntryRows];
+  renderPmMaterialEntryTable();
+
+  if (qtyInp) qtyInp.value = '';
+  if (remInp) remInp.value = '';
+  showToast('Material added to table');
+};
+
+window.submitPmMaterialEntryToWhMin = function() {
+  const rows = window._pmMaterialEntryRows || [];
+  if (rows.length === 0) {
+    showToast('Please save at least one material entry before submitting');
+    return;
+  }
+
+  const activeProj = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || {});
+  const siteId = activeProj.siteId || activeProj.site_id || (sessionStorage.getItem('nexus_project_site_id') || 'IN-123456');
+  const siteName = activeProj.siteName || activeProj.site_name || 'Site';
+  const projectId = activeProj.projectId || activeProj.project_id || '';
+  const projectType = activeProj.projectType || activeProj.project_type || '';
+  const subProjectType = activeProj.subProjectType || activeProj.sub_project_type || '';
+  const poNo = activeProj.poNo || activeProj.po_no || (sessionStorage.getItem('nexus_project_po_no') || '');
+
+  // Load latest WH MIN data from storage if available
+  try {
+    const saved = sessionStorage.getItem('nexus_wm_min_data') || localStorage.getItem('nexus_wm_min_data');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) wmMinDataStore = parsed;
+    }
+  } catch (e) {}
+
+  if (!Array.isArray(wmMinDataStore)) wmMinDataStore = [];
+
+  const minId = `wm-min-${String(siteId).replace(/[^a-zA-Z0-9_-]/g, '')}-${Date.now()}`;
+  const minItems = rows.map((r, idx) => {
+    const descKey = String(r.materialDescription || '').toLowerCase().trim();
+    let stock = 500;
+    if (window._inventoryStockMap && window._inventoryStockMap[descKey] !== undefined) {
+      stock = window._inventoryStockMap[descKey];
+    }
+    return {
+      id: r.id || `min-${siteId}-${idx + 1}`,
+      itemName: r.itemName || '',
+      materialDescription: r.materialDescription || 'Material',
+      uom: r.uom || 'Nos',
+      stockQty: stock,
+      mirQty: parseFloat(r.qty || 0),
+      minQty: 0.00,
+      rate: 0.00,
+      amount: 0.00,
+      remarks: r.remarks || '',
+      selected: false,
+      isTicked: false
+    };
+  });
+
+  const newMinRow = {
+    id: minId,
+    selected: false,
+    isHighlighted: false,
+    siteId: siteId,
+    siteName: siteName,
+    requestDate: new Date().toLocaleDateString('en-GB'),
+    requestBy: 'Project Manager',
+    projectId: projectId,
+    projectType: projectType,
+    subProjectType: subProjectType,
+    poNo: poNo,
+    status: 'To Be Prepare',
+    ageing: '1 Day',
+    isApprovedFromPm: true,
+    transport: {},
+    items: minItems
+  };
+
+  wmMinDataStore.unshift(newMinRow);
+
+  try {
+    const serialized = JSON.stringify(wmMinDataStore);
+    sessionStorage.setItem('nexus_wm_min_data', serialized);
+    localStorage.setItem('nexus_wm_min_data', serialized);
+  } catch (e) {
+    console.warn('Failed to persist WH MIN data:', e);
+  }
+
+  // Clear table once sent to WH MIN
+  const itemName = window._activePmMaterialEntryItemName || '';
+  window._pmMaterialEntryRows = [];
+  window._pmMaterialEntryRowsByItem[itemName] = [];
+  renderPmMaterialEntryTable();
+
+  if (typeof showSvgSuccessPopup === 'function') {
+    showSvgSuccessPopup('Materials submitted to Warehouse MIN (Status: To Be Prepare)!', 'Task Completed');
+  } else {
+    showToast('Materials submitted to Warehouse MIN (To Be Prepare)!');
   }
 };
 
@@ -58526,7 +59075,7 @@ async function populateGbpaExpenseDropdowns(selectedHead = '', selectedType = ''
   const types = expenses.map(e => e.expense_category || e.expenseCategory);
   const descs = expenses.map(e => e.expense_name || e.expenseName || e.expense_description || e.expenseDescription);
   _populateSelectUnique(document.getElementById('inpProdExpenseHead'), heads, 'Select Expense Head', selectedHead);
-  _populateSelectUnique(document.getElementById('inpProdExpenseCategory'), types, 'Select Expense Type', selectedType);
+  _populateSelectUnique(document.getElementById('inpProdExpenseCategory'), types, 'Select Expense Category', selectedType);
   _populateSelectUnique(document.getElementById('inpProdExpenseDescription'), descs, 'Select Expense Description', selectedDesc);
 }
 window.populateGbpaExpenseDropdowns = populateGbpaExpenseDropdowns;

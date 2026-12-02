@@ -1011,44 +1011,25 @@ def list_dpr_members(
     else:
         rows = q.order_by(ProjectMember.member_id.asc()).all()
 
-    if not rows:
-        default_members = [
-            ("Karthik Raja", "Project Engineer", "+91 9840123456"),
-            ("Priya Sharma", "Site Supervisor", "+91 9840123457"),
-            ("Suresh Kumar", "Civil Engineer", "+91 9840123458"),
-            ("Deepa Venkat", "Quality Inspector", "+91 9840123459"),
-            ("Arun Prasath", "Safety Officer", "+91 9840123460"),
-            ("Meena Kumari", "Technical Lead", "+91 9840123461"),
-        ]
-        created = []
-        for name, desig, contact in default_members:
-            m = ProjectMember(
-                company_name="Nexus",
-                po_no=po_no.strip() if po_no else "PRJ-2026-001",
-                site_id=site_id.strip() if site_id else "Guindy Central Hub",
-                employee_name=name,
-                designation=desig,
-                contact_number=contact,
-                status="Active"
-            )
-            db.add(m)
-            created.append(m)
-        db.commit()
-        rows = created
-
-    # Build lookup of employee contact numbers from company_employee_details in Master DB
+    # Build lookup of employee mobile numbers only if any returned member is missing contact_number
     emp_contacts = {}
-    try:
-        emp_rows = master_db.execute(
-            text("SELECT employee_id, employee_name, contact_number FROM company_employee_details")
-        ).fetchall()
-        for er in emp_rows:
-            if er[1] and er[2]:
-                emp_contacts[str(er[1]).strip().lower()] = str(er[2]).strip()
-            if er[0] and er[2]:
-                emp_contacts[str(er[0]).strip().lower()] = str(er[2]).strip()
-    except Exception:
-        pass
+    if rows and any(not (r.contact_number or "").strip() for r in rows):
+        try:
+            emp_rows = master_db.execute(
+                text("SELECT employee_id, employee_code, employee_name, mobile_number FROM company_employee_details")
+            ).fetchall()
+            for er in emp_rows:
+                mob = str(er[3]).strip() if er[3] else ""
+                if not mob:
+                    continue
+                if er[2]:
+                    emp_contacts[str(er[2]).strip().lower()] = mob
+                if er[1]:
+                    emp_contacts[str(er[1]).strip().lower()] = mob
+                if er[0]:
+                    emp_contacts[str(er[0]).strip().lower()] = mob
+        except Exception:
+            pass
 
     data = []
     for r in rows:
@@ -1090,14 +1071,14 @@ def create_dpr_member(
     if emp_name and (not emp_id or not c_num):
         try:
             row = master_db.execute(
-                text("SELECT employee_id, contact_number FROM company_employee_details WHERE LOWER(employee_name) = LOWER(:n) LIMIT 1"),
+                text("SELECT employee_id, employee_code, mobile_number FROM company_employee_details WHERE LOWER(TRIM(employee_name)) = LOWER(TRIM(:n)) LIMIT 1"),
                 {"n": emp_name}
             ).fetchone()
             if row:
-                if not emp_id and row[0]:
-                    emp_id = str(row[0])
-                if not c_num and row[1]:
-                    c_num = str(row[1])
+                if not emp_id:
+                    emp_id = str(row[1]).strip() if row[1] and str(row[1]).strip() else (str(row[0]) if row[0] else "")
+                if not c_num and row[2]:
+                    c_num = str(row[2]).strip()
         except Exception:
             pass
 
@@ -1209,6 +1190,189 @@ def deactivate_dpr_members(
             pass
     db.commit()
     return {"success": True, "deletedIds": deleted}
+
+
+# --------------------------------------------------------------------------
+# PROJECT TASK ASSIGNMENT ENDPOINTS (`task` table in Project DB)
+# --------------------------------------------------------------------------
+
+def _parse_task_date(raw_val):
+    from datetime import date as _date, datetime as _datetime
+    if not raw_val:
+        return None
+    if isinstance(raw_val, _date) and not isinstance(raw_val, _datetime):
+        return raw_val
+    if isinstance(raw_val, _datetime):
+        return raw_val.date()
+    s = str(raw_val).strip()
+    if not s:
+        return None
+    for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%Y/%m/%d"):
+        try:
+            return _datetime.strptime(s, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _parse_bool_flag(raw_val) -> bool:
+    if isinstance(raw_val, bool):
+        return raw_val
+    if isinstance(raw_val, (int, float)):
+        return bool(raw_val)
+    if isinstance(raw_val, str):
+        return raw_val.strip().lower() in ("true", "1", "yes", "y", "on")
+    return False
+
+
+@router.get("/dpr/tasks", summary="List Task Assignments from task table in Project DB")
+def list_dpr_tasks(
+    po_no: Optional[str] = Query(None),
+    site_id: Optional[str] = Query(None),
+    db: Session = Depends(get_project_db),
+):
+    from app.models.commercial_project import ProjectTask
+    q = db.query(ProjectTask)
+    if po_no and po_no.strip():
+        q = q.filter(ProjectTask.po_no == po_no.strip())
+    if site_id and site_id.strip():
+        q = q.filter(ProjectTask.site_id == site_id.strip())
+    rows = q.order_by(ProjectTask.id.desc()).all()
+    data = [
+        {
+            "id": r.id,
+            "taskName": r.task_name or "",
+            "activityDate": r.activity_date.isoformat() if r.activity_date else None,
+            "siteVisitRequired": bool(r.site_visit_required),
+            "ePtw": bool(r.e_ptw),
+            "hPtw": bool(r.h_ptw),
+            "mPtw": bool(r.m_ptw),
+            "ePtwId": r.e_ptw_id,
+            "hPtwId": r.h_ptw_id,
+            "mPtwId": r.m_ptw_id,
+            "supervisorName": r.supervisor_name or "",
+            "employeeId": r.employee_id or "",
+            "poNo": r.po_no or "",
+            "siteId": r.site_id or "",
+        }
+        for r in rows
+    ]
+    return {"success": True, "count": len(data), "data": data}
+
+
+@router.post("/dpr/tasks", summary="Create Task Assignment(s) in task table of Project DB")
+def create_dpr_tasks(
+    payload: dict,
+    db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
+):
+    from sqlalchemy import text
+    from app.models.commercial_project import ProjectTask
+
+    task_name = str(payload.get("taskName") or payload.get("task_name") or "").strip()
+    if not task_name:
+        raise HTTPException(status_code=400, detail="task_name is required")
+
+    raw_date = payload.get("activityDate") or payload.get("activity_date") or payload.get("taskDate") or payload.get("task_date")
+    activity_date = _parse_task_date(raw_date)
+
+    is_project_complete = task_name.lower() == "project to be complete"
+    site_visit_required = False if is_project_complete else _parse_bool_flag(
+        payload.get("siteVisitRequired") if "siteVisitRequired" in payload else payload.get("site_visit_required", False)
+    )
+
+    e_ptw = _parse_bool_flag(payload.get("ePtw") if "ePtw" in payload else payload.get("e_ptw", False)) if is_project_complete else False
+    h_ptw = _parse_bool_flag(payload.get("hPtw") if "hPtw" in payload else payload.get("h_ptw", False)) if is_project_complete else False
+    m_ptw = _parse_bool_flag(payload.get("mPtw") if "mPtw" in payload else payload.get("m_ptw", False)) if is_project_complete else False
+
+    e_ptw_id = str(payload.get("ePtwId") or payload.get("e_ptw_id") or "").strip() or None if e_ptw else None
+    h_ptw_id = str(payload.get("hPtwId") or payload.get("h_ptw_id") or "").strip() or None if h_ptw else None
+    m_ptw_id = str(payload.get("mPtwId") or payload.get("m_ptw_id") or "").strip() or None if m_ptw else None
+
+    po_no = str(payload.get("poNo") or payload.get("po_no") or "").strip() or None
+    site_id = str(payload.get("siteId") or payload.get("site_id") or "").strip() or None
+
+    members_input = payload.get("members") or []
+    if not members_input:
+        sup = str(payload.get("supervisorName") or payload.get("supervisor_name") or "").strip()
+        if sup:
+            members_input = [{"name": sup, "employeeId": payload.get("employeeId") or payload.get("employee_id") or ""}]
+
+    if not members_input:
+        raise HTTPException(status_code=400, detail="At least one assigned member (supervisor_name) is required")
+
+    # Build lookup from company_employee_details in Master DB (employee_name -> employee_code / employee_id)
+    emp_id_by_name = {}
+    try:
+        emp_rows = master_db.execute(
+            text("SELECT employee_id, employee_code, employee_name FROM company_employee_details")
+        ).fetchall()
+        for er in emp_rows:
+            if er[2]:
+                emp_code = str(er[1]).strip() if er[1] and str(er[1]).strip() else str(er[0])
+                emp_id_by_name[str(er[2]).strip().lower()] = emp_code
+    except Exception:
+        pass
+
+    created_rows = []
+    for m in members_input:
+        if isinstance(m, str):
+            sup_name = m.strip()
+            fallback_emp_id = ""
+        else:
+            sup_name = str(m.get("name") or m.get("employeeName") or m.get("supervisor_name") or "").strip()
+            fallback_emp_id = str(m.get("employeeId") or m.get("employee_id") or "").strip()
+
+        if not sup_name:
+            continue
+
+        resolved_emp_id = emp_id_by_name.get(sup_name.lower()) or fallback_emp_id or None
+
+        rec = ProjectTask(
+            task_name=task_name,
+            activity_date=activity_date,
+            site_visit_required=site_visit_required,
+            e_ptw=e_ptw,
+            h_ptw=h_ptw,
+            m_ptw=m_ptw,
+            e_ptw_id=e_ptw_id,
+            h_ptw_id=h_ptw_id,
+            m_ptw_id=m_ptw_id,
+            supervisor_name=sup_name,
+            employee_id=resolved_emp_id,
+            po_no=po_no,
+            site_id=site_id,
+        )
+        db.add(rec)
+        created_rows.append(rec)
+
+    db.commit()
+    for rec in created_rows:
+        db.refresh(rec)
+
+    return {
+        "success": True,
+        "count": len(created_rows),
+        "data": [
+            {
+                "id": r.id,
+                "taskName": r.task_name,
+                "activityDate": r.activity_date.isoformat() if r.activity_date else None,
+                "siteVisitRequired": bool(r.site_visit_required),
+                "ePtw": bool(r.e_ptw),
+                "hPtw": bool(r.h_ptw),
+                "mPtw": bool(r.m_ptw),
+                "ePtwId": r.e_ptw_id,
+                "hPtwId": r.h_ptw_id,
+                "mPtwId": r.m_ptw_id,
+                "supervisorName": r.supervisor_name,
+                "employeeId": r.employee_id,
+                "poNo": r.po_no,
+                "siteId": r.site_id,
+            }
+            for r in created_rows
+        ],
+    }
 
 
 # --------------------------------------------------------------------------

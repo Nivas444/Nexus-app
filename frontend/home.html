@@ -3395,12 +3395,12 @@
               </div>
             </div>
 
-            <!-- 2. Expense Type -->
+            <!-- 2. Expense Category -->
             <div class="form-row-group">
-              <label class="form-label" for="inpProdExpenseCategory">Expense Type</label>
+              <label class="form-label" for="inpProdExpenseCategory">Expense Category</label>
               <div class="form-input-wrap">
                 <select class="form-select-control" id="inpProdExpenseCategory">
-                  <option value="">Select Expense Type</option>
+                  <option value="">Select Expense Category</option>
                 </select>
               </div>
             </div>
@@ -5882,7 +5882,7 @@
 
         <!-- Members Modal Tab -->
         <div class="side-form-card project-info-modal-card" id="pmMembersModal"
-          style="display: none; width: 620px !important; max-width: 96vw; margin: auto;">
+          style="display: none; width: 820px !important; max-width: 96vw; margin: auto;">
           <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
             <div class="side-form-title-badge" id="lblPmMembersTitle"
               style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap;">
@@ -5911,13 +5911,13 @@
                   <th style="width: 68px; min-width: 68px; max-width: 68px; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; font-family: 'Outfit', sans-serif; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 4px; cursor: pointer;" onclick="toggleSelectAllPmMembers()" title="Select All / Deselect All">
                     <span>Select</span>
                   </th>
-                  <th style="text-align: center; width: 148px; min-width: 148px; padding: 10px 8px; color: #ffffff; font-weight: 700; font-family: 'Outfit', sans-serif; border: 1px solid #ffffff; white-space: nowrap;">
+                  <th style="text-align: center; width: 180px; min-width: 180px; padding: 10px 8px; color: #ffffff; font-weight: 700; font-family: 'Outfit', sans-serif; border: 1px solid #ffffff; white-space: nowrap;">
                     Name</th>
-                  <th style="text-align: center; width: 136px; min-width: 136px; padding: 10px 8px; color: #ffffff; font-weight: 700; font-family: 'Outfit', sans-serif; border: 1px solid #ffffff; white-space: nowrap;">
+                  <th style="text-align: center; width: 260px; min-width: 260px; padding: 10px 8px; color: #ffffff; font-weight: 700; font-family: 'Outfit', sans-serif; border: 1px solid #ffffff; white-space: nowrap;">
                     Designation</th>
-                  <th style="text-align: center; width: 136px; min-width: 136px; padding: 10px 8px; color: #ffffff; font-weight: 700; font-family: 'Outfit', sans-serif; border: 1px solid #ffffff; white-space: nowrap;">
+                  <th style="text-align: center; width: 150px; min-width: 150px; padding: 10px 8px; color: #ffffff; font-weight: 700; font-family: 'Outfit', sans-serif; border: 1px solid #ffffff; white-space: nowrap;">
                     Contact Number</th>
-                  <th style="text-align: center; width: 80px; min-width: 80px; padding: 10px 8px; color: #ffffff; font-weight: 700; font-family: 'Outfit', sans-serif; border: 1px solid #ffffff; white-space: nowrap;">
+                  <th style="text-align: center; width: 90px; min-width: 90px; padding: 10px 8px; color: #ffffff; font-weight: 700; font-family: 'Outfit', sans-serif; border: 1px solid #ffffff; white-space: nowrap;">
                     Status</th>
                 </tr>
               </thead>
@@ -6096,8 +6096,8 @@
               </div>
             </div>
 
-            <!-- 4. E-PTW, H-PTW, M-PTW toggles: field left, toggle centered initially / moves to left when enabled, dropdown centered -->
-            <div id="containerPmTaskPtwGroup" style="display: flex; flex-direction: column; gap: 14px;">
+            <!-- 4. E-PTW, H-PTW, M-PTW toggles: shown only when Select Task = Project to be complete -->
+            <div id="containerPmTaskPtwGroup" style="display: none; flex-direction: column; gap: 14px;">
               
               <!-- E-PTW -->
               <div class="pm-field-row" id="rowPmTaskEPtw" style="display: flex; align-items: center; min-height: 38px; gap: 14px;">
@@ -6409,6 +6409,114 @@
               </thead>
               <tbody id="tblPoExpenseItemsBody"></tbody>
             </table>
+          </div>
+        </div>
+
+        <!-- Projects -> Material -> Materials List Modal (GBPA Capex/Opex items with Material toggle enabled) -->
+        <div class="side-form-card project-info-modal-card" id="pmMaterialsItemsModal"
+          style="display: none; width: 640px !important; max-width: 96vw; margin: auto;">
+          <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
+            <div class="side-form-title-badge" id="lblPmMaterialsItemsTitle"
+              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap;">
+              Materials
+            </div>
+            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 12px;">
+              <button type="button" class="toolbar-icon-btn" id="btnAddPmMaterialItemFromList" title="Add Material" onclick="openAddBoqNameModalFromMaterialsList()"
+                style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center;">
+                <img src="icons/Add.svg" alt="Add" width="28" height="28">
+              </button>
+              <button type="button" class="side-form-close-btn" id="btnClosePmMaterialsItemsModal" onclick="closePmMaterialsItemsModal()"
+                aria-label="Close" style="color: #ef4444; font-size: 32px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0;">&times;</button>
+            </div>
+          </div>
+          <div style="height: 10px;"></div>
+          <div class="contact-table-wrap" style="padding: 0 24px 24px; max-height: 62vh; overflow-y: auto; overflow-x: hidden;">
+            <table class="projects-custom-table" id="tblPmMaterialsItemsTable" style="width: 100%; border-collapse: collapse; table-layout: fixed; border-radius: 8px; overflow: hidden; border: 1px solid #cbd5e1;">
+              <thead>
+                <tr style="background-color: #8c9399;">
+                  <th style="text-align: center; padding: 12px 16px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.95rem;">
+                    Item Name
+                  </th>
+                </tr>
+              </thead>
+              <tbody id="tblPmMaterialsItemsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Projects -> Material -> Item Name Material Entry Modal (Save to table & Submit to WH MIN as To Be Prepare) -->
+        <div class="side-form-card project-info-modal-card" id="pmMaterialEntryModal"
+          style="display: none; width: 780px !important; max-width: 96vw; margin: auto;">
+          <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
+            <div class="side-form-title-badge" id="lblPmMaterialEntryTitle"
+              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap;">
+              Material
+            </div>
+            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 14px;">
+              <button type="button" class="toolbar-icon-btn" id="btnSavePmMaterialEntryRow" title="Save" onclick="savePmMaterialEntryRow()"
+                style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center;">
+                <img src="icons/Save.svg" alt="Save" width="28" height="28">
+              </button>
+              <button type="button" class="side-form-close-btn" id="btnClosePmMaterialEntryModal" onclick="closePmMaterialEntryModal()"
+                aria-label="Close" style="color: #ef4444; font-size: 32px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0;">&times;</button>
+            </div>
+          </div>
+
+          <div style="padding: 12px 24px 20px; display: flex; flex-direction: column; gap: 14px;">
+            <!-- 1. Material Description -->
+            <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label for="selPmMaterialEntryDesc" style="min-width: 165px; font-weight: 600; color: #334155; font-size: 0.95rem; flex-shrink: 0; text-align: left;">Material Description</label>
+              <div style="flex: 1; position: relative;">
+                <select id="selPmMaterialEntryDesc" class="form-input-control"
+                  style="width: 100%; height: 40px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 42px 0 14px; font-size: 0.95rem; background: #ffffff url('icons/dropdown-arrow.svg') no-repeat right 16px center / 16px auto; appearance: none; -webkit-appearance: none; -moz-appearance: none; cursor: pointer; color: #0f172a; box-sizing: border-box;">
+                  <option value="">Select Material Description</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- 2. Qty -->
+            <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label for="inpPmMaterialEntryQty" style="min-width: 165px; font-weight: 600; color: #334155; font-size: 0.95rem; flex-shrink: 0; text-align: left;">Qty</label>
+              <div style="flex: 1;">
+                <input type="number" step="0.01" min="0" id="inpPmMaterialEntryQty" placeholder="Enter Qty" class="form-input-control"
+                  style="width: 100%; height: 40px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 14px; font-size: 0.95rem; color: #0f172a; box-sizing: border-box; outline: none;">
+              </div>
+            </div>
+
+            <!-- 3. Remarks -->
+            <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label for="inpPmMaterialEntryRemarks" style="min-width: 165px; font-weight: 600; color: #334155; font-size: 0.95rem; flex-shrink: 0; text-align: left;">Remarks</label>
+              <div style="flex: 1;">
+                <input type="text" id="inpPmMaterialEntryRemarks" placeholder="Enter Remarks" class="form-input-control"
+                  style="width: 100%; height: 40px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 14px; font-size: 0.95rem; color: #0f172a; box-sizing: border-box; outline: none;">
+              </div>
+            </div>
+
+            <!-- Saved Entries Table -->
+            <div class="contact-table-wrap" style="margin-top: 6px; max-height: 240px; overflow-y: auto; border-radius: 8px; border: 1px solid #cbd5e1;">
+              <table class="projects-custom-table" id="tblPmMaterialEntry" style="width: 100%; border-collapse: collapse; table-layout: fixed;">
+                <thead>
+                  <tr style="background-color: #8c9399;">
+                    <th style="width: 60%; text-align: center; padding: 10px 14px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.92rem;">Material Description</th>
+                    <th style="width: 20%; text-align: center; padding: 10px 14px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.92rem;">UoM</th>
+                    <th style="width: 20%; text-align: center; padding: 10px 14px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.92rem;">Qty</th>
+                  </tr>
+                </thead>
+                <tbody id="tbodyPmMaterialEntry">
+                  <tr>
+                    <td colspan="3" style="text-align: center; padding: 18px; color: #94a3b8; font-size: 0.9rem;">No materials added yet.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Centered Submit Icon -->
+            <div style="display: flex; justify-content: center; align-items: center; padding-top: 6px;">
+              <button type="button" id="btnSubmitPmMaterialEntryToMin" onclick="submitPmMaterialEntryToWhMin()" title="Submit to Warehouse MIN" aria-label="Submit"
+                style="background: transparent; border: none; padding: 4px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.15s ease;">
+                <img src="icons/Submit.svg" alt="Submit" width="36" height="36" style="display: block;">
+              </button>
+            </div>
           </div>
         </div>
 
@@ -17516,7 +17624,7 @@
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
   <script src="assets/js/components/excel-filters.js?v=20261201_01"></script>
-  <script src="assets/js/home.js?v=20261202_03"></script>
+  <script src="assets/js/home.js?v=20261202_08"></script>
 </body>
 
 </html>

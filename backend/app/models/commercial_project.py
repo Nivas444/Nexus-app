@@ -452,4 +452,32 @@ class ProjectMember(Base):
         return f"<ProjectMember(id={self.member_id}, po_no='{self.po_no}', name='{self.employee_name}')>"
 
 
+class ProjectTask(Base):
+    """
+    SQLAlchemy ORM Model mapping PostgreSQL `task` table
+    in `Nexus_Project DB`.
+    """
+    __tablename__ = "task"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    task_name = Column(Text, nullable=True)
+    activity_date = Column(Date, nullable=True)
+    site_visit_required = Column(Boolean, nullable=True, default=False)
+    e_ptw = Column(Boolean, nullable=True, default=False)
+    h_ptw = Column(Boolean, nullable=True, default=False)
+    m_ptw = Column(Boolean, nullable=True, default=False)
+    e_ptw_id = Column(Text, nullable=True)
+    h_ptw_id = Column(Text, nullable=True)
+    m_ptw_id = Column(Text, nullable=True)
+    supervisor_name = Column(Text, nullable=True)
+    employee_id = Column(Text, nullable=True)
+    po_no = Column(Text, nullable=True)
+    site_id = Column(Text, nullable=True)
+    created_at = Column(DateTime, server_default=func.now(), nullable=True)
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=True)
+
+    def __repr__(self) -> str:
+        return f"<ProjectTask(id={self.id}, task_name='{self.task_name}', supervisor='{self.supervisor_name}', po_no='{self.po_no}')>"
+
+
 

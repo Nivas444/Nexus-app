@@ -3805,9 +3805,9 @@
           <form class="side-form-body" id="frmAddProjectApproval" onsubmit="event.preventDefault(); saveProjectApprovalRecord();"
             style="padding: 16px 24px 24px 24px;">
             <!-- Description -->
-            <div class="form-row-group" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 0;">
-              <label class="form-label" for="inpProjectApprovalDesc" style="font-weight: 600; color: #475569; font-size: 0.95rem; margin-bottom: 0;">Description</label>
-              <div class="form-input-wrap" style="width: 100%;">
+            <div class="form-row-group" style="display: flex; flex-direction: row; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 0;">
+              <label class="form-label" for="inpProjectApprovalDesc" style="width: 110px; flex-shrink: 0; font-weight: 600; color: #475569; font-size: 0.95rem; margin-bottom: 0; padding-top: 8px; text-align: left;">Description</label>
+              <div class="form-input-wrap" style="flex: 1;">
                 <textarea class="form-input-control" id="inpProjectApprovalDesc" placeholder="Enter Approval History Description" rows="4"
                   style="width: 100%; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 10px 14px; font-size: 0.95rem; color: #64748b; background: #ffffff; resize: vertical;"></textarea>
               </div>
@@ -13909,7 +13909,8 @@
           <div style="padding: 24px 28px; display: flex; flex-direction: column; gap: 16px;">
             <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 18px;">
               <label class="pm-field-label" style="min-width: 120px; width: 120px; font-size: 0.95rem; font-weight: 600; color: #64748b;">Description</label>
-              <input type="text" id="inpDprSurveyItemDesc" class="form-input-control" placeholder="Enter Description" style="flex: 1; height: 40px; border: 1px solid #000000; border-radius: 8px; padding: 0 14px; font-size: 0.95rem; outline: none;">
+              <input type="text" id="inpDprSurveyItemDesc" list="dlDprSurveyApprovalOptions" autocomplete="off" class="form-input-control" placeholder="Select or enter Description" style="flex: 1; height: 40px; border: 1px solid #000000; border-radius: 8px; padding: 0 14px; font-size: 0.95rem; outline: none;">
+              <datalist id="dlDprSurveyApprovalOptions"></datalist>
             </div>
           </div>
         </div>
@@ -17515,7 +17516,7 @@
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
   <script src="assets/js/components/excel-filters.js?v=20261201_01"></script>
-  <script src="assets/js/home.js?v=20261202_01"></script>
+  <script src="assets/js/home.js?v=20261202_02"></script>
 </body>
 
 </html>

@@ -60783,6 +60783,7 @@ window.closeDprDocumentsModal = function() {
 
 // DPR Survey Report Controller (Backed by indus_customer_project_type_supply / indus_customer_survey in Master DB)
 let dprSurveyReportData = [];
+window.editingDprSurveyItemId = null;
 
 function renderDprSurveyReportTable() {
   const tbody = document.getElementById('tbodyDprSurveyReport');
@@ -60797,20 +60798,63 @@ function renderDprSurveyReportTable() {
     return;
   }
 
+  const esc = (typeof escapeHtml === 'function')
+    ? escapeHtml
+    : (s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+
   tbody.innerHTML = dprSurveyReportData.map(item => {
     const obs = String(item.observation || '').trim().toLowerCase();
     const isYes = item.yes !== undefined ? !!item.yes : (obs !== 'no');
     const isNo = item.no !== undefined ? !!item.no : (obs === 'no');
+    const descEsc = esc(item.description || '');
     return `
       <tr style="border-bottom: 1px solid #f1f5f9;">
-        <td style="width: 40ch; text-align: left !important; padding: 10px 12px; white-space: nowrap; color: #1e293b; font-size: 0.95rem;">${item.description || ''}</td>
+        <td style="width: 40ch; text-align: left !important; padding: 10px 12px; white-space: nowrap; color: #1e293b; font-size: 0.95rem;">
+          <a href="#" onclick="openEditDprSurveyItemModal(${Number(item.id)}); return false;" title="Click to edit description" style="color: #0454e4; text-decoration: underline; text-underline-offset: 2px; cursor: pointer;">${descEsc}</a>
+        </td>
         <td style="width: 10ch; text-align: center !important; padding: 10px 12px; white-space: nowrap; color: ${isYes ? '#1e293b' : '#475569'}; font-size: 0.95rem;">${isYes ? 'Yes' : '-'}</td>
         <td style="width: 10ch; text-align: center !important; padding: 10px 12px; white-space: nowrap; color: ${isNo ? '#1e293b' : '#475569'}; font-size: 0.95rem;">${isNo ? 'No' : '-'}</td>
-        <td style="width: 40ch; text-align: left !important; padding: 10px 12px; white-space: nowrap; color: #475569; font-size: 0.95rem;">${item.remarks || '-'}</td>
-        <td style="width: 15ch; text-align: center !important; padding: 10px 8px; white-space: nowrap; color: #0454e4; font-size: 0.95rem;"><a href="#" style="color: #0454e4; text-decoration: underline;" onclick="return false;">${item.photo || 'View'}</a></td>
+        <td style="width: 40ch; text-align: left !important; padding: 10px 12px; white-space: nowrap; color: #475569; font-size: 0.95rem;">${esc(item.remarks || '-')}</td>
+        <td style="width: 15ch; text-align: center !important; padding: 10px 8px; white-space: nowrap; color: #0454e4; font-size: 0.95rem;"><a href="#" style="color: #0454e4; text-decoration: underline;" onclick="return false;">${esc(item.photo || 'View')}</a></td>
       </tr>
     `;
   }).join('');
+}
+
+async function populateDprSurveyApprovalOptions() {
+  const dl = document.getElementById('dlDprSurveyApprovalOptions');
+  if (!dl) return;
+  try {
+    const ids = (typeof window.getActiveDprProjectIdentifiers === 'function')
+      ? window.getActiveDprProjectIdentifiers()
+      : { subProjectType: '' };
+    let items = [];
+    if (typeof NexusApi !== 'undefined' && NexusApi.indusProjects && typeof NexusApi.indusProjects.getApprovals === 'function') {
+      if (ids.subProjectType) {
+        const resp = await NexusApi.indusProjects.getApprovals({
+          sub_project_type: ids.subProjectType,
+          page: 1,
+          page_size: 500
+        });
+        items = (resp && (resp.items || resp)) || [];
+      }
+      if (!Array.isArray(items) || items.length === 0) {
+        const respAll = await NexusApi.indusProjects.getApprovals({ page: 1, page_size: 500 });
+        items = (respAll && (respAll.items || respAll)) || [];
+      }
+    }
+    const uniqueDescs = Array.from(new Set(
+      (Array.isArray(items) ? items : [])
+        .map(it => String(it.description || it.observation || it.remarks || '').trim())
+        .filter(Boolean)
+    ));
+    const esc = (typeof escapeHtml === 'function')
+      ? escapeHtml
+      : (s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+    dl.innerHTML = uniqueDescs.map(d => `<option value="${esc(d)}"></option>`).join('');
+  } catch (err) {
+    console.warn('Failed to load approval history options for DPR survey:', err);
+  }
 }
 
 window.openDprSurveyReportModal = async function() {
@@ -60842,9 +60886,12 @@ window.closeDprSurveyReportModal = function() {
   if (overlay) overlay.style.display = 'none';
 };
 
-window.openAddDprSurveyItemModal = function() {
+window.openAddDprSurveyItemModal = async function(editItem = null) {
+  window.editingDprSurveyItemId = editItem && editItem.id ? editItem.id : null;
+  const titleEl = document.getElementById('lblDprAddSurveyItemTitle');
+  if (titleEl) titleEl.textContent = window.editingDprSurveyItemId ? 'Edit Survey item' : 'Add Survey item';
   const inp = document.getElementById('inpDprSurveyItemDesc');
-  if (inp) inp.value = '';
+  if (inp) inp.value = editItem ? (editItem.description || '') : '';
   const modal = document.getElementById('dprAddSurveyItemModal');
   const parentModal = document.getElementById('dprSurveyReportModal');
   if (parentModal) {
@@ -60855,9 +60902,18 @@ window.openAddDprSurveyItemModal = function() {
     const overlay = document.getElementById('sideFormOverlay');
     if (overlay) overlay.style.display = 'flex';
   }
+  await populateDprSurveyApprovalOptions();
+  if (inp) setTimeout(() => inp.focus(), 50);
+};
+
+window.openEditDprSurveyItemModal = function(itemId) {
+  const item = (dprSurveyReportData || []).find(r => String(r.id) === String(itemId));
+  if (!item) return;
+  window.openAddDprSurveyItemModal(item);
 };
 
 window.closeAddDprSurveyItemModal = function() {
+  window.editingDprSurveyItemId = null;
   const modal = document.getElementById('dprAddSurveyItemModal');
   if (modal) modal.style.display = 'none';
   const parentModal = document.getElementById('dprSurveyReportModal');
@@ -60880,20 +60936,42 @@ window.saveDprSurveyItem = async function() {
     return;
   }
   const ids = window.getActiveDprProjectIdentifiers();
+  const editId = window.editingDprSurveyItemId;
   try {
-    const res = await fetch('/api/v1/commercial/dpr/survey', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        subProjectType: ids.subProjectType || 'Civil',
-        description: desc,
-        observation: 'Yes',
-        remarks: 'Added via DPR Survey'
-      })
-    });
-    if (res.ok) {
-      await window.loadPmSurveyFromApi();
+    let res;
+    if (editId) {
+      res = await fetch(`/api/v1/commercial/dpr/survey/${encodeURIComponent(editId)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          description: desc
+        })
+      });
     } else {
+      res = await fetch('/api/v1/commercial/dpr/survey', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          companyName: 'Indus Tower Ltd',
+          customerName: 'Indus Tower Ltd',
+          subProjectType: ids.subProjectType || 'Civil',
+          description: desc,
+          observation: 'Yes',
+          remarks: 'Added via DPR Survey'
+        })
+      });
+    }
+    if (res && res.ok) {
+      await window.loadPmSurveyFromApi();
+      // Sync in-memory Customer -> Projects -> Approval History if currently open/loaded
+      if (typeof indusProjectDocData !== 'undefined' && Array.isArray(indusProjectDocData)) {
+        const idx = editId ? indusProjectDocData.findIndex(r => String(r.id) === String(editId)) : -1;
+        if (idx !== -1) {
+          indusProjectDocData[idx].description = desc;
+          if (typeof renderProjectDocTable === 'function') renderProjectDocTable();
+        }
+      }
+    } else if (!editId) {
       dprSurveyReportData.push({
         id: Date.now(),
         description: desc,
@@ -60908,7 +60986,7 @@ window.saveDprSurveyItem = async function() {
     console.warn('Error saving DPR survey item to Master DB:', err);
   }
   closeAddDprSurveyItemModal();
-  showToast('Survey item saved successfully!');
+  showToast(editId ? 'Survey item updated successfully!' : 'Survey item saved successfully!');
 };
 
 window.triggerBoqFileUpload = function() {
@@ -63207,11 +63285,15 @@ window.renderProjectDocTable = function() {
   if (filtered.length === 0) {
     tbody.innerHTML = `<tr><td style="text-align: center; color: #94a3b8; padding: 24px;">No records found</td></tr>`;
   } else {
-    // Plain text without any hyperlink or blue link
+    const esc = (typeof escapeHtml === 'function')
+      ? escapeHtml
+      : (s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
     tbody.innerHTML = filtered.map(row => {
       return `
         <tr data-id="${row.id}">
-          <td style="text-align: left !important; padding: 10px 14px; color: #1e293b; font-weight: 400; font-size: 0.95rem;">${row.description || ''}</td>
+          <td style="text-align: left !important; padding: 10px 14px; color: #1e293b; font-weight: 400; font-size: 0.95rem;">
+            <a href="#" onclick="openEditProjectApprovalForm(${Number(row.id)}); return false;" title="Click to edit description" style="color: #0454e4; text-decoration: underline; text-underline-offset: 2px; cursor: pointer;">${esc(row.description || '')}</a>
+          </td>
         </tr>
       `;
     }).join('');
@@ -63227,7 +63309,10 @@ window.renderProjectDocTable = function() {
   }
 };
 
-window.openAddProjectApprovalForm = function() {
+window.editingProjectApprovalId = null;
+
+window.openAddProjectApprovalForm = function(editRow = null) {
+  window.editingProjectApprovalId = editRow && editRow.id ? editRow.id : null;
   const dp = document.getElementById('projectTypeDocSidePanel');
   if (dp) dp.style.display = 'none';
 
@@ -63235,15 +63320,25 @@ window.openAddProjectApprovalForm = function() {
   if (addCard) {
     addCard.style.display = 'block';
     const titleEl = document.getElementById('lblProjectApprovalCardTitle');
-    if (titleEl) titleEl.innerText = 'Add Approval';
+    if (titleEl) titleEl.innerText = window.editingProjectApprovalId ? 'Edit Approval' : 'Add Approval';
     const frm = document.getElementById('frmAddProjectApproval');
     if (frm) frm.reset();
     const txt = document.getElementById('inpProjectApprovalDesc');
-    if (txt) setTimeout(() => txt.focus(), 50);
+    if (txt) {
+      txt.value = editRow ? (editRow.description || '') : '';
+      setTimeout(() => txt.focus(), 50);
+    }
   }
 };
 
+window.openEditProjectApprovalForm = function(approvalId) {
+  const row = (indusProjectDocData || []).find(r => String(r.id) === String(approvalId));
+  if (!row) return;
+  window.openAddProjectApprovalForm(row);
+};
+
 window.closeAddProjectApprovalForm = function() {
+  window.editingProjectApprovalId = null;
   const addCard = document.getElementById('addProjectApprovalCard');
   if (addCard) addCard.style.display = 'none';
 
@@ -63262,25 +63357,40 @@ window.saveProjectApprovalRecord = async function() {
     return;
   }
 
+  const editId = window.editingProjectApprovalId;
   if (typeof NexusApi !== 'undefined' && NexusApi.indusProjects) {
     try {
-      await NexusApi.indusProjects.createApproval({
-        company_name: 'Indus Tower Ltd',
-        customer_name: 'Indus Tower Ltd',
-        sub_project_type: window.currentViewedSubProjectType,
-        description: descVal
-      });
-      if (typeof showSvgSuccessPopup === 'function') {
-        showSvgSuccessPopup('Approval history added successfully!', 'Task Completed');
+      if (editId && typeof NexusApi.indusProjects.updateApproval === 'function') {
+        await NexusApi.indusProjects.updateApproval(editId, {
+          description: descVal
+        });
+        if (typeof showSvgSuccessPopup === 'function') {
+          showSvgSuccessPopup('Approval history updated successfully!', 'Task Completed');
+        } else {
+          showToast('Approval History updated successfully!');
+        }
       } else {
-        showToast('Approval History added successfully!');
+        await NexusApi.indusProjects.createApproval({
+          company_name: 'Indus Tower Ltd',
+          customer_name: 'Indus Tower Ltd',
+          sub_project_type: window.currentViewedSubProjectType,
+          description: descVal
+        });
+        if (typeof showSvgSuccessPopup === 'function') {
+          showSvgSuccessPopup('Approval history added successfully!', 'Task Completed');
+        } else {
+          showToast('Approval History added successfully!');
+        }
+      }
+      if (typeof window.loadPmSurveyFromApi === 'function') {
+        window.loadPmSurveyFromApi().catch(() => {});
       }
     } catch (err) {
-      console.error('Failed to create approval:', err);
+      console.error('Failed to save approval:', err);
       if (typeof showSvgErrorPopup === 'function') {
-        showSvgErrorPopup(err.message || 'Failed to create approval', 'Error');
+        showSvgErrorPopup(err.message || 'Failed to save approval', 'Error');
       } else {
-        showToast('Failed to create approval');
+        showToast('Failed to save approval');
       }
     }
   }

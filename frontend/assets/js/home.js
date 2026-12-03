@@ -159,12 +159,12 @@ async function loadCommercialProjectsFromApi() {
       const response = await NexusApi.commercial.getProjects();
       if (response && Array.isArray(response.items)) {
         window._commercialProjectsLoadedFromApi = true;
+        window._commercialProjectsLastFetchedAt = Date.now();
         commercialWorklistData = response.items;
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem('commercialWorklistData', JSON.stringify(commercialWorklistData));
-        }
 
-        // Sync PM feature settings map and PM status data store from backend projects
+        // Rebuild PM feature settings map and PM status data store strictly from authoritative DB rows
+        // (Never merge with stale device-local localStorage rows so all devices always see identical data)
+        const freshPmStatus = [];
         response.items.forEach(p => {
           const sName = (p.siteName || '').trim().toLowerCase();
           const sId = (p.siteId || '').trim().toLowerCase();
@@ -198,8 +198,7 @@ async function loadCommercialProjectsFromApi() {
 
           const pStatus = (p.projectStatus || p.status || '').trim();
           if (['YTS', 'WIP', 'HOLD', 'NR', 'Project Update'].includes(pStatus)) {
-            const existingIdx = pmStatusDataStore.findIndex(sr => String(sr.id) === String(p.id) || (p.projectId && sr.projectId === p.projectId) || (p.siteId && sr.siteId === p.siteId));
-            const pmRecord = {
+            freshPmStatus.push({
               id: p.id,
               siteName: p.siteName || '',
               status: pStatus,
@@ -231,18 +230,16 @@ async function loadCommercialProjectsFromApi() {
               poNo: p.poNo || '',
               poAmount: p.poAmount || 0,
               date: p.date || ''
-            };
-            if (existingIdx >= 0) {
-              pmStatusDataStore[existingIdx] = Object.assign({}, pmStatusDataStore[existingIdx], pmRecord);
-            } else {
-              pmStatusDataStore.push(pmRecord);
-            }
+            });
           }
         });
 
+        pmStatusDataStore = freshPmStatus;
+
         try {
           localStorage.setItem('siteFeatureSettingsMap', JSON.stringify(siteFeatureSettingsMap));
-          localStorage.setItem('pmStatusDataStore', JSON.stringify(pmStatusDataStore));
+          localStorage.removeItem('pmStatusDataStore');
+          localStorage.removeItem('commercialWorklistData');
         } catch(e) {}
       }
     } catch (err) {
@@ -293,6 +290,16 @@ async function loadCommercialProjectsFromApi() {
         currentDataset = [];
       }
       filteredDataset = [...currentDataset];
+    } else if (['yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView)) {
+      const statusKey = currentWorklistView.toUpperCase();
+      currentDataset = (pmStatusDataStore || []).filter(item => {
+        if (currentWorklistView === 'project_update') {
+          return item.status === 'Project Update' || item.status === 'WIP' || !['YTS', 'HOLD', 'NR'].includes(item.status);
+        }
+        return item.status === statusKey;
+      }).map(item => ({ ...item }));
+      filteredDataset = [...currentDataset];
+      if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
     } else if (currentWorklistView === 'jms') {
       const role = getAuthenticatedUserRole();
       let visibleData = (commercialJmsData || []).filter(item => {
@@ -934,22 +941,67 @@ window.mapIndusCustomerInfraToProjectInfraRow = function(item, index = 0) {
   };
 };
 
+window._pmInfraAddedCategoriesByKey = window._pmInfraAddedCategoriesByKey || {};
+window._pmInfraFilledByKey = window._pmInfraFilledByKey || {};
+
 window.loadProjectInfraFromApi = async function() {
   try {
-    let items = [];
-    if (window.NexusApi && window.NexusApi.indusInfra && typeof window.NexusApi.indusInfra.getAll === 'function') {
-      const resp = await window.NexusApi.indusInfra.getAll({ customer_name: 'Indus Tower Ltd', page: 1, page_size: 500 });
-      items = (resp && Array.isArray(resp.items)) ? resp.items : [];
-    } else {
-      const apiBase = (window.NexusApi && window.NexusApi.baseUrl) ? window.NexusApi.baseUrl : 'http://127.0.0.1:8000/api/v1';
-      const r = await fetch(`${apiBase}/customer/indus/infra?customer_name=${encodeURIComponent('Indus Tower Ltd')}&page=1&page_size=500`);
-      const json = await r.json();
-      items = (json && Array.isArray(json.items)) ? json.items : [];
+    const activeProj = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
+    const activeCust = (activeProj && (activeProj.customerName || activeProj.customer)) || '';
+    const ids = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
+    const projKey = `${ids.poNo || ''}::${ids.siteId || ''}`;
+
+    let gbpaItems = [];
+    if (window.NexusApi && window.NexusApi.indusGbpa && typeof window.NexusApi.indusGbpa.getAll === 'function') {
+      const resp = await window.NexusApi.indusGbpa.getAll(activeCust ? { customer_name: activeCust, page: 1, page_size: 500 } : { page: 1, page_size: 500 });
+      gbpaItems = (resp && Array.isArray(resp.items)) ? resp.items : [];
+      if (gbpaItems.length === 0 && activeCust) {
+        const respAll = await window.NexusApi.indusGbpa.getAll({ page: 1, page_size: 500 });
+        gbpaItems = (respAll && Array.isArray(respAll.items)) ? respAll.items : [];
+      }
     }
+
+    const poTypeNorm = (typeof _getActivePmPoTypeNorm === 'function') ? _getActivePmPoTypeNorm() : '';
+    const isInfraEnabled = (it) => {
+      if (!it) return false;
+      if (it.infra_enabled === true || it.infraEnabled === true) return true;
+      const raw = String(it.infra_enabled ?? it.infraEnabled ?? '').trim().toLowerCase();
+      return raw === 'true' || raw === '1' || raw === 'yes' || raw === 'active';
+    };
+
+    const gbpaNames = gbpaItems
+      .filter(it => {
+        if (!isInfraEnabled(it)) return false;
+        if (!poTypeNorm) return true;
+        const itemType = String(it.item_type || it.itemType || '').trim().toLowerCase();
+        return itemType === poTypeNorm;
+      })
+      .map(it => String(it.item_name || it.itemName || '').trim())
+      .filter(Boolean);
+
+    const addedManual = Array.isArray(window._pmInfraAddedCategoriesByKey[projKey])
+      ? window._pmInfraAddedCategoriesByKey[projKey]
+      : [];
+
+    const uniqueCategories = Array.from(new Set([...gbpaNames, ...addedManual]));
+    const filledMap = window._pmInfraFilledByKey[projKey] || {};
+
     projectInfraData.length = 0;
-    items.forEach((it, idx) => {
-      projectInfraData.push(window.mapIndusCustomerInfraToProjectInfraRow(it, idx));
+    uniqueCategories.forEach((catName, idx) => {
+      const saved = filledMap[catName.toLowerCase()] || {};
+      projectInfraData.push({
+        id: `pm-infra-${idx + 1}`,
+        category: catName,
+        docType: saved.docType || '',
+        boqNo: saved.boqNo || '',
+        boqDate: saved.boqDate || '',
+        infraDescription: saved.infraDescription || '',
+        installationType: saved.installationType || '',
+        qy: saved.qy || '',
+        status: saved.status || ''
+      });
     });
+
     window.pmCurrentProjectInfra = [...projectInfraData];
     window._projectInfraLoaded = true;
     if (typeof currentProjectsView !== 'undefined' && currentProjectsView === 'project_infra') {
@@ -958,7 +1010,7 @@ window.loadProjectInfraFromApi = async function() {
     }
     return projectInfraData;
   } catch (err) {
-    console.warn('Failed to load project infra from indus_customer_infra:', err);
+    console.warn('Failed to load project infra from GBPA:', err);
     return projectInfraData;
   }
 };
@@ -3776,26 +3828,10 @@ let commercialWorklistData = [];
 
 let pmStatusDataStore = [];
 
+// Always purge legacy device-local project caches so all devices show identical live PostgreSQL DB data
 try {
-  const savedCw = localStorage.getItem('commercialWorklistData');
-  if (savedCw) {
-    const parsedCw = JSON.parse(savedCw);
-    if (Array.isArray(parsedCw) && parsedCw.length > 0) {
-      const oldMockIds = new Set(['prj-1', 'prj-2', 'prj-3', 'prj-4', 'prj-5']);
-      const realOnly = parsedCw.filter(r => r && r.id && !String(r.id).startsWith('cw-') && !oldMockIds.has(String(r.id)));
-      if (realOnly.length > 0) {
-        commercialWorklistData = realOnly;
-      }
-    }
-  }
-  const savedPm = localStorage.getItem('pmStatusDataStore');
-  if (savedPm) {
-    const parsedPm = JSON.parse(savedPm);
-    if (Array.isArray(parsedPm)) {
-      const realPm = parsedPm.filter(r => r && r.id && !String(r.id).startsWith('pm-status-'));
-      pmStatusDataStore = realPm;
-    }
-  }
+  localStorage.removeItem('commercialWorklistData');
+  localStorage.removeItem('pmStatusDataStore');
 } catch(e) {}
 
 window.toggleSelectAllPmStatus = function(isChecked) {
@@ -18618,7 +18654,33 @@ window.closePmMembersModal = function() {
   if (overlay) overlay.style.display = 'none';
 };
 
-window.openAddMemberModal = function() {
+window.handleMemberDesignationChange = function(selectedDesig) {
+  const selEmp = document.getElementById('selMemberEmployeeName');
+  if (!selEmp) return;
+  const employees = (typeof masterEmployeeData !== 'undefined' && Array.isArray(masterEmployeeData))
+    ? masterEmployeeData
+    : (window.masterEmployeeData || []);
+  const normDesig = String(selectedDesig || '').trim().toLowerCase();
+
+  const matching = normDesig
+    ? employees.filter(e => String(e.designation || '').trim().toLowerCase() === normDesig)
+    : employees;
+
+  const esc = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const names = Array.from(new Set(
+    matching
+      .map(e => String(e.employee_name || e.employeeName || e.name || '').trim())
+      .filter(n => n && !window.deactivatedPmMemberNames.has(n.toLowerCase()))
+  )).sort((a, b) => a.localeCompare(b));
+
+  if (names.length > 0) {
+    selEmp.innerHTML = names.map((name, i) => `<option value="${esc(name)}" ${i === 0 ? 'selected' : ''}>${esc(name)}</option>`).join('');
+  } else {
+    selEmp.innerHTML = `<option value="">No employees found for this designation</option>`;
+  }
+};
+
+window.openAddMemberModal = async function() {
   const modal = document.getElementById('pmAddMemberModal');
   const overlay = document.getElementById('sideFormOverlay');
   if (!modal) return;
@@ -18626,21 +18688,44 @@ window.openAddMemberModal = function() {
   const parentCard = document.getElementById('pmMembersModal');
   if (parentCard) parentCard.classList.add('card-dimmed-blurred');
 
-  const selEmp = document.getElementById('selMemberEmployeeName');
-  if (selEmp) {
-    let empNames = [];
-    if (typeof masterEmployeeData !== 'undefined' && Array.isArray(masterEmployeeData) && masterEmployeeData.length > 0) {
-      empNames = masterEmployeeData.map(e => e.employeeName || e.employee_name || e.name).filter(Boolean);
-    }
-    if (empNames.length === 0) {
-      empNames = ['Karthik Raja', 'Priya Sharma', 'Suresh Kumar', 'Deepa Venkat', 'Arun Prasath', 'Meena Kumari'];
-    }
-    empNames = empNames.filter(n => !window.deactivatedPmMemberNames.has(String(n).trim().toLowerCase()));
-    selEmp.innerHTML = empNames.map((name, i) => `<option value="${name}" ${i === 0 ? 'selected' : ''}>${name}</option>`).join('');
-  }
-
   modal.style.display = 'block';
   if (overlay) overlay.style.display = 'flex';
+
+  const selDesig = document.getElementById('selMemberDesignation');
+  const selEmp = document.getElementById('selMemberEmployeeName');
+  if (selDesig) selDesig.innerHTML = '<option value="">Loading designations...</option>';
+  if (selEmp) selEmp.innerHTML = '<option value="">Loading employees...</option>';
+
+  // Always load live Employee records from Master DB Employee page
+  let employees = [];
+  if (typeof NexusApi !== 'undefined' && NexusApi.employees && typeof NexusApi.employees.getAll === 'function') {
+    try {
+      const resp = await NexusApi.employees.getAll({ page: 1, page_size: 500 });
+      employees = Array.isArray(resp) ? resp : (resp?.items || []);
+      if (typeof masterEmployeeData !== 'undefined') masterEmployeeData = employees;
+      window.masterEmployeeData = employees;
+    } catch (err) {
+      console.warn('Failed to fetch employees for Add Member modal:', err);
+    }
+  }
+  if (employees.length === 0 && typeof masterEmployeeData !== 'undefined' && Array.isArray(masterEmployeeData)) {
+    employees = masterEmployeeData;
+  }
+
+  const esc = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const designations = Array.from(new Set(
+    employees.map(e => String(e.designation || '').trim()).filter(Boolean)
+  )).sort((a, b) => a.localeCompare(b));
+
+  if (selDesig) {
+    if (designations.length > 0) {
+      selDesig.innerHTML = designations.map((d, i) => `<option value="${esc(d)}" ${i === 0 ? 'selected' : ''}>${esc(d)}</option>`).join('');
+    } else {
+      selDesig.innerHTML = '<option value="">No designations found</option>';
+    }
+  }
+
+  window.handleMemberDesignationChange(selDesig ? selDesig.value : '');
 };
 
 window.closeAddMemberModal = function() {
@@ -20920,6 +21005,42 @@ window.renderExpenseDetailsTable = function() {
   }).join('');
 };
 
+window._pmPoExpenseAddedItemNamesByKey = window._pmPoExpenseAddedItemNamesByKey || {};
+
+window._ensureMasterExpensesLoaded = async function() {
+  let expenses = (typeof masterExpensesData !== 'undefined' && Array.isArray(masterExpensesData))
+    ? masterExpensesData
+    : (window.masterExpensesData || []);
+  if ((!expenses || expenses.length === 0) && typeof NexusApi !== 'undefined' && NexusApi.expenses && typeof NexusApi.expenses.getAll === 'function') {
+    try {
+      const resp = await NexusApi.expenses.getAll({ limit: 500 });
+      expenses = Array.isArray(resp) ? resp : (resp?.items || []);
+      if (typeof masterExpensesData !== 'undefined') masterExpensesData = expenses;
+      window.masterExpensesData = expenses;
+    } catch (e) {
+      console.warn('Failed to load master expenses for GST lookup:', e);
+    }
+  }
+  return expenses || [];
+};
+
+window._getMasterExpenseGstPercent = function(description) {
+  const expenses = (typeof masterExpensesData !== 'undefined' && Array.isArray(masterExpensesData))
+    ? masterExpensesData
+    : (window.masterExpensesData || []);
+  const target = String(description || '').trim().toLowerCase();
+  if (!target || !expenses || expenses.length === 0) return 0;
+  let match = expenses.find(e => String(e.expense_name || e.expenseName || '').trim().toLowerCase() === target);
+  if (!match) {
+    match = expenses.find(e => String(e.expense_description || e.expenseDescription || '').trim().toLowerCase() === target);
+  }
+  if (!match) return 0;
+  const rawGst = match.gst_rate !== undefined && match.gst_rate !== null ? match.gst_rate : match.gst;
+  if (rawGst === undefined || rawGst === null || rawGst === '') return 0;
+  const parsed = parseFloat(String(rawGst).replace('%', '').trim());
+  return isNaN(parsed) ? 0 : parsed;
+};
+
 window.getGbpaExpenseEnabledItemNames = async function() {
   let gbpaRows = [];
   const activeProject = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
@@ -20948,12 +21069,111 @@ window.getGbpaExpenseEnabledItemNames = async function() {
     return raw === 'true' || raw === '1' || raw === 'yes' || raw === 'active';
   };
 
+  const poTypeNorm = (typeof _getActivePmPoTypeNorm === 'function') ? _getActivePmPoTypeNorm() : '';
+
   const names = gbpaRows
-    .filter(isExpenseEnabled)
+    .filter(it => {
+      if (!isExpenseEnabled(it)) return false;
+      if (!poTypeNorm) return true;
+      const itemType = String(it.item_type || it.itemType || '').trim().toLowerCase();
+      return itemType === poTypeNorm;
+    })
     .map(it => String(it.item_name || it.itemName || '').trim())
     .filter(Boolean);
 
-  return Array.from(new Set(names));
+  const ids = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
+  const key = `${ids.poNo || ''}::${ids.siteId || ''}`;
+  const manualAdded = (window._pmPoExpenseAddedItemNamesByKey && Array.isArray(window._pmPoExpenseAddedItemNamesByKey[key]))
+    ? window._pmPoExpenseAddedItemNamesByKey[key]
+    : [];
+
+  return Array.from(new Set([...names, ...manualAdded]));
+};
+
+window.renderPoExpenseSavedTable = function() {
+  const thead = document.getElementById('theadPoExpenseSaved');
+  const tbody = document.getElementById('tbodyPoExpenseSaved');
+  const sumEl = document.getElementById('lblPoExpenseTotalSum');
+  if (!tbody) return;
+
+  const gstEnabled = !!window.expenseDetailsGstEnabled;
+  if (thead) {
+    thead.innerHTML = `
+      <tr style="background-color: #8c9399;">
+        <th style="width: ${gstEnabled ? '24%' : '34%'}; text-align: center; padding: 9px 10px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.9rem;">Expense Description</th>
+        <th style="width: 9%; text-align: center; padding: 9px 6px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.9rem;">Uom</th>
+        <th style="width: 10%; text-align: center; padding: 9px 6px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.9rem;">Qty</th>
+        <th style="width: 13%; text-align: center; padding: 9px 6px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.9rem;">Rate</th>
+        <th style="width: ${gstEnabled ? '14%' : '34%'}; text-align: center; padding: 9px 6px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.9rem;">Amount</th>
+        ${gstEnabled ? `<th style="width: 12%; text-align: center; padding: 9px 6px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.9rem;">GST</th>` : ''}
+        ${gstEnabled ? `<th style="width: 18%; text-align: center; padding: 9px 6px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.9rem;">Total Amount</th>` : ''}
+      </tr>
+    `;
+  }
+
+  const poItems = (typeof wmExpensesDataStore !== 'undefined' ? wmExpensesDataStore : []).filter(r => {
+    const rCat = (typeof normalizeExpenseCategory === 'function')
+      ? normalizeExpenseCategory(r.category || '')
+      : (r.category || '');
+    return rCat === 'PO Expense';
+  });
+
+  let totalSum = 0;
+  poItems.forEach(item => {
+    const amt = parseFloat(item.amount) || 0;
+    const gstPct = (item.gstRate !== undefined && item.gstRate !== null) ? parseFloat(item.gstRate) || 0 : window._getMasterExpenseGstPercent(item.description);
+    const totalAmt = gstEnabled ? (amt + (amt * gstPct / 100)) : amt;
+    totalSum += totalAmt;
+  });
+
+  if (sumEl) {
+    sumEl.textContent = totalSum.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  if (poItems.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="${gstEnabled ? 7 : 5}" style="text-align: center; padding: 18px; color: #64748b; font-size: 0.92rem;">No PO Expense records added yet.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = poItems.map((row, idx) => {
+    const qtyVal = parseFloat(row.qty) || 0;
+    const rateVal = parseFloat(row.rate) || 0;
+    const amtVal = parseFloat(row.amount || (qtyVal * rateVal)) || 0;
+    const gstPct = (row.gstRate !== undefined && row.gstRate !== null) ? parseFloat(row.gstRate) || 0 : window._getMasterExpenseGstPercent(row.description);
+    const totalAmt = amtVal + (amtVal * gstPct / 100);
+    const safeDesc = String(row.description || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return `
+      <tr style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
+        <td style="padding: 8px 12px; text-align: left; color: #1e293b; font-size: 0.9rem; font-weight: 500; border: 1px solid #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${safeDesc}">${safeDesc}</td>
+        <td style="padding: 8px 6px; text-align: center; color: #1e293b; font-size: 0.9rem; border: 1px solid #e2e8f0;">${row.uom || 'Nos'}</td>
+        <td style="padding: 8px 8px; text-align: right; color: #1e293b; font-size: 0.9rem; border: 1px solid #e2e8f0;">${qtyVal.toFixed(2)}</td>
+        <td style="padding: 8px 8px; text-align: right; color: #1e293b; font-size: 0.9rem; border: 1px solid #e2e8f0;">${rateVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+        <td style="padding: 8px 8px; text-align: right; color: #1e293b; font-size: 0.9rem; font-weight: 600; border: 1px solid #e2e8f0;">${amtVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+        ${gstEnabled ? `<td style="padding: 8px 6px; text-align: center; color: #1e293b; font-size: 0.9rem; border: 1px solid #e2e8f0;">${gstPct}%</td>` : ''}
+        ${gstEnabled ? `<td style="padding: 8px 8px; text-align: right; color: #0454e4; font-size: 0.9rem; font-weight: 700; border: 1px solid #e2e8f0;">${totalAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>` : ''}
+      </tr>
+    `;
+  }).join('');
+};
+
+window.submitPoExpenseModal = function() {
+  if (typeof showSvgSuccessPopup === 'function') {
+    showSvgSuccessPopup('PO Expense submitted successfully!', 'Task Completed', () => {
+      closePoExpenseItemsModal();
+    });
+  } else {
+    showToast('PO Expense submitted successfully!');
+    closePoExpenseItemsModal();
+  }
+};
+
+window.openAddItemNameModalFromPoExpense = async function() {
+  window._addItemNameOpenedFromPoExpense = true;
+  const poModal = document.getElementById('poExpenseItemsModal');
+  if (poModal) poModal.style.display = 'none';
+  if (typeof window.openAddItemNameModal === 'function') {
+    await window.openAddItemNameModal();
+  }
 };
 
 window.openPoExpenseItemsModal = async function() {
@@ -20973,11 +21193,14 @@ window.openPoExpenseItemsModal = async function() {
 
   tbody.innerHTML = `<tr><td style="text-align: center; padding: 20px; color: #64748b; font-size: 0.92rem;">Loading PO Expense items...</td></tr>`;
 
+  await window._ensureMasterExpensesLoaded();
+  window.renderPoExpenseSavedTable();
+
   const itemNames = await window.getGbpaExpenseEnabledItemNames();
   window._gbpaPoExpenseEnabledItemNames = itemNames;
 
   if (itemNames.length === 0) {
-    tbody.innerHTML = `<tr><td style="text-align: center; padding: 24px; color: #64748b; font-size: 0.92rem;">No GBPA items found with Expense toggle enabled.</td></tr>`;
+    tbody.innerHTML = `<tr><td style="text-align: center; padding: 24px; color: #64748b; font-size: 0.92rem;">No GBPA items found with Expense toggle enabled for this PO type.</td></tr>`;
     return;
   }
 
@@ -20989,7 +21212,7 @@ window.openPoExpenseItemsModal = async function() {
       .replace(/>/g, '&gt;');
     return `
       <tr style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
-        <td style="padding: 12px 18px; text-align: left; color: #1e293b; font-size: 0.95rem; font-weight: 500; border: 1px solid #e2e8f0;">
+        <td style="padding: 10px 18px; line-height: 20px; text-align: left; color: #1e293b; font-size: 0.95rem; font-weight: 500; border: 1px solid #e2e8f0;">
           <a href="#" data-item-name="${safeAttr}" onclick="openAddExpenseFromPoExpenseItem(this.getAttribute('data-item-name')); return false;" class="clickable-item-name-link" style="color: #0454e4; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;">
             ${safeAttr}
           </a>
@@ -21009,6 +21232,7 @@ window.closePoExpenseItemsModal = function() {
 
 window.openAddExpenseFromPoExpenseItem = async function(selectedItemName) {
   window.selectedPoExpenseItemName = selectedItemName || '';
+  window._wmExpenseOpenedFromPoExpense = true;
   const poModal = document.getElementById('poExpenseItemsModal');
   if (poModal) poModal.style.display = 'none';
   await openWmPaymentAddExpensesModal('PO Expense', selectedItemName || 'Add Expenses');
@@ -21026,8 +21250,13 @@ window.openEditExpenseModal = async function(itemName) {
 
 window.expenseDetailsGstEnabled = false;
 
-window.handleExpenseDetailsGstToggle = function(isChecked) {
+window.handleExpenseDetailsGstToggle = async function(isChecked) {
   window.expenseDetailsGstEnabled = !!isChecked;
+  if (window.expenseDetailsGstEnabled && typeof window._ensureMasterExpensesLoaded === 'function') {
+    await window._ensureMasterExpensesLoaded();
+  }
+  if (typeof window.renderWmExpensesTable === 'function') window.renderWmExpensesTable();
+  if (typeof window.renderPoExpenseSavedTable === 'function') window.renderPoExpenseSavedTable();
 };
 
 window.openExpenseDetailsModal = function() {
@@ -22338,12 +22567,19 @@ window.closeAddItemNameModal = function() {
   if (parentCard) parentCard.classList.remove('card-dimmed-blurred');
   const cardsRow = document.querySelector('.side-form-cards-row');
   if (cardsRow) cardsRow.classList.remove('has-dimmed-card');
+
+  if (window._addItemNameOpenedFromPoExpense) {
+    window._addItemNameOpenedFromPoExpense = false;
+    if (typeof window.openPoExpenseItemsModal === 'function') {
+      window.openPoExpenseItemsModal();
+    }
+  }
 };
 
 window.saveNewExpenseItemName = async function() {
   const isPmFlow = typeof isPmYtsWipHoldNrFlow === 'function' && isPmYtsWipHoldNrFlow();
   let val = '';
-  if (isPmFlow) {
+  if (isPmFlow || window._addItemNameOpenedFromPoExpense) {
     const inp = document.getElementById('inpAddExpenseItemName');
     val = inp ? inp.value.trim() : '';
   } else {
@@ -22353,6 +22589,23 @@ window.saveNewExpenseItemName = async function() {
 
   if (!val) {
     showToast('Please select or enter an Item name');
+    return;
+  }
+
+  if (window._addItemNameOpenedFromPoExpense) {
+    const ids = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
+    const key = `${ids.poNo || ''}::${ids.siteId || ''}`;
+    if (!window._pmPoExpenseAddedItemNamesByKey) window._pmPoExpenseAddedItemNamesByKey = {};
+    if (!Array.isArray(window._pmPoExpenseAddedItemNamesByKey[key])) window._pmPoExpenseAddedItemNamesByKey[key] = [];
+    const exists = window._pmPoExpenseAddedItemNamesByKey[key].some(n => String(n).trim().toLowerCase() === val.toLowerCase());
+    if (!exists) window._pmPoExpenseAddedItemNamesByKey[key].push(val);
+    window._addItemNameOpenedFromPoExpense = false;
+    const modal = document.getElementById('pmAddItemNameModal');
+    if (modal) modal.style.display = 'none';
+    showToast(`"${val}" added to PO Expense list`);
+    if (typeof window.openPoExpenseItemsModal === 'function') {
+      await window.openPoExpenseItemsModal();
+    }
     return;
   }
 
@@ -22825,7 +23078,7 @@ function renderProjectsToolbar() {
         ${universalBackBtnHtml}
       </div>
       <div class="toolbar-right" style="display: flex; align-items: center; gap: 14px;">
-        <button type="button" class="tool-btn" id="btnPmInfraAddStn" title="Add Infra" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center;" onclick="openPmAddStnFromInfra(); return false;">
+        <button type="button" class="tool-btn" id="btnPmInfraAddStn" title="Add Infra" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center;" onclick="openPmAddInfraSearchModal(); return false;">
           <img src="icons/Add.svg" alt="Add Infra" style="width: 26px; height: 26px; display: block;">
         </button>
         <button type="button" class="tool-btn btn-export-pdf" id="btnExportInfraPdf" title="Documents" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center;" onclick="openInfraDocModal('Documents'); return false;">
@@ -22833,10 +23086,6 @@ function renderProjectsToolbar() {
         </button>
       </div>
     `;
-    toolbar.querySelector('#btnPmInfraAddStn')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      openPmAddStnFromInfra();
-    });
     toolbar.querySelector('#btnExportInfraPdf')?.addEventListener('click', (e) => {
       e.preventDefault();
       openInfraDocModal('Documents');
@@ -23224,7 +23473,13 @@ function renderProjectsTableHead() {
   if (currentProjectsView === 'project_infra') {
     thead.innerHTML = `
       <tr class="master-view-header projects-view-header">
-        <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
+        <th style="width: 30ch; min-width: 30ch; max-width: 30ch; text-align: left !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding-left: 12px;">
+          <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: flex-start; gap: 6px;">
+            <span>Category</span>
+            <button type="button" class="filter-funnel-btn ${activeColumnFilters['category'] ? 'has-active-filter' : ''}" data-filter-col="category" title="Filter Category">&#9660;</button>
+          </div>
+        </th>
+        <th style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
           <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: center; gap: 6px;">
             <span>Doc Type</span>
             <button type="button" class="filter-funnel-btn ${activeColumnFilters['docType'] ? 'has-active-filter' : ''}" data-filter-col="docType" title="Filter Doc Type">&#9660;</button>
@@ -23236,22 +23491,16 @@ function renderProjectsTableHead() {
         <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
           <span>BOQ Date</span>
         </th>
-        <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: left !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding-left: 12px;">
-          <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: flex-start; gap: 6px;">
-            <span>Category</span>
-            <button type="button" class="filter-funnel-btn ${activeColumnFilters['category'] ? 'has-active-filter' : ''}" data-filter-col="category" title="Filter Category">&#9660;</button>
-          </div>
-        </th>
-        <th style="width: 40ch; min-width: 40ch; max-width: 40ch; text-align: left !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding-left: 12px;">
+        <th style="width: 35ch; min-width: 35ch; max-width: 35ch; text-align: left !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding-left: 12px;">
           <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: flex-start; gap: 6px;">
             <span>Infra Description</span>
             <button type="button" class="filter-funnel-btn ${activeColumnFilters['infraDescription'] ? 'has-active-filter' : ''}" data-filter-col="infraDescription" title="Filter Infra Description">&#9660;</button>
           </div>
         </th>
-        <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
+        <th style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
           <span>Qty</span>
         </th>
-        <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
+        <th style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
           <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: center; gap: 6px;">
             <span>Status</span>
             <button type="button" class="filter-funnel-btn ${activeColumnFilters['status'] ? 'has-active-filter' : ''}" data-filter-col="status" title="Filter Status">&#9660;</button>
@@ -28888,6 +29137,20 @@ window.openWmPaymentAddExpensesModal = async function(itemName, customTitle) {
     titleEl.textContent = (customTitle && String(customTitle).trim()) ? String(customTitle).trim() : 'Add Expenses';
   }
 
+  const isPoExpSubModal = normalizedCat === 'PO Expense' && !!window._wmExpenseOpenedFromPoExpense;
+  const bottomSec = document.getElementById('wrapWmPaymentExpensesBottomSection');
+  if (bottomSec) {
+    bottomSec.style.display = isPoExpSubModal ? 'none' : 'flex';
+  }
+  if (!isPoExpSubModal) {
+    window._wmExpenseOpenedFromPoExpense = false;
+  }
+
+  // Ensure Master Expenses are loaded for GST lookup
+  if (typeof window._ensureMasterExpensesLoaded === 'function') {
+    await window._ensureMasterExpensesLoaded();
+  }
+
   // Populate expense description options based on category
   const descEl = document.getElementById('selWmExpenseDescription');
   if (descEl) {
@@ -28940,6 +29203,17 @@ window.closeWmPaymentExpensesModal = function() {
   const expBackdrop = document.getElementById('wmPaymentExpensesBackdrop');
   if (expBackdrop) expBackdrop.style.display = 'none';
 
+  if (window._wmExpenseOpenedFromPoExpense) {
+    window._wmExpenseOpenedFromPoExpense = false;
+    window.pmExpenseSourceModalOpen = false;
+    const cardsRow = document.querySelector('.side-form-cards-row');
+    if (cardsRow) cardsRow.classList.remove('has-dimmed-card');
+    if (typeof window.openPoExpenseItemsModal === 'function') {
+      window.openPoExpenseItemsModal();
+    }
+    return;
+  }
+
   if (window.pmExpenseSourceModalOpen) {
     window.pmExpenseSourceModalOpen = false;
     const parentModal = document.getElementById('pmExpenseDetailsModal');
@@ -28986,6 +29260,7 @@ window.handleWmExpensePdfFile = function(input) {
 };
 
 window.renderWmExpensesTable = function() {
+  const thead = document.getElementById('theadWmExpensesTable');
   const tbody = document.getElementById('tblWmExpensesTableBody');
   const sumEl = document.getElementById('lblWmExpensesTotalSum');
   if (!tbody) return;
@@ -28993,6 +29268,21 @@ window.renderWmExpensesTable = function() {
   const activeCategory = (typeof normalizeExpenseCategory === 'function')
     ? normalizeExpenseCategory(window.currentActiveExpenseCategory || 'Operational Expenses')
     : (window.currentActiveExpenseCategory || 'Operational Expenses');
+
+  const gstEnabled = !!window.expenseDetailsGstEnabled;
+  if (thead) {
+    thead.innerHTML = `
+      <tr style="background-color: #8c9399;">
+        <th style="width: ${gstEnabled ? '24%' : '34%'}; text-align: center !important; vertical-align: middle; padding: 8px 10px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Expense Description</span></th>
+        <th style="width: 9%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Uom</span></th>
+        <th style="width: 10%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Qty</span></th>
+        <th style="width: 13%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Rate</span></th>
+        <th style="width: ${gstEnabled ? '14%' : '34%'}; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Amount</span></th>
+        ${gstEnabled ? `<th style="width: 12%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>GST</span></th>` : ''}
+        ${gstEnabled ? `<th style="width: 18%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Total Amount</span></th>` : ''}
+      </tr>
+    `;
+  }
 
   const categoryItems = (typeof wmExpensesDataStore !== 'undefined' ? wmExpensesDataStore : []).filter(r => {
     const rCat = (typeof normalizeExpenseCategory === 'function')
@@ -29004,7 +29294,10 @@ window.renderWmExpensesTable = function() {
   let totalSum = 0;
   categoryItems.forEach(item => {
     const amt = parseFloat(item.amount) || 0;
-    totalSum += amt;
+    const gstPct = (item.gstRate !== undefined && item.gstRate !== null)
+      ? (parseFloat(item.gstRate) || 0)
+      : (typeof window._getMasterExpenseGstPercent === 'function' ? window._getMasterExpenseGstPercent(item.description) : 0);
+    totalSum += gstEnabled ? (amt + (amt * gstPct / 100)) : amt;
   });
 
   if (sumEl) {
@@ -29014,7 +29307,7 @@ window.renderWmExpensesTable = function() {
   if (categoryItems.length === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="5" style="text-align: center; padding: 20px; color: #64748b; font-size: 0.95rem;">No expense records added for ${activeCategory} yet.</td>
+        <td colspan="${gstEnabled ? 7 : 5}" style="text-align: center; padding: 20px; color: #64748b; font-size: 0.95rem;">No expense records added for ${activeCategory} yet.</td>
       </tr>
     `;
     return;
@@ -29024,23 +29317,29 @@ window.renderWmExpensesTable = function() {
     const qtyVal = parseFloat(row.qty) || 0;
     const rateVal = parseFloat(row.rate) || 0;
     const amtVal = parseFloat(row.amount || (qtyVal * rateVal)) || 0;
+    const gstPct = (row.gstRate !== undefined && row.gstRate !== null)
+      ? (parseFloat(row.gstRate) || 0)
+      : (typeof window._getMasterExpenseGstPercent === 'function' ? window._getMasterExpenseGstPercent(row.description) : 0);
+    const totalAmt = amtVal + (amtVal * gstPct / 100);
     return `
       <tr onclick="editWmExpenseRecord('${row.id}')" style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'}; cursor: pointer;" title="Click to edit ${row.description}">
-        <td style="width: 28ch; min-width: 28ch; max-width: 28ch; text-align: left !important; vertical-align: middle; padding: 8px 12px; color: #1e293b; font-size: 0.92rem; font-weight: 500; border: 1px solid #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${(row.description || '').replace(/"/g, '&quot;')}">
+        <td style="text-align: left !important; vertical-align: middle; padding: 8px 12px; color: #1e293b; font-size: 0.92rem; font-weight: 500; border: 1px solid #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${(row.description || '').replace(/"/g, '&quot;')}">
           ${row.description || ''}
         </td>
-        <td style="width: 8ch; min-width: 8ch; max-width: 8ch; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #1e293b; font-size: 0.92rem; border: 1px solid #e2e8f0; white-space: nowrap;">
+        <td style="text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #1e293b; font-size: 0.92rem; border: 1px solid #e2e8f0; white-space: nowrap;">
           ${row.uom || 'Nos'}
         </td>
-        <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; vertical-align: middle; padding: 8px 8px; color: #1e293b; font-size: 0.92rem; border: 1px solid #e2e8f0; white-space: nowrap;">
+        <td style="text-align: right !important; vertical-align: middle; padding: 8px 8px; color: #1e293b; font-size: 0.92rem; border: 1px solid #e2e8f0; white-space: nowrap;">
           ${qtyVal.toFixed(2)}
         </td>
-        <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: right !important; vertical-align: middle; padding: 8px 8px; color: #1e293b; font-size: 0.92rem; border: 1px solid #e2e8f0; white-space: nowrap;">
+        <td style="text-align: right !important; vertical-align: middle; padding: 8px 8px; color: #1e293b; font-size: 0.92rem; border: 1px solid #e2e8f0; white-space: nowrap;">
           ${rateVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
         </td>
-        <td style="width: 14ch; min-width: 14ch; max-width: 14ch; text-align: right !important; vertical-align: middle; padding: 8px 8px; color: #1e293b; font-size: 0.92rem; font-weight: 600; border: 1px solid #e2e8f0; white-space: nowrap;">
+        <td style="text-align: right !important; vertical-align: middle; padding: 8px 8px; color: #1e293b; font-size: 0.92rem; font-weight: 600; border: 1px solid #e2e8f0; white-space: nowrap;">
           ${amtVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
         </td>
+        ${gstEnabled ? `<td style="text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #1e293b; font-size: 0.92rem; border: 1px solid #e2e8f0; white-space: nowrap;">${gstPct}%</td>` : ''}
+        ${gstEnabled ? `<td style="text-align: right !important; vertical-align: middle; padding: 8px 8px; color: #0454e4; font-size: 0.92rem; font-weight: 700; border: 1px solid #e2e8f0; white-space: nowrap;">${totalAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>` : ''}
       </tr>
     `;
   }).join('');
@@ -29168,6 +29467,9 @@ window.saveWmPaymentExpenseEntry = function() {
   }
 
   renderWmExpensesTable();
+  if (typeof window.renderPoExpenseSavedTable === 'function') {
+    window.renderPoExpenseSavedTable();
+  }
   if (typeof renderExpenseDetailsInlineTable === 'function') {
     renderExpenseDetailsInlineTable();
   }
@@ -29181,6 +29483,10 @@ window.saveWmPaymentExpenseEntry = function() {
   if (fileLbl) fileLbl.textContent = '';
   if (fileInp) fileInp.value = '';
   window.selectedWmExpensePdfName = '';
+
+  if (window._wmExpenseOpenedFromPoExpense) {
+    closeWmPaymentExpensesModal();
+  }
 };
 
 window.submitWmPaymentExpensesModal = function() {
@@ -36917,13 +37223,17 @@ function loadWorklistDataset() {
   }
 
   if (role === 'Project Manager') {
-    if (currentWorklistView === 'new_project') {
-      if (typeof loadCommercialProjectsFromApi === 'function' && !window._commercialProjectsLoadedFromApi && !window._fetchingCommercialProjects) {
+    const isPmProjectListView = ['new_project', 'yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView);
+    if (isPmProjectListView && typeof loadCommercialProjectsFromApi === 'function' && !window._fetchingCommercialProjects) {
+      const lastFetch = window._commercialProjectsLastFetchedAt || 0;
+      if (!window._commercialProjectsLoadedFromApi || (Date.now() - lastFetch) > 1000) {
         window._fetchingCommercialProjects = true;
         loadCommercialProjectsFromApi().finally(() => {
           window._fetchingCommercialProjects = false;
         });
       }
+    }
+    if (currentWorklistView === 'new_project') {
       const pendingProjects = (commercialWorklistData || []).filter(item => {
         const s = (item.projectStatus || item.status || '').trim();
         return !s || s === 'New' || s === 'Pending';
@@ -38736,7 +39046,7 @@ window.openPmMaterialsItemsModal = async function() {
       .replace(/>/g, '&gt;');
     return `
       <tr style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
-        <td style="padding: 12px 18px; text-align: left; color: #1e293b; font-size: 0.95rem; font-weight: 500; border: 1px solid #e2e8f0;">
+        <td style="padding: 10px 18px; line-height: 20px; text-align: left; color: #1e293b; font-size: 0.95rem; font-weight: 500; border: 1px solid #e2e8f0;">
           <a href="#" data-item-name="${safeAttr}" onclick="openPmMaterialEntryModal(this.getAttribute('data-item-name')); return false;" style="color: #0454e4; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;">
             ${safeAttr}
           </a>
@@ -38744,6 +39054,8 @@ window.openPmMaterialsItemsModal = async function() {
       </tr>
     `;
   }).join('');
+
+  renderPmMaterialEntryTable();
 };
 
 window.closePmMaterialsItemsModal = function() {
@@ -38783,10 +39095,7 @@ window.openPmMaterialEntryModal = async function(itemName) {
   }
   modal.style.display = 'block';
 
-  window._pmMaterialEntryRows = Array.isArray(window._pmMaterialEntryRowsByItem[cleanItemName])
-    ? [...window._pmMaterialEntryRowsByItem[cleanItemName]]
-    : [];
-  renderPmMaterialEntryTable();
+  if (!Array.isArray(window._pmMaterialEntryRows)) window._pmMaterialEntryRows = [];
 
   // Ensure Master Products are loaded for Scale UoM lookup
   let products = (typeof masterProductsData !== 'undefined' && Array.isArray(masterProductsData)) ? masterProductsData : (window.masterProductsData || []);
@@ -38919,13 +39228,21 @@ window.savePmMaterialEntryRow = function() {
     remarks: remarksVal
   };
 
+  if (!Array.isArray(window._pmMaterialEntryRows)) window._pmMaterialEntryRows = [];
   window._pmMaterialEntryRows.push(entry);
   window._pmMaterialEntryRowsByItem[itemName] = [...window._pmMaterialEntryRows];
-  renderPmMaterialEntryTable();
 
   if (qtyInp) qtyInp.value = '';
   if (remInp) remInp.value = '';
-  showToast('Material added to table');
+
+  const entryModal = document.getElementById('pmMaterialEntryModal');
+  if (entryModal) entryModal.style.display = 'none';
+  if (typeof window.openPmMaterialsItemsModal === 'function') {
+    window.openPmMaterialsItemsModal();
+  } else {
+    renderPmMaterialEntryTable();
+  }
+  showToast('Material saved to Materials table');
 };
 
 window.submitPmMaterialEntryToWhMin = function() {
@@ -39017,6 +39334,324 @@ window.submitPmMaterialEntryToWhMin = function() {
   } else {
     showToast('Materials submitted to Warehouse MIN (To Be Prepare)!');
   }
+};
+
+// =========================================================================
+// PROJECTS -> INFRA -> VIEW / EDIT MODAL & + ADD INFRA SEARCH MODAL
+// =========================================================================
+window._activePmInfraViewRowId = null;
+window._isPmInfraViewEditing = false;
+window._pmInfraAddSearchGbpaCache = [];
+
+function _setPmInfraViewFieldsDisabled(disabled) {
+  const fieldIds = [
+    'inpPmInfraViewDocType',
+    'inpPmInfraViewBoqNo',
+    'inpPmInfraViewBoqDate',
+    'inpPmInfraViewDesc',
+    'inpPmInfraViewInstallType',
+    'inpPmInfraViewQty'
+  ];
+  fieldIds.forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.disabled = !!disabled;
+    el.style.backgroundColor = disabled ? '#f8fafc' : '#ffffff';
+    el.style.cursor = disabled ? 'not-allowed' : (el.tagName === 'SELECT' || id === 'inpPmInfraViewBoqDate' ? 'pointer' : 'text');
+  });
+}
+
+window.updatePmInfraViewInstallTypeVisibility = function() {
+  const docEl = document.getElementById('inpPmInfraViewDocType');
+  const row = document.getElementById('rowPmInfraViewInstallType');
+  if (row) {
+    row.style.display = (docEl && docEl.value === 'STN') ? 'flex' : 'none';
+  }
+};
+
+window.openPmInfraViewEditModal = async function(rowId) {
+  const row = (projectInfraData || []).find(r => String(r.id) === String(rowId))
+    || (currentDataset || []).find(r => String(r.id) === String(rowId));
+  if (!row) return;
+
+  window._activePmInfraViewRowId = row.id;
+  window._isPmInfraViewEditing = false;
+
+  const overlay = document.getElementById('sideFormOverlay');
+  const modal = document.getElementById('pmInfraViewEditModal');
+  if (!modal) return;
+
+  if (overlay) {
+    overlay.querySelectorAll('.side-form-card, .side-contact-popup').forEach(c => {
+      if (c.id !== 'pmInfraViewEditModal') c.style.display = 'none';
+    });
+    overlay.style.display = 'flex';
+  }
+  modal.style.display = 'block';
+
+  const titleEl = document.getElementById('lblPmInfraViewEditTitle');
+  if (titleEl) titleEl.textContent = row.category || 'Infra Details';
+
+  const editIcon = document.getElementById('imgPmInfraViewEditIcon');
+  const editBtn = document.getElementById('btnPmInfraViewEditToggle');
+  if (editIcon) {
+    editIcon.src = 'icons/Edit.svg';
+    editIcon.alt = 'Edit';
+  }
+  if (editBtn) editBtn.title = 'Edit';
+
+  // Populate Infra Description dropdown from GBPA Infra page
+  const descSel = document.getElementById('inpPmInfraViewDesc');
+  if (descSel) {
+    let gbpaInfras = [];
+    if (window.NexusApi && window.NexusApi.indusGbpaInfra && typeof window.NexusApi.indusGbpaInfra.getAll === 'function') {
+      try {
+        const resp = await window.NexusApi.indusGbpaInfra.getAll({ page: 1, page_size: 500 });
+        gbpaInfras = (resp && Array.isArray(resp.items)) ? resp.items : [];
+      } catch (e) {
+        console.warn('Failed to load GBPA Infra descriptions:', e);
+      }
+    }
+    const catLow = String(row.category || '').trim().toLowerCase();
+    const byCat = gbpaInfras.filter(it => String(it.item_name || it.itemName || it.infra_category || it.infraCategory || '').trim().toLowerCase() === catLow);
+    const source = byCat.length > 0 ? byCat : gbpaInfras;
+    const descs = Array.from(new Set(source.map(it => String(it.infra_description || it.infraDescription || '').trim()).filter(Boolean))).sort();
+    const esc = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    descSel.innerHTML = '<option value="">Select Infra Description</option>' +
+      descs.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+    if (row.infraDescription) {
+      if (!descs.includes(row.infraDescription)) {
+        const opt = document.createElement('option');
+        opt.value = row.infraDescription;
+        opt.textContent = row.infraDescription;
+        descSel.appendChild(opt);
+      }
+      descSel.value = row.infraDescription;
+    }
+  }
+
+  if (document.getElementById('inpPmInfraViewDocType')) document.getElementById('inpPmInfraViewDocType').value = row.docType || '';
+  if (document.getElementById('inpPmInfraViewBoqNo')) document.getElementById('inpPmInfraViewBoqNo').value = row.boqNo || '';
+  if (document.getElementById('inpPmInfraViewBoqDate')) document.getElementById('inpPmInfraViewBoqDate').value = row.boqDate || '';
+  if (document.getElementById('inpPmInfraViewInstallType')) document.getElementById('inpPmInfraViewInstallType').value = row.installationType || 'Additional';
+  if (document.getElementById('inpPmInfraViewQty')) document.getElementById('inpPmInfraViewQty').value = row.qy || '';
+
+  updatePmInfraViewInstallTypeVisibility();
+  _setPmInfraViewFieldsDisabled(true);
+};
+
+window.togglePmInfraViewEditMode = function() {
+  const editIcon = document.getElementById('imgPmInfraViewEditIcon');
+  const editBtn = document.getElementById('btnPmInfraViewEditToggle');
+
+  if (!window._isPmInfraViewEditing) {
+    // Switch from View mode -> Edit mode
+    window._isPmInfraViewEditing = true;
+    _setPmInfraViewFieldsDisabled(false);
+    if (editIcon) {
+      editIcon.src = 'icons/Save.svg';
+      editIcon.alt = 'Save';
+    }
+    if (editBtn) editBtn.title = 'Save';
+    showToast('Edit mode enabled');
+    return;
+  }
+
+  // Save changes back to Projects -> Infra table
+  const row = (projectInfraData || []).find(r => String(r.id) === String(window._activePmInfraViewRowId));
+  if (!row) return;
+
+  const docType = (document.getElementById('inpPmInfraViewDocType')?.value || '').trim();
+  const boqNo = (document.getElementById('inpPmInfraViewBoqNo')?.value || '').trim();
+  const boqDate = (document.getElementById('inpPmInfraViewBoqDate')?.value || '').trim();
+  const infraDesc = (document.getElementById('inpPmInfraViewDesc')?.value || '').trim();
+  const installType = (docType === 'STN') ? (document.getElementById('inpPmInfraViewInstallType')?.value || 'Additional') : '';
+  const qty = (document.getElementById('inpPmInfraViewQty')?.value || '').trim();
+
+  row.docType = docType;
+  row.boqNo = boqNo;
+  row.boqDate = boqDate;
+  row.infraDescription = infraDesc;
+  row.installationType = installType;
+  row.qy = qty;
+  row.status = (docType || boqNo || boqDate || infraDesc || qty) ? 'Active' : '';
+
+  const ids = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
+  const projKey = `${ids.poNo || ''}::${ids.siteId || ''}`;
+  if (!window._pmInfraFilledByKey) window._pmInfraFilledByKey = {};
+  if (!window._pmInfraFilledByKey[projKey]) window._pmInfraFilledByKey[projKey] = {};
+  window._pmInfraFilledByKey[projKey][String(row.category || '').trim().toLowerCase()] = {
+    docType: row.docType,
+    boqNo: row.boqNo,
+    boqDate: row.boqDate,
+    infraDescription: row.infraDescription,
+    installationType: row.installationType,
+    qy: row.qy,
+    status: row.status
+  };
+
+  window._isPmInfraViewEditing = false;
+  _setPmInfraViewFieldsDisabled(true);
+  if (editIcon) {
+    editIcon.src = 'icons/Edit.svg';
+    editIcon.alt = 'Edit';
+  }
+  if (editBtn) editBtn.title = 'Edit';
+
+  currentDataset = [...projectInfraData];
+  if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+  closePmInfraViewEditModal();
+  if (typeof showSvgSuccessPopup === 'function') {
+    showSvgSuccessPopup('Infra details saved successfully!', 'Task Completed');
+  } else {
+    showToast('Infra details saved successfully!');
+  }
+};
+
+window.closePmInfraViewEditModal = function() {
+  window._isPmInfraViewEditing = false;
+  const modal = document.getElementById('pmInfraViewEditModal');
+  const overlay = document.getElementById('sideFormOverlay');
+  if (modal) modal.style.display = 'none';
+  if (overlay) overlay.style.display = 'none';
+};
+
+window.openPmAddInfraSearchModal = async function() {
+  const inp = document.getElementById('inpAddPmInfraSearch');
+  if (inp) inp.value = '';
+  const dropdown = document.getElementById('dropdownAddPmInfraSearch');
+  if (dropdown) dropdown.style.display = 'none';
+
+  const activeProj = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
+  const activeCust = (activeProj && (activeProj.customerName || activeProj.customer)) || '';
+  if (window.NexusApi && window.NexusApi.indusGbpa && typeof window.NexusApi.indusGbpa.getAll === 'function') {
+    try {
+      const resp = await window.NexusApi.indusGbpa.getAll(activeCust ? { customer_name: activeCust, page: 1, page_size: 500 } : { page: 1, page_size: 500 });
+      let items = (resp && Array.isArray(resp.items)) ? resp.items : [];
+      if (items.length === 0 && activeCust) {
+        const respAll = await window.NexusApi.indusGbpa.getAll({ page: 1, page_size: 500 });
+        items = (respAll && Array.isArray(respAll.items)) ? respAll.items : [];
+      }
+      window._pmInfraAddSearchGbpaCache = items;
+    } catch (e) {
+      console.warn('Failed to load GBPA items for Add Infra search:', e);
+    }
+  }
+
+  const overlay = document.getElementById('sideFormOverlay');
+  const modal = document.getElementById('pmAddInfraSearchModal');
+  if (overlay && modal) {
+    overlay.querySelectorAll('.side-form-card, .side-contact-popup').forEach(c => {
+      if (c.id !== 'pmAddInfraSearchModal') c.style.display = 'none';
+    });
+    modal.style.display = 'block';
+    overlay.style.display = 'flex';
+  }
+};
+
+window.closePmAddInfraSearchModal = function() {
+  const modal = document.getElementById('pmAddInfraSearchModal');
+  const overlay = document.getElementById('sideFormOverlay');
+  if (modal) modal.style.display = 'none';
+  if (overlay) overlay.style.display = 'none';
+};
+
+window.handlePmAddInfraSearchInput = function(val, forceOpen = false) {
+  const dropdown = document.getElementById('dropdownAddPmInfraSearch');
+  if (!dropdown) return;
+  const query = String(val || '').trim().toLowerCase();
+  const poTypeNorm = (typeof _getActivePmPoTypeNorm === 'function') ? _getActivePmPoTypeNorm() : '';
+
+  const isExpenseEnabled = (it) => {
+    if (!it) return false;
+    if (it.expenses_enabled === true || it.expensesEnabled === true) return true;
+    const raw = String(it.expenses_enabled ?? it.expensesEnabled ?? '').trim().toLowerCase();
+    return raw === 'true' || raw === '1' || raw === 'yes' || raw === 'active';
+  };
+
+  const source = Array.isArray(window._pmInfraAddSearchGbpaCache) ? window._pmInfraAddSearchGbpaCache : [];
+  const filteredNames = Array.from(new Set(
+    source
+      .filter(it => {
+        if (!isExpenseEnabled(it)) return false;
+        if (!poTypeNorm) return true;
+        const t = String(it.item_type || it.itemType || '').trim().toLowerCase();
+        return t === poTypeNorm;
+      })
+      .map(it => String(it.item_name || it.itemName || '').trim())
+      .filter(Boolean)
+  ));
+
+  let matched = [];
+  if (query) {
+    const starts = filteredNames.filter(n => n.toLowerCase().startsWith(query));
+    const contains = filteredNames.filter(n => !n.toLowerCase().startsWith(query) && n.toLowerCase().includes(query));
+    matched = [...starts, ...contains];
+  } else if (forceOpen) {
+    matched = filteredNames;
+  }
+
+  if (matched.length === 0) {
+    if (query || forceOpen) {
+      dropdown.innerHTML = `<div style="padding: 10px 14px; font-size: 0.88rem; color: #94a3b8; font-style: italic;">No matching ${poTypeNorm ? poTypeNorm.toUpperCase() + ' ' : ''}GBPA items found</div>`;
+      dropdown.style.display = 'block';
+    } else {
+      dropdown.style.display = 'none';
+    }
+    return;
+  }
+
+  dropdown.innerHTML = matched.map(item => {
+    const safeAttr = String(item).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return `
+      <div data-infra-name="${safeAttr}" onclick="selectPmAddInfraSearch(this.getAttribute('data-infra-name'))" style="padding: 10px 14px; line-height: 20px; font-size: 0.88rem; color: #1e293b; cursor: pointer; border-bottom: 1px solid #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" onmouseover="this.style.backgroundColor='#f8fafc'" onmouseout="this.style.backgroundColor='#ffffff'">
+        ${safeAttr}
+      </div>
+    `;
+  }).join('');
+  dropdown.style.display = 'block';
+};
+
+window.selectPmAddInfraSearch = function(val) {
+  const inp = document.getElementById('inpAddPmInfraSearch');
+  if (inp) inp.value = val;
+  const dropdown = document.getElementById('dropdownAddPmInfraSearch');
+  if (dropdown) dropdown.style.display = 'none';
+};
+
+window.submitPmAddInfraSearch = function() {
+  const inp = document.getElementById('inpAddPmInfraSearch');
+  const selected = inp ? inp.value.trim() : '';
+  if (!selected) {
+    showToast('Please select an Infra item');
+    return;
+  }
+
+  const ids = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
+  const projKey = `${ids.poNo || ''}::${ids.siteId || ''}`;
+  if (!window._pmInfraAddedCategoriesByKey) window._pmInfraAddedCategoriesByKey = {};
+  if (!Array.isArray(window._pmInfraAddedCategoriesByKey[projKey])) window._pmInfraAddedCategoriesByKey[projKey] = [];
+
+  const exists = projectInfraData.some(r => String(r.category || '').trim().toLowerCase() === selected.toLowerCase());
+  if (!exists) {
+    window._pmInfraAddedCategoriesByKey[projKey].push(selected);
+    projectInfraData.push({
+      id: `pm-infra-${Date.now()}`,
+      category: selected,
+      docType: '',
+      boqNo: '',
+      boqDate: '',
+      infraDescription: '',
+      installationType: '',
+      qy: '',
+      status: ''
+    });
+    currentDataset = [...projectInfraData];
+    if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+  }
+
+  closePmAddInfraSearchModal();
+  showToast(`"${selected}" added to Infra table`);
 };
 
 window.downloadMaterialPdf = function() {
@@ -48559,19 +49194,26 @@ function applyFiltersAndRender() {
         </tr>
       `).join('');
     } else if (currentProjectsView === 'project_infra') {
-      tbody.innerHTML = filteredDataset.map(row => `
+      tbody.innerHTML = filteredDataset.map(row => {
+        const safeId = String(row.id || '').replace(/'/g, "\\'");
+        const safeCat = String(row.category || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const safeDesc = String(row.infraDescription || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const statusHtml = row.status
+          ? `<span class="status-badge status-active">${row.status}</span>`
+          : '';
+        return `
         <tr class="projects-data-row" data-row-id="${row.id}">
-          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 14px;">${row.docType || ''}</td>
+          <td style="width: 30ch; min-width: 30ch; max-width: 30ch; text-align: left !important; padding: 10px 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${safeCat}">
+            <a href="#" class="req-link td-link-blue" onclick="openPmInfraViewEditModal('${safeId}'); return false;" style="color: #0454e4; text-decoration: underline; text-underline-offset: 3px; font-weight: 600; cursor: pointer;">${safeCat}</a>
+          </td>
+          <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; padding: 10px 14px;">${row.docType || ''}</td>
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.boqNo || ''}</td>
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.boqDate || ''}</td>
-          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: left !important; padding: 10px 14px;">${row.category || ''}</td>
-          <td style="width: 40ch; min-width: 40ch; max-width: 40ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">${row.infraDescription || ''}</td>
-          <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.qy || ''}</td>
-          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 14px;">
-            <span class="status-badge status-active">${row.status || 'Active'}</span>
-          </td>
+          <td style="width: 35ch; min-width: 35ch; max-width: 35ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">${safeDesc}</td>
+          <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; padding: 10px 14px;">${row.qy || ''}</td>
+          <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; padding: 10px 14px;">${statusHtml}</td>
         </tr>
-      `).join('');
+      `; }).join('');
     } else if (currentProjectsView === 'project_material') {
       const getMatQtyColor = (val) => {
         const num = parseFloat(String(val ?? '0').replace(/,/g, '').trim());
@@ -59391,8 +60033,9 @@ document.addEventListener('DOMContentLoaded', () => {
       };
 
       try {
+        let updatedMat = null;
         if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaMaterials && currentViewedMaterialId) {
-          await NexusApi.indusGbpaMaterials.update(currentViewedMaterialId, updatePayload);
+          updatedMat = await NexusApi.indusGbpaMaterials.update(currentViewedMaterialId, updatePayload);
         }
         isMaterialFormEditing = false;
         if (imgIcon) {
@@ -59402,7 +60045,16 @@ document.addEventListener('DOMContentLoaded', () => {
         setMaterialFormReadOnly(true);
         const lblTitle = document.getElementById('lblMaterialsCardTitle');
         if (lblTitle) lblTitle.innerText = materialHead;
-        await fetchGbpaMaterials(true);
+        if (updatedMat && Array.isArray(indusProductMaterialsData)) {
+          const idx = indusProductMaterialsData.findIndex(m => String(m.item_material_id || m.id) === String(currentViewedMaterialId));
+          if (idx !== -1) indusProductMaterialsData[idx] = { ...indusProductMaterialsData[idx], ...updatedMat };
+        }
+        const matLoader = window.fetchGbpaMaterials || (typeof fetchGbpaMaterials === 'function' ? fetchGbpaMaterials : null);
+        if (matLoader) await matLoader(true);
+        if (Array.isArray(indusProductMaterialsData)) {
+          currentDataset = [...indusProductMaterialsData];
+          if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+        }
         if (typeof showSvgSuccessPopup === 'function') {
           showSvgSuccessPopup('GBPA material updated successfully!', 'Task Completed');
         } else {
@@ -59572,8 +60224,9 @@ document.addEventListener('DOMContentLoaded', () => {
       };
 
       try {
+        let updatedExp = null;
         if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaExpenses && currentViewedGbpaExpenseId) {
-          await NexusApi.indusGbpaExpenses.update(currentViewedGbpaExpenseId, updatePayload);
+          updatedExp = await NexusApi.indusGbpaExpenses.update(currentViewedGbpaExpenseId, updatePayload);
         }
         isGbpaExpenseFormEditing = false;
         if (imgIcon) {
@@ -59583,7 +60236,16 @@ document.addEventListener('DOMContentLoaded', () => {
         setProductExpenseFormReadOnly(true);
         const lblTitle = document.getElementById('lblProductExpenseCardTitle');
         if (lblTitle) lblTitle.innerText = expenseHead;
-        await fetchGbpaExpenses(true);
+        if (updatedExp && Array.isArray(indusProductExpensesData)) {
+          const idx = indusProductExpensesData.findIndex(e => String(e.item_expense_id || e.id) === String(currentViewedGbpaExpenseId));
+          if (idx !== -1) indusProductExpensesData[idx] = { ...indusProductExpensesData[idx], ...updatedExp };
+        }
+        const expLoader = window.fetchGbpaExpenses || (typeof fetchGbpaExpenses === 'function' ? fetchGbpaExpenses : null);
+        if (expLoader) await expLoader(true);
+        if (Array.isArray(indusProductExpensesData)) {
+          currentDataset = [...indusProductExpensesData];
+          if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+        }
         if (typeof showSvgSuccessPopup === 'function') {
           showSvgSuccessPopup('GBPA expense updated successfully!', 'Task Completed');
         } else {
@@ -59610,7 +60272,7 @@ function setProductInfraFormReadOnly(isReadOnly, isEditMode = false) {
   const form = document.getElementById('frmAddProductInfra');
   if (!form) return;
 
-  const editableFieldIds = ['inpProdInfraDescription', 'inpProdInfraType'];
+  const editableFieldIds = ['inpProdInfraCategory', 'inpProdInfraDescription', 'inpProdInfraType'];
   const allFieldIds = ['inpProdInfraCode', 'inpProdInfraCategory', 'inpProdInfraDescription', 'inpProdInfraType'];
 
   allFieldIds.forEach(id => {
@@ -59743,8 +60405,9 @@ document.addEventListener('DOMContentLoaded', () => {
       };
 
       try {
+        let updatedInf = null;
         if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaInfra && currentViewedProductInfraId) {
-          await NexusApi.indusGbpaInfra.update(currentViewedProductInfraId, updatePayload);
+          updatedInf = await NexusApi.indusGbpaInfra.update(currentViewedProductInfraId, updatePayload);
         }
         isProductInfraFormEditing = false;
         if (imgIcon) {
@@ -59754,7 +60417,16 @@ document.addEventListener('DOMContentLoaded', () => {
         setProductInfraFormReadOnly(true);
         const lblTitle = document.getElementById('lblProductInfraCardTitle');
         if (lblTitle) lblTitle.innerText = infraCategory;
-        await fetchGbpaInfra(true);
+        if (updatedInf && Array.isArray(indusProductInfraData)) {
+          const idx = indusProductInfraData.findIndex(i => String(i.item_infrastructure_id || i.id) === String(currentViewedProductInfraId));
+          if (idx !== -1) indusProductInfraData[idx] = { ...indusProductInfraData[idx], ...updatedInf };
+        }
+        const infLoader = window.fetchGbpaInfra || (typeof fetchGbpaInfra === 'function' ? fetchGbpaInfra : null);
+        if (infLoader) await infLoader(true);
+        if (Array.isArray(indusProductInfraData)) {
+          currentDataset = [...indusProductInfraData];
+          if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+        }
         if (typeof showSvgSuccessPopup === 'function') {
           showSvgSuccessPopup('GBPA infrastructure updated successfully!', 'Task Completed');
         } else {

@@ -2326,7 +2326,7 @@
 
     commercial: {
       async getProjects() {
-        return await request('/commercial/projects', { method: 'GET' });
+        return await request('/commercial/projects', { method: 'GET', bypassCache: true, cache: 'no-store' });
       },
       async savePmProjectDetails(details) {
         return await request('/commercial/projects/save-pm-details', {

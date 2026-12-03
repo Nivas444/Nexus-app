@@ -116,7 +116,7 @@ api_router.include_router(
     dependencies=[
         Depends(
             require_method_permissions(
-                read=("admin.view", "master.view"),
+                read=("admin.view", "master.view", "projects.view"),
                 write=("admin.manage", "master.manage"),
             )
         )

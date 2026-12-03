@@ -561,34 +561,19 @@
                   <label class="form-label" for="inpEmpDesignation">Designation</label>
                   <div class="form-input-wrap">
                     <select class="form-select-control" id="inpEmpDesignation">
-                      <option value="Project Manager" selected>Project Manager</option>
-                      <option value="SCM Manager">SCM Manager</option>
-                      <option value="Planning Manager">Planning Manager</option>
-                      <option value="Planning Head">Planning Head</option>
-                      <option value="Deployment Head">Deployment Head</option>
-                      <option value="ESH Manager">ESH Manager</option>
-                      <option value="ESH Head">ESH Head</option>
-                      <option value="Energy Manager">Energy Manager</option>
-                      <option value="Energy Head">Energy Head</option>
-                      <option value="SCM Head">SCM Head</option>
-                      <option value="Legal Manager">Legal Manager</option>
-                      <option value="Legal Head">Legal Head</option>
-                      <option value="Project Associates">Project Associates</option>
-                      <option value="SCM Associates">SCM Associates</option>
-                      <option value="Planning Associates">Planning Associates</option>
-                      <option value="ESH Associates">ESH Associates</option>
-                      <option value="Quality Manager">Quality Manager</option>
-                      <option value="Quality Head">Quality Head</option>
-                      <option value="Quality Associates">Quality Associates</option>
-                      <option value="Ware House Manager">Ware House Manager</option>
-                      <option value="Warehouse Associates">Warehouse Associates</option>
-                      <option value="FSE">FSE</option>
-                      <option value="AOM">AOM</option>
-                      <option value="IME Manager">IME Manager</option>
-                      <option value="IME Associates">IME Associates</option>
-                      <option value="IME Head">IME Head</option>
-                      <option value="COO">COO</option>
-                      <option value="CEO">CEO</option>
+                      <option value="MD" selected>MD</option>
+                      <option value="Business Head">Business Head</option>
+                      <option value="Commercial Manager">Commercial Manager</option>
+                      <option value="Project Manager">Project Manager</option>
+                      <option value="Project MIS">Project MIS</option>
+                      <option value="WH Manager">WH Manager</option>
+                      <option value="I - WH Manager">I - WH Manager</option>
+                      <option value="Accounts Manager">Accounts Manager</option>
+                      <option value="Admin Manager">Admin Manager</option>
+                      <option value="Purchase Manager">Purchase Manager</option>
+                      <option value="Supervisor">Supervisor</option>
+                      <option value="Technician">Technician</option>
+                      <option value="Driver">Driver</option>
                     </select>
                   </div>
                 </div>
@@ -5959,35 +5944,8 @@
             <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
               <label style="min-width: 140px; font-weight: 600; color: #334155; font-size: 0.95rem; flex-shrink: 0; text-align: left;">Select Designation</label>
               <div style="flex: 1; position: relative;">
-                <select id="selMemberDesignation" class="form-input-control" style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 42px 0 14px; font-size: 0.95rem; background: #ffffff url('icons/dropdown-arrow.svg') no-repeat right 16px center / 16px auto; appearance: none; -webkit-appearance: none; -moz-appearance: none; cursor: pointer; color: #0f172a; box-sizing: border-box;">
-                  <option value="Project Manager" selected>Project Manager</option>
-                  <option value="SCM Manager">SCM Manager</option>
-                  <option value="Planning Manager">Planning Manager</option>
-                  <option value="Planning Head">Planning Head</option>
-                  <option value="Deployment Head">Deployment Head</option>
-                  <option value="ESH Manager">ESH Manager</option>
-                  <option value="ESH Head">ESH Head</option>
-                  <option value="Energy Manager">Energy Manager</option>
-                  <option value="Energy Head">Energy Head</option>
-                  <option value="SCM Head">SCM Head</option>
-                  <option value="Legal Manager">Legal Manager</option>
-                  <option value="Legal Head">Legal Head</option>
-                  <option value="Project Associates">Project Associates</option>
-                  <option value="SCM Associates">SCM Associates</option>
-                  <option value="Planning Associates">Planning Associates</option>
-                  <option value="ESH Associates">ESH Associates</option>
-                  <option value="Quality Manager">Quality Manager</option>
-                  <option value="Quality Head">Quality Head</option>
-                  <option value="Quality Associates">Quality Associates</option>
-                  <option value="Ware House Manager">Ware House Manager</option>
-                  <option value="Warehouse Associates">Warehouse Associates</option>
-                  <option value="FSE">FSE</option>
-                  <option value="AOM">AOM</option>
-                  <option value="IME Manager">IME Manager</option>
-                  <option value="IME Associates">IME Associates</option>
-                  <option value="IME Head">IME Head</option>
-                  <option value="COO">COO</option>
-                  <option value="CEO">CEO</option>
+                <select id="selMemberDesignation" class="form-input-control" onchange="handleMemberDesignationChange(this.value)" style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 42px 0 14px; font-size: 0.95rem; background: #ffffff url('icons/dropdown-arrow.svg') no-repeat right 16px center / 16px auto; appearance: none; -webkit-appearance: none; -moz-appearance: none; cursor: pointer; color: #0f172a; box-sizing: border-box;">
+                  <option value="">Select Designation</option>
                 </select>
               </div>
             </div>
@@ -6386,35 +6344,63 @@
         <!-- Expense Details Modal Tab -->
         <!-- PO Expense Items Modal Tab (Opened when clicking PO Expense inside Expense Details) -->
         <div class="side-form-card project-info-modal-card" id="poExpenseItemsModal"
-          style="display: none; width: 760px !important; max-width: 96vw; margin: auto;">
+          style="display: none; width: 1080px !important; max-width: 96vw; margin: auto;">
           <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
             <div class="side-form-title-badge" id="lblPoExpenseItemsTitle"
               style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap;">
               PO Expense
             </div>
-            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center;">
+            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 12px;">
+              <button type="button" class="toolbar-icon-btn" id="btnAddPoExpenseLineItem" title="Add Line Item" onclick="openAddItemNameModalFromPoExpense()"
+                style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center;">
+                <img src="icons/Add.svg" alt="Add Line Item" width="28" height="28">
+              </button>
               <button type="button" class="side-form-close-btn" id="btnClosePoExpenseItemsModal" onclick="closePoExpenseItemsModal()"
                 aria-label="Close" style="color: #ef4444; font-size: 32px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0;">&times;</button>
             </div>
           </div>
-          <div style="height: 10px;"></div>
-          <div class="contact-table-wrap" style="padding: 0 24px 24px; max-height: 62vh; overflow-y: auto; overflow-x: hidden;">
-            <table class="projects-custom-table" id="tblPoExpenseItemsTable" style="width: 100%; border-collapse: collapse; table-layout: fixed; border-radius: 8px; overflow: hidden; border: 1px solid #cbd5e1;">
-              <thead>
-                <tr style="background-color: #8c9399;">
-                  <th style="text-align: center; padding: 12px 16px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.95rem;">
-                    Item Name
-                  </th>
-                </tr>
-              </thead>
-              <tbody id="tblPoExpenseItemsBody"></tbody>
-            </table>
+          <div style="padding: 4px 24px 20px; display: flex; flex-direction: column; gap: 14px;">
+            <!-- 5 visible Item Names with vertical scroll -->
+            <div class="contact-table-wrap" style="padding: 0; max-height: 225px; overflow-y: auto; overflow-x: hidden; border-radius: 8px; border: 1px solid #cbd5e1;">
+              <table class="projects-custom-table" id="tblPoExpenseItemsTable" style="width: 100%; border-collapse: collapse; table-layout: fixed;">
+                <thead>
+                  <tr style="background-color: #8c9399; position: sticky; top: 0; z-index: 2;">
+                    <th style="text-align: center; padding: 10px 16px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.95rem;">
+                      Item Name
+                    </th>
+                  </tr>
+                </thead>
+                <tbody id="tblPoExpenseItemsBody"></tbody>
+              </table>
+            </div>
+
+            <!-- Summation at Left Top of PO Expense Saved Table -->
+            <div style="display: flex; align-items: center; justify-content: flex-start; gap: 8px;">
+              <img src="icons/summation.svg" alt="Summation" style="width: 24px; height: 24px; display: block;">
+              <span id="lblPoExpenseTotalSum" style="color: #0454e4; font-weight: 700; font-size: 1.12rem; font-family: inherit;">0.00</span>
+            </div>
+
+            <!-- Saved PO Expense Entries Table -->
+            <div class="contact-table-wrap" style="padding: 0; max-height: 240px; overflow-y: auto; overflow-x: auto; border-radius: 8px; border: 1px solid #cbd5e1;">
+              <table class="projects-custom-table" id="tblPoExpenseSavedTable" style="width: 100%; border-collapse: collapse; table-layout: fixed;">
+                <thead id="theadPoExpenseSaved"></thead>
+                <tbody id="tbodyPoExpenseSaved"></tbody>
+              </table>
+            </div>
+
+            <!-- Centered Submit Icon -->
+            <div style="display: flex; justify-content: center; align-items: center; padding-top: 4px;">
+              <button type="button" id="btnSubmitPoExpenseModal" title="Submit PO Expense" onclick="submitPoExpenseModal()"
+                style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center; justify-content: center;">
+                <img src="icons/Submit.svg" alt="Submit" width="34" height="34">
+              </button>
+            </div>
           </div>
         </div>
 
         <!-- Projects -> Material -> Materials List Modal (GBPA Capex/Opex items with Material toggle enabled) -->
         <div class="side-form-card project-info-modal-card" id="pmMaterialsItemsModal"
-          style="display: none; width: 640px !important; max-width: 96vw; margin: auto;">
+          style="display: none; width: 880px !important; max-width: 96vw; margin: auto;">
           <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
             <div class="side-form-title-badge" id="lblPmMaterialsItemsTitle"
               style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap;">
@@ -6429,24 +6415,52 @@
                 aria-label="Close" style="color: #ef4444; font-size: 32px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0;">&times;</button>
             </div>
           </div>
-          <div style="height: 10px;"></div>
-          <div class="contact-table-wrap" style="padding: 0 24px 24px; max-height: 62vh; overflow-y: auto; overflow-x: hidden;">
-            <table class="projects-custom-table" id="tblPmMaterialsItemsTable" style="width: 100%; border-collapse: collapse; table-layout: fixed; border-radius: 8px; overflow: hidden; border: 1px solid #cbd5e1;">
-              <thead>
-                <tr style="background-color: #8c9399;">
-                  <th style="text-align: center; padding: 12px 16px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.95rem;">
-                    Item Name
-                  </th>
-                </tr>
-              </thead>
-              <tbody id="tblPmMaterialsItemsBody"></tbody>
-            </table>
+          <div style="padding: 4px 24px 20px; display: flex; flex-direction: column; gap: 14px;">
+            <!-- 5 visible Item Names with vertical scroll -->
+            <div class="contact-table-wrap" style="padding: 0; max-height: 225px; overflow-y: auto; overflow-x: hidden; border-radius: 8px; border: 1px solid #cbd5e1;">
+              <table class="projects-custom-table" id="tblPmMaterialsItemsTable" style="width: 100%; border-collapse: collapse; table-layout: fixed;">
+                <thead>
+                  <tr style="background-color: #8c9399; position: sticky; top: 0; z-index: 2;">
+                    <th style="text-align: center; padding: 10px 16px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.95rem;">
+                      Item Name
+                    </th>
+                  </tr>
+                </thead>
+                <tbody id="tblPmMaterialsItemsBody"></tbody>
+              </table>
+            </div>
+
+            <!-- Saved Materials Table (Moved into Materials Tab) -->
+            <div class="contact-table-wrap" style="padding: 0; max-height: 240px; overflow-y: auto; border-radius: 8px; border: 1px solid #cbd5e1;">
+              <table class="projects-custom-table" id="tblPmMaterialEntry" style="width: 100%; border-collapse: collapse; table-layout: fixed;">
+                <thead>
+                  <tr style="background-color: #8c9399;">
+                    <th style="width: 60%; text-align: center; padding: 10px 14px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.92rem;">Material Description</th>
+                    <th style="width: 20%; text-align: center; padding: 10px 14px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.92rem;">UoM</th>
+                    <th style="width: 20%; text-align: center; padding: 10px 14px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.92rem;">Qty</th>
+                  </tr>
+                </thead>
+                <tbody id="tbodyPmMaterialEntry">
+                  <tr>
+                    <td colspan="3" style="text-align: center; padding: 18px; color: #94a3b8; font-size: 0.9rem;">No materials added yet.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Centered Submit Icon -->
+            <div style="display: flex; justify-content: center; align-items: center; padding-top: 4px;">
+              <button type="button" id="btnSubmitPmMaterialEntryToMin" onclick="submitPmMaterialEntryToWhMin()" title="Submit to Warehouse MIN" aria-label="Submit"
+                style="background: transparent; border: none; padding: 4px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.15s ease;">
+                <img src="icons/Submit.svg" alt="Submit" width="36" height="36" style="display: block;">
+              </button>
+            </div>
           </div>
         </div>
 
-        <!-- Projects -> Material -> Item Name Material Entry Modal (Save to table & Submit to WH MIN as To Be Prepare) -->
+        <!-- Projects -> Material -> Item Name Material Entry Modal (Fields only; saves into Materials tab table) -->
         <div class="side-form-card project-info-modal-card" id="pmMaterialEntryModal"
-          style="display: none; width: 780px !important; max-width: 96vw; margin: auto;">
+          style="display: none; width: 640px !important; max-width: 96vw; margin: auto;">
           <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
             <div class="side-form-title-badge" id="lblPmMaterialEntryTitle"
               style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap;">
@@ -6462,7 +6476,7 @@
             </div>
           </div>
 
-          <div style="padding: 12px 24px 20px; display: flex; flex-direction: column; gap: 14px;">
+          <div style="padding: 12px 24px 24px; display: flex; flex-direction: column; gap: 14px;">
             <!-- 1. Material Description -->
             <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
               <label for="selPmMaterialEntryDesc" style="min-width: 165px; font-weight: 600; color: #334155; font-size: 0.95rem; flex-shrink: 0; text-align: left;">Material Description</label>
@@ -6491,30 +6505,114 @@
                   style="width: 100%; height: 40px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 14px; font-size: 0.95rem; color: #0f172a; box-sizing: border-box; outline: none;">
               </div>
             </div>
+          </div>
+        </div>
 
-            <!-- Saved Entries Table -->
-            <div class="contact-table-wrap" style="margin-top: 6px; max-height: 240px; overflow-y: auto; border-radius: 8px; border: 1px solid #cbd5e1;">
-              <table class="projects-custom-table" id="tblPmMaterialEntry" style="width: 100%; border-collapse: collapse; table-layout: fixed;">
-                <thead>
-                  <tr style="background-color: #8c9399;">
-                    <th style="width: 60%; text-align: center; padding: 10px 14px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.92rem;">Material Description</th>
-                    <th style="width: 20%; text-align: center; padding: 10px 14px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.92rem;">UoM</th>
-                    <th style="width: 20%; text-align: center; padding: 10px 14px; color: #ffffff; font-weight: 700; border: 1px solid #ffffff; font-size: 0.92rem;">Qty</th>
-                  </tr>
-                </thead>
-                <tbody id="tbodyPmMaterialEntry">
-                  <tr>
-                    <td colspan="3" style="text-align: center; padding: 18px; color: #94a3b8; font-size: 0.9rem;">No materials added yet.</td>
-                  </tr>
-                </tbody>
-              </table>
+        <!-- Projects -> Infra -> View / Edit Modal (No Infra Category field; Edit icon turns to Save) -->
+        <div class="side-form-card project-info-modal-card" id="pmInfraViewEditModal"
+          style="display: none; width: 620px !important; max-width: 96vw; margin: auto;">
+          <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
+            <div class="side-form-title-badge" id="lblPmInfraViewEditTitle"
+              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap;">
+              Infra Details
             </div>
+            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 12px;">
+              <button type="button" class="toolbar-icon-btn" id="btnPmInfraViewEditToggle" title="Edit" onclick="togglePmInfraViewEditMode()"
+                style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center;">
+                <img src="icons/Edit.svg" id="imgPmInfraViewEditIcon" alt="Edit" width="26" height="26">
+              </button>
+              <button type="button" class="side-form-close-btn" id="btnClosePmInfraViewEditModal" onclick="closePmInfraViewEditModal()"
+                aria-label="Close" style="color: #ef4444; font-size: 32px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0;">&times;</button>
+            </div>
+          </div>
+          <div style="padding: 12px 24px 24px; display: flex; flex-direction: column; gap: 14px;">
+            <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label class="pm-field-label" style="min-width: 145px; width: 145px;">Document Type</label>
+              <div style="flex: 1; position: relative;">
+                <select id="inpPmInfraViewDocType" class="form-input-control" onchange="updatePmInfraViewInstallTypeVisibility()"
+                  style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 38px 0 14px; font-size: 0.92rem; color: #0f172a; background: #ffffff url('icons/dropdown-arrow.svg') no-repeat right 14px center / 14px auto; appearance: none; -webkit-appearance: none; -moz-appearance: none; outline: none; box-sizing: border-box;">
+                  <option value="">Select Document Type</option>
+                  <option value="STN">STN</option>
+                  <option value="SRN">SRN</option>
+                  <option value="CAM">CAM</option>
+                </select>
+              </div>
+            </div>
+            <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label class="pm-field-label" style="min-width: 145px; width: 145px;">BOQ No</label>
+              <input type="text" id="inpPmInfraViewBoqNo" class="form-input-control" placeholder="Enter BOQ No" style="flex: 1; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 14px; font-size: 0.92rem; outline: none; color: #0f172a;">
+            </div>
+            <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label class="pm-field-label" style="min-width: 145px; width: 145px;">BOQ Date</label>
+              <div style="flex: 1; position: relative; display: flex; align-items: center;">
+                <input type="text" id="inpPmInfraViewBoqDate" class="form-input-control date-picker-input nexus-cal-input" placeholder="DD - MM - YYYY" readonly
+                  onclick="if(!this.disabled && typeof openNexusCalendar === 'function'){ event.stopPropagation(); openNexusCalendar(this, document.getElementById('btnPmInfraViewBoqDateCal')); }"
+                  style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 44px 0 14px; font-size: 0.92rem; outline: none; cursor: pointer; background: #ffffff; color: #0f172a;">
+                <button type="button" id="btnPmInfraViewBoqDateCal" class="input-pdf-badge btn-calendar-trigger"
+                  onclick="const inp=document.getElementById('inpPmInfraViewBoqDate'); if(inp && !inp.disabled && typeof openNexusCalendar === 'function'){ event.stopPropagation(); openNexusCalendar(inp, this); }"
+                  title="Select Date" style="position: absolute; right: 10px; background: transparent; border: none; cursor: pointer; padding: 2px; display: flex; align-items: center;">
+                  <img src="icons/google-calendar.svg" alt="Calendar" style="width: 24px; height: 24px; pointer-events: none; display: block;">
+                </button>
+              </div>
+            </div>
+            <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label class="pm-field-label" style="min-width: 145px; width: 145px;">Infra Description</label>
+              <div style="flex: 1; position: relative;">
+                <select id="inpPmInfraViewDesc" class="form-input-control"
+                  style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 38px 0 14px; font-size: 0.92rem; color: #0f172a; background: #ffffff url('icons/dropdown-arrow.svg') no-repeat right 14px center / 14px auto; appearance: none; -webkit-appearance: none; -moz-appearance: none; outline: none; box-sizing: border-box;">
+                  <option value="">Select Infra Description</option>
+                </select>
+              </div>
+            </div>
+            <div class="pm-field-row" id="rowPmInfraViewInstallType" style="display: none; align-items: center; justify-content: space-between; gap: 16px;">
+              <label class="pm-field-label" style="min-width: 145px; width: 145px;">Installation Type</label>
+              <div style="flex: 1; position: relative;">
+                <select id="inpPmInfraViewInstallType" class="form-input-control"
+                  style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 38px 0 14px; font-size: 0.92rem; color: #0f172a; background: #ffffff url('icons/dropdown-arrow.svg') no-repeat right 14px center / 14px auto; appearance: none; -webkit-appearance: none; -moz-appearance: none; outline: none; box-sizing: border-box;">
+                  <option value="Additional">Additional</option>
+                  <option value="Replacement">Replacement</option>
+                </select>
+              </div>
+            </div>
+            <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label class="pm-field-label" style="min-width: 145px; width: 145px;">Qty</label>
+              <input type="text" id="inpPmInfraViewQty" class="form-input-control" placeholder="Enter Quantity" style="flex: 1; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 14px; font-size: 0.92rem; outline: none; color: #0f172a;">
+            </div>
+          </div>
+        </div>
 
-            <!-- Centered Submit Icon -->
-            <div style="display: flex; justify-content: center; align-items: center; padding-top: 6px;">
-              <button type="button" id="btnSubmitPmMaterialEntryToMin" onclick="submitPmMaterialEntryToWhMin()" title="Submit to Warehouse MIN" aria-label="Submit"
-                style="background: transparent; border: none; padding: 4px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.15s ease;">
-                <img src="icons/Submit.svg" alt="Submit" width="36" height="36" style="display: block;">
+        <!-- Projects -> Infra -> + Add Infra Search Modal (Same style as Add Materials tab) -->
+        <div class="side-form-card project-info-modal-card" id="pmAddInfraSearchModal"
+          style="display: none; width: 620px !important; max-width: 96vw; min-height: 390px; overflow: visible; margin: auto;">
+          <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
+            <div class="side-form-title-badge" id="lblPmAddInfraSearchTitle"
+              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap;">
+              Add Infra
+            </div>
+            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 12px;">
+              <button type="button" class="side-form-close-btn" id="btnClosePmAddInfraSearchModal" onclick="closePmAddInfraSearchModal()"
+                aria-label="Close" style="color: #ef4444; font-size: 32px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0;">&times;</button>
+            </div>
+          </div>
+          <div style="padding: 18px 28px 24px; display: flex; flex-direction: column; gap: 16px;">
+            <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label style="min-width: 110px; font-weight: 600; color: #334155; font-size: 0.95rem; flex-shrink: 0; text-align: left;">Infra</label>
+              <div style="flex: 1; position: relative; display: flex; align-items: center;">
+                <input type="text" id="inpAddPmInfraSearch" placeholder="Type to search Infra..." class="form-input-control" autocomplete="off"
+                  style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 42px 0 14px; font-size: 0.95rem; color: #0f172a; box-sizing: border-box;"
+                  onclick="handlePmAddInfraSearchInput(this.value, true)"
+                  oninput="handlePmAddInfraSearchInput(this.value)" onfocus="handlePmAddInfraSearchInput(this.value, true)">
+                <button type="button" onclick="handlePmAddInfraSearchInput(document.getElementById('inpAddPmInfraSearch').value, true)" title="Search Infra"
+                  style="position: absolute; right: 8px; background: transparent; border: none; cursor: pointer; padding: 4px; display: flex; align-items: center;">
+                  <img src="icons/Search.svg" alt="Search" style="width: 20px; height: 20px; display: block;">
+                </button>
+                <div id="dropdownAddPmInfraSearch" style="display: none; position: absolute; top: calc(100% + 4px); left: 0; right: 0; background: #ffffff; border: 1.5px solid #cbd5e1; border-radius: 8px; max-height: 205px; overflow-y: auto; z-index: 1100; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.1);"></div>
+              </div>
+            </div>
+            <div style="display: flex; justify-content: center; margin-top: 215px;">
+              <button type="button" onclick="submitPmAddInfraSearch()" title="Submit"
+                style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center; justify-content: center;">
+                <img src="icons/Submit.svg" alt="Submit" width="36" height="36">
               </button>
             </div>
           </div>
@@ -6535,10 +6633,6 @@
                   <span class="toggle-slide-slider"></span>
                 </label>
               </div>
-              <button type="button" class="toolbar-icon-btn" id="btnAddExpenseItemNameBtn" title="Add Item Name" onclick="openAddItemNameModal()"
-                style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center;">
-                <img src="icons/Add.svg" alt="Add" width="28" height="28">
-              </button>
               <button type="button" class="toolbar-icon-btn" id="btnAddExpenseYellowBtn" title="add expense" onclick="toggleExpenseDetailsInlineTable()"
                 style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center;">
                 <svg viewBox="0 0 300 300" width="28" height="28">
@@ -13684,7 +13778,7 @@
 
         <!-- Add Materials Modal Tab (Triggered by + icon near PDF icon in Materials toolbar) -->
         <div class="side-form-card side-contact-popup" id="addBoqNameModal"
-          style="display: none; width: 620px !important; max-width: 96vw; background: #ffffff; border-radius: 10px; box-shadow: 0 12px 36px rgba(0,0,0,0.22); overflow: hidden; margin: auto;">
+          style="display: none; width: 620px !important; max-width: 96vw; min-height: 390px; background: #ffffff; border-radius: 10px; box-shadow: 0 12px 36px rgba(0,0,0,0.22); overflow: visible; margin: auto;">
           <div class="side-form-header"
             style="position: relative; padding: 0 18px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; width: 100%; height: 52px; margin-bottom: 9px;">
             <div class="side-form-title-badge" id="lblAddBoqNameTitle"
@@ -13696,7 +13790,7 @@
                 style="color: #ef4444; font-size: 28px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none;">&times;</button>
             </div>
           </div>
-          <div style="padding: 24px 32px 30px 32px; display: flex; flex-direction: column; gap: 24px;">
+          <div style="padding: 20px 32px 24px 32px; display: flex; flex-direction: column; gap: 16px;">
             <!-- Field: Material Name -->
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 20px;">
               <label for="inpAddMaterialName" style="width: 170px; min-width: 170px; font-size: 0.95rem; font-weight: 600; color: #64748b; margin: 0;">Material Name</label>
@@ -13704,17 +13798,18 @@
               <div id="pmAddMaterialSearchWrap" style="flex: 1; position: relative; display: flex; align-items: center;">
                 <input type="text" id="inpAddMaterialName" placeholder="Enter keywords to search material..." class="form-input-control" autocomplete="off"
                   style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 42px 0 14px; font-size: 0.95rem; color: #0f172a; box-sizing: border-box;"
+                  onclick="handleMaterialNameInput(this.value, true)"
                   oninput="handleMaterialNameInput(this.value)" onfocus="handleMaterialNameInput(this.value, true)">
                 <button type="button" id="btnSearchAddMaterialName" onclick="handleMaterialNameInput(document.getElementById('inpAddMaterialName').value, true)" title="Search Material Name"
                   style="position: absolute; right: 8px; background: transparent; border: none; cursor: pointer; padding: 4px; display: flex; align-items: center;">
                   <img src="icons/Search.svg" alt="Search" style="width: 20px; height: 20px; display: block;">
                 </button>
-                <div id="dropdownAddMaterialName" style="display: none; position: absolute; top: calc(100% + 4px); left: 0; right: 0; background: #ffffff; border: 1.5px solid #cbd5e1; border-radius: 8px; max-height: 200px; overflow-y: auto; z-index: 1100; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.1), 0 8px 10px -6px rgba(0,0,0,0.1);">
+                <div id="dropdownAddMaterialName" style="display: none; position: absolute; top: calc(100% + 4px); left: 0; right: 0; background: #ffffff; border: 1.5px solid #cbd5e1; border-radius: 8px; max-height: 205px; overflow-y: auto; z-index: 1100; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.1), 0 8px 10px -6px rgba(0,0,0,0.1);">
                 </div>
               </div>
             </div>
             <!-- Centered Submit Icon Button -->
-            <div style="display: flex; justify-content: center; align-items: center; margin-top: 10px;">
+            <div style="display: flex; justify-content: center; align-items: center; margin-top: 215px;">
               <button type="button" id="btnSubmitAddBoqName" onclick="submitAddBoqName()" title="Submit" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.15s ease;">
                 <img src="icons/Submit.svg" alt="Submit" style="width: 34px; height: 34px; display: block;">
               </button>
@@ -17105,46 +17200,48 @@
         </div>
       </div>
 
-      <!-- Summation at Left Top of Table -->
-      <div style="display: flex; align-items: center; justify-content: flex-start; gap: 8px; margin-top: 2px; margin-bottom: 2px;">
-        <img src="icons/summation.svg" alt="Summation" style="width: 24px; height: 24px; display: block;">
-        <span id="lblWmExpensesTotalSum" style="color: #0454e4; font-weight: 700; font-size: 1.15rem; font-family: inherit;">12,00,000.00</span>
-      </div>
+      <div id="wrapWmPaymentExpensesBottomSection" style="display: flex; flex-direction: column; gap: 10px;">
+        <!-- Summation at Left Top of Table -->
+        <div style="display: flex; align-items: center; justify-content: flex-start; gap: 8px; margin-top: 2px; margin-bottom: 2px;">
+          <img src="icons/summation.svg" alt="Summation" style="width: 24px; height: 24px; display: block;">
+          <span id="lblWmExpensesTotalSum" style="color: #0454e4; font-weight: 700; font-size: 1.15rem; font-family: inherit;">0.00</span>
+        </div>
 
-      <!-- Table Container with Centered Headers and Reduced Column Widths -->
-      <div class="contact-table-wrap" style="padding: 0; overflow: visible;">
-        <table class="projects-custom-table" id="tblWmExpensesTable" style="width: 100%; border-collapse: collapse; table-layout: fixed; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden;">
-          <thead>
-            <tr style="background-color: #8c9399;">
-              <th style="width: 28ch; min-width: 28ch; max-width: 28ch; text-align: center !important; vertical-align: middle; padding: 8px 10px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;">
-                <span>Expense Description</span>
-              </th>
-              <th style="width: 8ch; min-width: 8ch; max-width: 8ch; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;">
-                <span>Uom</span>
-              </th>
-              <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;">
-                <span>Qty</span>
-              </th>
-              <th style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;">
-                <span>Rate</span>
-              </th>
-              <th style="width: 14ch; min-width: 14ch; max-width: 14ch; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;">
-                <span>Amount</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody id="tblWmExpensesTableBody">
-            <!-- Dynamically populated rows -->
-          </tbody>
-        </table>
-      </div>
+        <!-- Table Container with Centered Headers and Reduced Column Widths -->
+        <div class="contact-table-wrap" style="padding: 0; overflow-x: auto;">
+          <table class="projects-custom-table" id="tblWmExpensesTable" style="width: 100%; border-collapse: collapse; table-layout: fixed; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden;">
+            <thead id="theadWmExpensesTable">
+              <tr style="background-color: #8c9399;">
+                <th style="width: 28ch; min-width: 28ch; max-width: 28ch; text-align: center !important; vertical-align: middle; padding: 8px 10px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;">
+                  <span>Expense Description</span>
+                </th>
+                <th style="width: 8ch; min-width: 8ch; max-width: 8ch; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;">
+                  <span>Uom</span>
+                </th>
+                <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;">
+                  <span>Qty</span>
+                </th>
+                <th style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;">
+                  <span>Rate</span>
+                </th>
+                <th style="width: 14ch; min-width: 14ch; max-width: 14ch; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;">
+                  <span>Amount</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody id="tblWmExpensesTableBody">
+              <!-- Dynamically populated rows -->
+            </tbody>
+          </table>
+        </div>
 
-      <!-- Centered Submit Icon below table -->
-      <div style="display: flex; justify-content: center; align-items: center; margin-top: 4px;">
-        <button type="button" id="btnWmPaymentExpensesSubmit" title="Proceed to Transport Payment" onclick="submitWmPaymentExpensesModal()"
-          style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.15s ease;">
-          <img src="icons/Submit.svg" alt="Submit" width="34" height="34">
-        </button>
+        <!-- Centered Submit Icon below table -->
+        <div style="display: flex; justify-content: center; align-items: center; margin-top: 4px;">
+          <button type="button" id="btnWmPaymentExpensesSubmit" title="Proceed to Transport Payment" onclick="submitWmPaymentExpensesModal()"
+            style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.15s ease;">
+            <img src="icons/Submit.svg" alt="Submit" width="34" height="34">
+          </button>
+        </div>
       </div>
 
     </div>
@@ -17619,12 +17716,12 @@
     </div>
   </div>
 
-  <script src="assets/js/api.js?v=20261201_03"></script>
+  <script src="assets/js/api.js?v=20261203_01"></script>
   <script src="assets/js/module-loader.js?v=20261130_01"></script>
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
   <script src="assets/js/components/excel-filters.js?v=20261201_01"></script>
-  <script src="assets/js/home.js?v=20261202_08"></script>
+  <script src="assets/js/home.js?v=20261203_04"></script>
 </body>
 
 </html>

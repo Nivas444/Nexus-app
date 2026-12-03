@@ -664,6 +664,7 @@
             );
             const infraCode = (matchedInfra && (matchedInfra.infra_code || matchedInfra.infraCode)) || `INF-${Date.now().toString().slice(-6)}`;
 
+            const resolvedGbpaItemCode = (typeof window.getActiveGbpaItemCode === 'function' ? window.getActiveGbpaItemCode(selectedProductName) : '') || null;
             const payload = {
               customer_name: getActiveGbpaCustomerName(),
               infra_code: infraCode,
@@ -671,7 +672,8 @@
               infra_description: infraDescription,
               infra_type: type,
               status: status,
-              item_name: selectedProductName || null
+              item_name: selectedProductName || null,
+              item_code: resolvedGbpaItemCode
             };
   
             try {
@@ -727,6 +729,7 @@
               return;
             }
   
+            const resolvedGbpaItemCode = (typeof window.getActiveGbpaItemCode === 'function' ? window.getActiveGbpaItemCode(selectedProductName) : '') || null;
             const payload = {
               customer_name: getActiveGbpaCustomerName(),
               expense_head: expenseHead,
@@ -735,6 +738,7 @@
               expense_type: type,
               status: status,
               item_name: selectedProductName || null,
+              item_code: resolvedGbpaItemCode,
               expense_code: expenseHead
             };
   
@@ -789,6 +793,7 @@
             return;
           }
   
+          const resolvedGbpaItemCode = (typeof window.getActiveGbpaItemCode === 'function' ? window.getActiveGbpaItemCode(selectedProductName) : '') || null;
           const payload = {
             customer_name: getActiveGbpaCustomerName(),
             material_head: materialHead,
@@ -799,6 +804,7 @@
             status: status,
             company_name: make || null,
             item_name: selectedProductName || null,
+            item_code: resolvedGbpaItemCode,
             material_code: materialHead
           };
   
@@ -863,7 +869,7 @@
           }
   
           const payload = {
-            customerName: 'Indus Tower Ltd',
+            customerName: getActiveGbpaCustomerName(),
             companyName: 'Nexus',
             infraCategory,
             infraDescription,

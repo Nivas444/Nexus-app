@@ -128,7 +128,7 @@ class IndusInfraService:
         """Parses Excel or CSV content and bulk-inserts records into indus_customer_infra."""
         import re
         from app.models.indus_infra import IndusCustomerInfra
-        from app.repositories.indus_infra_repository import parse_commissioning_value, resolve_customer_name
+        from app.repositories.indus_infra_repository import parse_commissioning_value, resolve_customer_name, generate_next_infra_item_code
         from app.core.bulk_upload_utils import extract_bulk_upload_rows
 
         INFRA_TEMPLATE_HEADERS = [
@@ -150,6 +150,7 @@ class IndusInfraService:
         row_errors = []
         incoming_codes = []
         seen_descriptions = set()
+        auto_code_offset = 0
 
         for idx, row in enumerate(rows_dict_list, start=2):
             try:
@@ -168,6 +169,9 @@ class IndusInfraService:
                 else:
                     cust_name = resolve_customer_name(self.db, str(get_val("Customer", default="Indus Tower Ltd") or "Indus Tower Ltd"))
                 item_code = str(get_val("Item Code", "ItemCode", default="") or "").strip()
+                if not item_code:
+                    item_code = generate_next_infra_item_code(self.db, offset=auto_code_offset)
+                    auto_code_offset += 1
                 cat = str(get_val("Item Categry", "Item Category", "Infra Category", default="Infra Item") or "Infra Item").strip()
                 desc = str(get_val("Item Description", "Infra Description", "Description", default="") or "").strip() or cat
                 desc_key = desc.strip().lower()

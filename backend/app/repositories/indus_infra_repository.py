@@ -65,6 +65,27 @@ def parse_commissioning_value(val: Any) -> Optional[date]:
             return date.today()
     return None
 
+def generate_next_infra_item_code(db: Session, offset: int = 0) -> str:
+    """
+    Generate the next unique sequential item_code (e.g. INF-0001, INF-0002)
+    for indus_customer_infra when no explicit item_code is provided.
+    """
+    import re
+    rows = db.query(IndusCustomerInfra.item_code).filter(
+        IndusCustomerInfra.item_code.isnot(None)
+    ).all()
+    max_num = 0
+    for (code,) in rows:
+        if not code:
+            continue
+        m = re.match(r'^INF-(\d+)$', str(code).strip(), re.IGNORECASE)
+        if m:
+            num = int(m.group(1))
+            if num > max_num:
+                max_num = num
+    return f"INF-{max_num + 1 + offset:04d}"
+
+
 class IndusInfraRepository:
     def __init__(self, db: Session):
         self.db = db
@@ -158,7 +179,9 @@ class IndusInfraRepository:
             cust_name = resolve_customer_name(self.db, obj_in.customer_name or obj_in.customerName)
             cat = obj_in.infra_category or obj_in.infraCategory or ""
             desc = obj_in.infra_description or obj_in.infraDescription or ""
-            item_code = obj_in.item_code or obj_in.itemCode
+            item_code = (obj_in.item_code or obj_in.itemCode or "").strip()
+            if not item_code:
+                item_code = generate_next_infra_item_code(self.db)
             imap = obj_in.i_map or obj_in.iMap or "No"
             comm = parse_commissioning_value(obj_in.commissioning)
             comp_name = obj_in.company_name or "Nexus"
@@ -191,7 +214,11 @@ class IndusInfraRepository:
             if obj_in.company_name is not None:
                 db_obj.company_name = obj_in.company_name
             if obj_in.item_code is not None or obj_in.itemCode is not None:
-                db_obj.item_code = obj_in.item_code or obj_in.itemCode
+                raw_code = obj_in.item_code if obj_in.item_code is not None else obj_in.itemCode
+                cleaned = raw_code.strip() if isinstance(raw_code, str) and raw_code.strip() else None
+                db_obj.item_code = cleaned or db_obj.item_code or generate_next_infra_item_code(self.db)
+            elif not db_obj.item_code or not str(db_obj.item_code).strip():
+                db_obj.item_code = generate_next_infra_item_code(self.db)
             if obj_in.infra_category is not None or obj_in.infraCategory is not None:
                 db_obj.infra_category = obj_in.infra_category or obj_in.infraCategory
             if obj_in.infra_description is not None or obj_in.infraDescription is not None:

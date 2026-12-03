@@ -698,6 +698,15 @@ function getActiveGbpaProductFlags() {
 }
 window.getActiveGbpaProductFlags = getActiveGbpaProductFlags;
 
+function getActiveGbpaItemCode(itemNameOverride) {
+  const targetName = (itemNameOverride || (typeof selectedProductName !== 'undefined' ? selectedProductName : '') || '').trim().toLowerCase();
+  if (!targetName || targetName === 'product name') return '';
+  const list = (typeof indusProductsData !== 'undefined' && Array.isArray(indusProductsData)) ? indusProductsData : [];
+  const prod = list.find(p => String(p.item_name || p.itemName || p.productName || '').trim().toLowerCase() === targetName);
+  return prod ? String(prod.item_code || prod.itemCode || '').trim() : '';
+}
+window.getActiveGbpaItemCode = getActiveGbpaItemCode;
+
 function openIndusProductDetails(productName, custName) {
   if (custName && String(custName).trim()) {
     window.currentCustomerName = String(custName).trim();
@@ -54231,6 +54240,10 @@ function openSideForm() {
         if (lblTitle) lblTitle.innerText = 'Add Infra';
         if (btnEditToggle) btnEditToggle.style.display = 'none';
         if (btnSaveWrap) btnSaveWrap.style.display = 'flex';
+        const frmInfraReset = document.getElementById('frmAddInfra');
+        if (frmInfraReset) frmInfraReset.reset();
+        const stInfraToggle = document.getElementById('inpInfraStatusToggle');
+        if (stInfraToggle) stInfraToggle.checked = true;
         setInfraFormReadOnly(false);
         currentViewedInfraId = null;
         isInfraFormEditing = false;
@@ -58906,6 +58919,8 @@ window.handleInfraClick = async function(infraId, infraCat) {
     return;
   }
 
+  openSideForm();
+
   currentViewedInfraId = infra.item_infrastructure_detail_id || infra.id || (infraId && !isNaN(Number(infraId)) ? Number(infraId) : null);
   window.currentViewedInfraId = currentViewedInfraId;
   
@@ -58915,7 +58930,6 @@ window.handleInfraClick = async function(infraId, infraCat) {
   if (frmInfra && currentViewedInfraId) frmInfra.dataset.infraId = currentViewedInfraId;
 
   isInfraFormEditing = false;
-  openSideForm();
 
   const cards = document.querySelectorAll('.side-form-card');
   cards.forEach(c => c.style.display = 'none');
@@ -59929,9 +59943,11 @@ window.openViewGbpaMaterialCard = async function(matId) {
     return;
   }
 
+  openSideForm();
   currentViewedMaterialId = mat.item_material_id || mat.id;
   isMaterialFormEditing = false;
-  openSideForm();
+  const frmMat = document.getElementById('frmAddMaterials');
+  if (frmMat && currentViewedMaterialId) frmMat.dataset.materialId = String(currentViewedMaterialId);
 
   const cards = document.querySelectorAll('.side-form-card');
   cards.forEach(c => c.style.display = 'none');
@@ -60020,8 +60036,24 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
 
+      const targetMatId = currentViewedMaterialId || document.getElementById('frmAddMaterials')?.dataset?.materialId || '';
+      if (!targetMatId) {
+        if (typeof showSvgErrorPopup === 'function') {
+          showSvgErrorPopup('Unable to identify the GBPA material record to update. Please reopen it from the table.', 'Update Error');
+        } else {
+          showToast('Unable to identify the GBPA material record to update.');
+        }
+        return;
+      }
+      currentViewedMaterialId = targetMatId;
+
+      const existingItemName = (mat && (mat.item_name || mat.itemName)) || (typeof selectedProductName !== 'undefined' && selectedProductName !== 'Product Name' ? selectedProductName : null);
+      const resolvedItemCode = (mat && (mat.item_code || mat.itemCode)) || (typeof getActiveGbpaItemCode === 'function' ? getActiveGbpaItemCode(existingItemName) : '') || null;
+
       const updatePayload = {
-        customer_name: getActiveGbpaCustomerName(),
+        customer_name: (typeof getActiveGbpaCustomerName === 'function' ? getActiveGbpaCustomerName() : (window.getActiveGbpaCustomerName ? window.getActiveGbpaCustomerName() : 'Indus Tower Ltd')),
+        item_name: existingItemName || null,
+        item_code: resolvedItemCode,
         material_head: materialHead,
         material_category: materialCategory,
         material_description: materialDescription,
@@ -60034,8 +60066,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
       try {
         let updatedMat = null;
-        if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaMaterials && currentViewedMaterialId) {
-          updatedMat = await NexusApi.indusGbpaMaterials.update(currentViewedMaterialId, updatePayload);
+        if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaMaterials) {
+          updatedMat = await NexusApi.indusGbpaMaterials.update(targetMatId, updatePayload);
+        } else {
+          throw new Error('API client is not available.');
         }
         isMaterialFormEditing = false;
         if (imgIcon) {
@@ -60127,9 +60161,11 @@ window.openViewGbpaExpenseCard = async function(expId) {
     return;
   }
 
+  openSideForm();
   currentViewedGbpaExpenseId = exp.item_expense_id || exp.id;
   isGbpaExpenseFormEditing = false;
-  openSideForm();
+  const frmExp = document.getElementById('frmAddProductExpense');
+  if (frmExp && currentViewedGbpaExpenseId) frmExp.dataset.expenseId = String(currentViewedGbpaExpenseId);
 
   const cards = document.querySelectorAll('.side-form-card');
   cards.forEach(c => c.style.display = 'none');
@@ -60213,8 +60249,24 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
 
+      const targetExpId = currentViewedGbpaExpenseId || document.getElementById('frmAddProductExpense')?.dataset?.expenseId || '';
+      if (!targetExpId) {
+        if (typeof showSvgErrorPopup === 'function') {
+          showSvgErrorPopup('Unable to identify the GBPA expense record to update. Please reopen it from the table.', 'Update Error');
+        } else {
+          showToast('Unable to identify the GBPA expense record to update.');
+        }
+        return;
+      }
+      currentViewedGbpaExpenseId = targetExpId;
+
+      const existingItemName = (exp && (exp.item_name || exp.itemName)) || (typeof selectedProductName !== 'undefined' && selectedProductName !== 'Product Name' ? selectedProductName : null);
+      const resolvedItemCode = (exp && (exp.item_code || exp.itemCode)) || (typeof getActiveGbpaItemCode === 'function' ? getActiveGbpaItemCode(existingItemName) : '') || null;
+
       const updatePayload = {
-        customer_name: getActiveGbpaCustomerName(),
+        customer_name: (typeof getActiveGbpaCustomerName === 'function' ? getActiveGbpaCustomerName() : (window.getActiveGbpaCustomerName ? window.getActiveGbpaCustomerName() : 'Indus Tower Ltd')),
+        item_name: existingItemName || null,
+        item_code: resolvedItemCode,
         expense_head: expenseHead,
         expense_category: expenseCategory,
         expense_description: expenseDescription,
@@ -60225,8 +60277,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
       try {
         let updatedExp = null;
-        if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaExpenses && currentViewedGbpaExpenseId) {
-          updatedExp = await NexusApi.indusGbpaExpenses.update(currentViewedGbpaExpenseId, updatePayload);
+        if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaExpenses) {
+          updatedExp = await NexusApi.indusGbpaExpenses.update(targetExpId, updatePayload);
+        } else {
+          throw new Error('API client is not available.');
         }
         isGbpaExpenseFormEditing = false;
         if (imgIcon) {
@@ -60331,9 +60385,11 @@ window.openViewGbpaProductInfraCard = async function(prodInfraId) {
     return;
   }
 
+  openSideForm();
   currentViewedProductInfraId = infra.item_infrastructure_id || infra.id;
   isProductInfraFormEditing = false;
-  openSideForm();
+  const frmInf = document.getElementById('frmAddProductInfra');
+  if (frmInf && currentViewedProductInfraId) frmInf.dataset.infraId = String(currentViewedProductInfraId);
 
   const cards = document.querySelectorAll('.side-form-card');
   cards.forEach(c => c.style.display = 'none');
@@ -60395,9 +60451,26 @@ document.addEventListener('DOMContentLoaded', () => {
       const prodInfraStatusToggle = document.getElementById('inpProdInfraStatusToggle');
       const status = (prodInfraStatusToggle && prodInfraStatusToggle.checked) ? "Active" : "In - Active";
 
+      const targetInfId = currentViewedProductInfraId || document.getElementById('frmAddProductInfra')?.dataset?.infraId || '';
+      if (!targetInfId) {
+        if (typeof showSvgErrorPopup === 'function') {
+          showSvgErrorPopup('Unable to identify the GBPA infrastructure record to update. Please reopen it from the table.', 'Update Error');
+        } else {
+          showToast('Unable to identify the GBPA infrastructure record to update.');
+        }
+        return;
+      }
+      currentViewedProductInfraId = targetInfId;
+
+      const existingItemName = (infra && (infra.item_name || infra.itemName)) || (typeof selectedProductName !== 'undefined' && selectedProductName !== 'Product Name' ? selectedProductName : null);
+      const resolvedItemCode = (infra && (infra.item_code || infra.itemCode)) || (typeof getActiveGbpaItemCode === 'function' ? getActiveGbpaItemCode(existingItemName) : '') || null;
+      const resolvedInfraCode = infraCode || (infra && (infra.infra_code || infra.infraCode)) || undefined;
+
       const updatePayload = {
-        customer_name: getActiveGbpaCustomerName(),
-        infra_code: infraCode,
+        customer_name: (typeof getActiveGbpaCustomerName === 'function' ? getActiveGbpaCustomerName() : (window.getActiveGbpaCustomerName ? window.getActiveGbpaCustomerName() : 'Indus Tower Ltd')),
+        item_name: existingItemName || null,
+        item_code: resolvedItemCode,
+        ...(resolvedInfraCode ? { infra_code: resolvedInfraCode } : {}),
         infra_category: infraCategory,
         infra_description: infraDescription,
         infra_type: type,
@@ -60406,8 +60479,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
       try {
         let updatedInf = null;
-        if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaInfra && currentViewedProductInfraId) {
-          updatedInf = await NexusApi.indusGbpaInfra.update(currentViewedProductInfraId, updatePayload);
+        if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaInfra) {
+          updatedInf = await NexusApi.indusGbpaInfra.update(targetInfId, updatePayload);
+        } else {
+          throw new Error('API client is not available.');
         }
         isProductInfraFormEditing = false;
         if (imgIcon) {

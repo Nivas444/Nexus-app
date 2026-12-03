@@ -10,6 +10,7 @@ from app.repositories.indus_gbpa_subpages_repository import (
     GbpaExpensesRepository,
     GbpaInfraRepository
 )
+from app.models.indus_gbpa import IndusCustomerGbpa
 from app.models.indus_gbpa_material import IndusCustomerGbpaMaterial
 from app.models.indus_gbpa_expense import IndusCustomerGbpaExpense
 from app.models.indus_gbpa_infra import IndusCustomerGbpaInfra
@@ -61,6 +62,47 @@ def resolve_customer_name(db: Session, customer_identifier: Optional[str]) -> st
         return cust.customer_name
 
     return raw
+
+
+def resolve_gbpa_item_code(
+    db: Session,
+    item_code: Optional[str],
+    item_name: Optional[str],
+    customer_name: Optional[str] = None,
+) -> Optional[str]:
+    """
+    Returns explicit item_code if provided; otherwise looks up item_code from
+    indus_customer_gbpa by item_name (preferring matching customer_name).
+    """
+    if item_code and str(item_code).strip():
+        return str(item_code).strip()
+    if not item_name or not str(item_name).strip():
+        return None
+    name_clean = str(item_name).strip().lower()
+    if customer_name and str(customer_name).strip():
+        cust_clean = str(customer_name).strip().lower()
+        row = (
+            db.query(IndusCustomerGbpa.item_code)
+            .filter(
+                func.lower(func.trim(IndusCustomerGbpa.item_name)) == name_clean,
+                func.lower(func.trim(IndusCustomerGbpa.customer_name)) == cust_clean,
+                IndusCustomerGbpa.item_code.isnot(None),
+            )
+            .first()
+        )
+        if row and row[0] and str(row[0]).strip():
+            return str(row[0]).strip()
+    row = (
+        db.query(IndusCustomerGbpa.item_code)
+        .filter(
+            func.lower(func.trim(IndusCustomerGbpa.item_name)) == name_clean,
+            IndusCustomerGbpa.item_code.isnot(None),
+        )
+        .first()
+    )
+    if row and row[0] and str(row[0]).strip():
+        return str(row[0]).strip()
+    return None
 
 
 # =========================================================================
@@ -147,12 +189,14 @@ class GbpaMaterialsService:
         mat_ucf = (payload.ucf or payload.uom or "").strip()
 
         customer_name = resolve_customer_name(self.db, payload.customer_name or payload.customerName)
+        resolved_item_name = payload.item_name.strip() if payload.item_name else None
+        resolved_item_code = resolve_gbpa_item_code(self.db, payload.item_code, resolved_item_name, customer_name)
 
         data = {
             "company_name": payload.company_name or "Nexus",
             "customer_name": customer_name,
-            "item_code": payload.item_code.strip() if payload.item_code else None,
-            "item_name": payload.item_name.strip() if payload.item_name else None,
+            "item_code": resolved_item_code,
+            "item_name": resolved_item_name,
             "material_code": mat_make if mat_make else (payload.material_code or None),
             "material_head": mat_head if mat_head else None,
             "material_category": mat_cat if mat_cat else None,
@@ -186,10 +230,16 @@ class GbpaMaterialsService:
         if c_name is not None:
             update_dict["customer_name"] = resolve_customer_name(self.db, c_name)
             
-        if payload.item_code is not None:
-            update_dict["item_code"] = payload.item_code.strip() if payload.item_code else None
         if payload.item_name is not None:
             update_dict["item_name"] = payload.item_name.strip() if payload.item_name else None
+        target_cust_for_code = update_dict.get("customer_name") or item.customer_name
+        target_name_for_code = update_dict.get("item_name") if "item_name" in update_dict else item.item_name
+        if payload.item_code is not None:
+            update_dict["item_code"] = resolve_gbpa_item_code(self.db, payload.item_code, target_name_for_code, target_cust_for_code)
+        elif not item.item_code and target_name_for_code:
+            resolved_code = resolve_gbpa_item_code(self.db, None, target_name_for_code, target_cust_for_code)
+            if resolved_code:
+                update_dict["item_code"] = resolved_code
 
         mat_head = payload.material_head or payload.materialHead
         if mat_head is not None:
@@ -419,12 +469,14 @@ class GbpaExpensesService:
         exp_type = (payload.type or payload.expense_type or "Parent").strip()
 
         customer_name = resolve_customer_name(self.db, payload.customer_name or payload.customerName)
+        resolved_item_name = payload.item_name.strip() if payload.item_name else None
+        resolved_item_code = resolve_gbpa_item_code(self.db, payload.item_code, resolved_item_name, customer_name)
 
         data = {
             "company_name": payload.company_name or "Nexus",
             "customer_name": customer_name,
-            "item_code": payload.item_code.strip() if payload.item_code else None,
-            "item_name": payload.item_name.strip() if payload.item_name else None,
+            "item_code": resolved_item_code,
+            "item_name": resolved_item_name,
             "expense_code": payload.expense_code.strip() if payload.expense_code else (exp_head or None),
             "expense_head": exp_head if exp_head else None,
             "expense_category": exp_cat if exp_cat else None,
@@ -458,10 +510,16 @@ class GbpaExpensesService:
         if c_name is not None:
             update_dict["customer_name"] = resolve_customer_name(self.db, c_name)
 
-        if payload.item_code is not None:
-            update_dict["item_code"] = payload.item_code.strip() if payload.item_code else None
         if payload.item_name is not None:
             update_dict["item_name"] = payload.item_name.strip() if payload.item_name else None
+        target_cust_for_code = update_dict.get("customer_name") or item.customer_name
+        target_name_for_code = update_dict.get("item_name") if "item_name" in update_dict else item.item_name
+        if payload.item_code is not None:
+            update_dict["item_code"] = resolve_gbpa_item_code(self.db, payload.item_code, target_name_for_code, target_cust_for_code)
+        elif not item.item_code and target_name_for_code:
+            resolved_code = resolve_gbpa_item_code(self.db, None, target_name_for_code, target_cust_for_code)
+            if resolved_code:
+                update_dict["item_code"] = resolved_code
 
         exp_head = payload.expense_head or payload.expenseHead
         if exp_head is not None:
@@ -711,11 +769,14 @@ class GbpaInfraService:
                         detail="This Infra Description already exists. Please select a unique Infra Description."
                     )
 
+        resolved_item_name = payload.item_name.strip() if payload.item_name else None
+        resolved_item_code = resolve_gbpa_item_code(self.db, payload.item_code, resolved_item_name, customer_name)
+
         data = {
             "company_name": payload.company_name or "Nexus",
             "customer_name": customer_name,
-            "item_code": payload.item_code.strip() if payload.item_code else None,
-            "item_name": payload.item_name.strip() if payload.item_name else None,
+            "item_code": resolved_item_code,
+            "item_name": resolved_item_name,
             "infra_code": infra_code,
             "infra_category": inf_cat if inf_cat else None,
             "infra_description": inf_desc if inf_desc else None,
@@ -764,10 +825,16 @@ class GbpaInfraService:
         if c_name is not None:
             update_dict["customer_name"] = resolve_customer_name(self.db, c_name)
 
-        if payload.item_code is not None:
-            update_dict["item_code"] = payload.item_code.strip() if payload.item_code else None
         if payload.item_name is not None:
             update_dict["item_name"] = payload.item_name.strip() if payload.item_name else None
+        target_cust_for_code = update_dict.get("customer_name") or item.customer_name
+        target_name_for_code = update_dict.get("item_name") if "item_name" in update_dict else item.item_name
+        if payload.item_code is not None:
+            update_dict["item_code"] = resolve_gbpa_item_code(self.db, payload.item_code, target_name_for_code, target_cust_for_code)
+        elif not item.item_code and target_name_for_code:
+            resolved_code = resolve_gbpa_item_code(self.db, None, target_name_for_code, target_cust_for_code)
+            if resolved_code:
+                update_dict["item_code"] = resolved_code
         if infra_code is not None:
             update_dict["infra_code"] = infra_code.strip() if infra_code else None
 

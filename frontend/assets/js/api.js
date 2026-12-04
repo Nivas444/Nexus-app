@@ -2470,6 +2470,14 @@
         const qs = q.toString();
         return await request(`/commercial/projects/other-po-gbpa-items${qs ? '?' + qs : ''}`, { method: 'GET' });
       },
+      async getCurrentPoGbpaItems(params = {}) {
+        const q = new URLSearchParams();
+        if (params.po_no) q.set('po_no', params.po_no);
+        if (params.toggle) q.set('toggle', params.toggle);
+        if (params.customer_name) q.set('customer_name', params.customer_name);
+        const qs = q.toString();
+        return await request(`/commercial/projects/current-po-gbpa-items${qs ? '?' + qs : ''}`, { method: 'GET' });
+      },
       async saveProjectExpense(expenseData) {
         return await request('/commercial/projects/expenses', {
           method: 'POST',

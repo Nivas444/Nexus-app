@@ -1390,9 +1390,9 @@
               </div>
             </div>
 
-            <!-- 7. UCF -->
+            <!-- 7. Make (stored in ucf column) -->
             <div class="form-row-group">
-              <label class="form-label" for="inpProductUcf">UCF</label>
+              <label class="form-label" for="inpProductUcf">Make</label>
               <div class="form-input-wrap">
                 <input type="text" class="form-input-control" id="inpProductUcf" placeholder="">
               </div>
@@ -3275,7 +3275,7 @@
             <div class="form-row-group">
               <label class="form-label" for="inpMaterialHead">Material Head</label>
               <div class="form-input-wrap">
-                <select class="form-select-control" id="inpMaterialHead">
+                <select class="form-select-control" id="inpMaterialHead" onchange="handleGbpaMaterialHeadChange(this.value)">
                   <option value="">Select Material Head</option>
                 </select>
               </div>
@@ -3295,7 +3295,7 @@
             <div class="form-row-group">
               <label class="form-label" for="inpMaterialDescription">Material Description</label>
               <div class="form-input-wrap">
-                <select class="form-input-control" id="inpMaterialDescription">
+                <select class="form-input-control" id="inpMaterialDescription" onchange="handleGbpaMaterialDescriptionChange(this.value)">
                   <option value="">Select Material Description</option>
                 </select>
               </div>
@@ -17725,12 +17725,12 @@
     </div>
   </div>
 
-  <script src="assets/js/api.js?v=20261204_02"></script>
+  <script src="assets/js/api.js?v=20261204_03"></script>
   <script src="assets/js/module-loader.js?v=20261130_01"></script>
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
   <script src="assets/js/components/excel-filters.js?v=20261201_01"></script>
-  <script src="assets/js/home.js?v=20261204_04"></script>
+  <script src="assets/js/home.js?v=20261204_06"></script>
 </body>
 
 </html>

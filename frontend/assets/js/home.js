@@ -978,34 +978,28 @@ window.loadProjectInfraFromApi = async function() {
     const ids = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
     const projKey = `${ids.poNo || ''}::${ids.siteId || ''}`;
 
-    let gbpaItems = [];
-    if (window.NexusApi && window.NexusApi.indusGbpa && typeof window.NexusApi.indusGbpa.getAll === 'function') {
-      const resp = await window.NexusApi.indusGbpa.getAll(activeCust ? { customer_name: activeCust, page: 1, page_size: 500 } : { page: 1, page_size: 500 });
-      gbpaItems = (resp && Array.isArray(resp.items)) ? resp.items : [];
-      if (gbpaItems.length === 0 && activeCust) {
-        const respAll = await window.NexusApi.indusGbpa.getAll({ page: 1, page_size: 500 });
-        gbpaItems = (respAll && Array.isArray(respAll.items)) ? respAll.items : [];
-      }
+    const activePoNo = ids.poNo || (activeProj && (activeProj.poNo || activeProj.po_no)) || '';
+
+    let poGbpaItems = [];
+    if (activePoNo && window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.getCurrentPoGbpaItems === 'function') {
+      const resp = await window.NexusApi.commercial.getCurrentPoGbpaItems({
+        po_no: activePoNo,
+        toggle: 'infra',
+        customer_name: activeCust
+      });
+      poGbpaItems = (resp && Array.isArray(resp.data)) ? resp.data : [];
     }
 
-    const poTypeNorm = (typeof _getActivePmPoTypeNorm === 'function') ? _getActivePmPoTypeNorm() : '';
-    const isInfraEnabled = (it) => {
-      if (!it) return false;
-      if (it.infra_enabled === true || it.infraEnabled === true) return true;
-      const raw = String(it.infra_enabled ?? it.infraEnabled ?? '').trim().toLowerCase();
-      return raw === 'true' || raw === '1' || raw === 'yes' || raw === 'active';
-    };
-
-    const gbpaNames = gbpaItems
-      .filter(it => {
-        if (!isInfraEnabled(it)) return false;
-        if (String(it.status || 'Active').trim().toLowerCase().includes('in')) return false;
-        if (!poTypeNorm) return true;
-        const itemType = String(it.item_type || it.itemType || '').trim().toLowerCase();
-        return itemType === poTypeNorm;
-      })
-      .map(it => String(it.item_name || it.itemName || '').trim())
-      .filter(Boolean);
+    const itemCodeByCat = {};
+    const gbpaNames = [];
+    poGbpaItems.forEach(it => {
+      const nm = String(it.item_name || it.itemName || '').trim();
+      const cd = String(it.item_code || it.itemCode || '').trim();
+      if (nm) {
+        gbpaNames.push(nm);
+        if (cd) itemCodeByCat[nm.toLowerCase()] = cd;
+      }
+    });
 
     const addedManual = Array.isArray(window._pmInfraAddedCategoriesByKey[projKey])
       ? window._pmInfraAddedCategoriesByKey[projKey]
@@ -1020,6 +1014,7 @@ window.loadProjectInfraFromApi = async function() {
       projectInfraData.push({
         id: `pm-infra-${idx + 1}`,
         category: catName,
+        itemCode: itemCodeByCat[catName.toLowerCase()] || saved.itemCode || '',
         docType: saved.docType || '',
         boqNo: saved.boqNo || '',
         boqDate: saved.boqDate || '',
@@ -21070,47 +21065,37 @@ window._getMasterExpenseGstPercent = function(description) {
 };
 
 window.getGbpaExpenseEnabledItemNames = async function() {
-  let gbpaRows = [];
   const activeProject = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
   const custName = (activeProject && (activeProject.customerName || activeProject.customer)) || '';
+  const ids = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
+  const activePoNo = ids.poNo || (activeProject && (activeProject.poNo || activeProject.po_no)) || '';
 
-  if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpa && typeof NexusApi.indusGbpa.getAll === 'function') {
+  let poGbpaRows = [];
+  if (activePoNo && typeof NexusApi !== 'undefined' && NexusApi.commercial && typeof NexusApi.commercial.getCurrentPoGbpaItems === 'function') {
     try {
-      const resp = await NexusApi.indusGbpa.getAll(custName ? { customer_name: custName, page: 1, page_size: 500 } : { page: 1, page_size: 500 });
-      gbpaRows = (resp && Array.isArray(resp.items)) ? resp.items : [];
-      if (gbpaRows.length === 0 && custName) {
-        const respAll = await NexusApi.indusGbpa.getAll({ page: 1, page_size: 500 });
-        gbpaRows = (respAll && Array.isArray(respAll.items)) ? respAll.items : [];
-      }
+      const resp = await NexusApi.commercial.getCurrentPoGbpaItems({
+        po_no: activePoNo,
+        toggle: 'expenses',
+        customer_name: custName
+      });
+      poGbpaRows = (resp && Array.isArray(resp.data)) ? resp.data : [];
     } catch (err) {
-      console.warn('Failed to fetch GBPA items for PO Expense:', err);
+      console.warn('Failed to fetch current-PO GBPA expense items:', err);
     }
   }
-  if (gbpaRows.length === 0 && typeof indusProductsData !== 'undefined' && Array.isArray(indusProductsData)) {
-    gbpaRows = indusProductsData;
-  }
 
-  const isExpenseEnabled = (it) => {
-    if (!it) return false;
-    if (it.expenses_enabled === true || it.expensesEnabled === true) return true;
-    const raw = String(it.expenses_enabled ?? it.expensesEnabled ?? it.expenses ?? '').trim().toLowerCase();
-    return raw === 'true' || raw === '1' || raw === 'yes' || raw === 'active';
-  };
+  window._poExpenseItemCodeByName = window._poExpenseItemCodeByName || {};
+  const names = [];
+  poGbpaRows.forEach(it => {
+    const nm = String(it.item_name || it.itemName || '').trim();
+    const cd = String(it.item_code || it.itemCode || '').trim();
+    if (nm) {
+      names.push(nm);
+      if (cd) window._poExpenseItemCodeByName[nm.toLowerCase()] = cd;
+    }
+  });
 
-  const poTypeNorm = (typeof _getActivePmPoTypeNorm === 'function') ? _getActivePmPoTypeNorm() : '';
-
-  const names = gbpaRows
-    .filter(it => {
-      if (!isExpenseEnabled(it)) return false;
-      if (!poTypeNorm) return true;
-      const itemType = String(it.item_type || it.itemType || '').trim().toLowerCase();
-      return itemType === poTypeNorm;
-    })
-    .map(it => String(it.item_name || it.itemName || '').trim())
-    .filter(Boolean);
-
-  const ids = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
-  const key = `${ids.poNo || ''}::${ids.siteId || ''}`;
+  const key = `${ids.poNo || activePoNo || ''}::${ids.siteId || ''}`;
   const manualAdded = (window._pmPoExpenseAddedItemNamesByKey && Array.isArray(window._pmPoExpenseAddedItemNamesByKey[key]))
     ? window._pmPoExpenseAddedItemNamesByKey[key]
     : [];
@@ -29052,9 +29037,10 @@ window.populateExpenseDescriptionOptions = async function(category, selectElemen
     ];
     selectElement.innerHTML = operationalOptions.map(opt => `<option value="${opt}">${opt}</option>`).join('');
   } else if (cat.includes('po expense') || cat.includes('po_expense')) {
-    // Populate Expense Description options from GBPA Expense page for the clicked Item Name where Status is Active
+    // Populate Expense Description options from GBPA Expense page for the clicked Item Name/Code where Status is Active
     const targetItemRaw = String(window.selectedPoExpenseItemName || '').trim();
     const targetItem = targetItemRaw.toLowerCase();
+    const targetItemCode = (window._poExpenseItemCodeByName && targetItem) ? (window._poExpenseItemCodeByName[targetItem] || '') : '';
     let gbpaExpenses = [];
     if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaExpenses && typeof NexusApi.indusGbpaExpenses.getAll === 'function') {
       try {
@@ -29062,6 +29048,7 @@ window.populateExpenseDescriptionOptions = async function(category, selectElemen
         const activeCust = (activeProj && (activeProj.customerName || activeProj.customer)) || '';
         const baseParams = { status: 'Active', page: 1, page_size: 500 };
         if (targetItemRaw) baseParams.item_name = targetItemRaw;
+        if (targetItemCode) baseParams.item_code = targetItemCode;
         if (activeCust) {
           const respCust = await NexusApi.indusGbpaExpenses.getAll({ ...baseParams, customer_name: activeCust });
           gbpaExpenses = (respCust && Array.isArray(respCust.items)) ? respCust.items : [];
@@ -29076,10 +29063,13 @@ window.populateExpenseDescriptionOptions = async function(category, selectElemen
     }
 
     const isActiveStatus = (st) => !String(st || 'Active').trim().toLowerCase().includes('in');
+    const targetCodeLow = targetItemCode.toLowerCase();
     const matched = gbpaExpenses.filter(e => {
       if (!isActiveStatus(e.status)) return false;
-      if (!targetItem) return true;
-      return String(e.item_name || e.itemName || '').trim().toLowerCase() === targetItem;
+      if (!targetItem && !targetCodeLow) return true;
+      const eName = String(e.item_name || e.itemName || '').trim().toLowerCase();
+      const eCode = String(e.item_code || e.itemCode || '').trim().toLowerCase();
+      return (targetItem && eName === targetItem) || (targetCodeLow && eCode === targetCodeLow);
     });
 
     const uniqueDescs = Array.from(new Set(
@@ -39098,32 +39088,30 @@ window.openPmMaterialsItemsModal = async function() {
   if (!poNo) poNo = '4500128934';
   if (!siteId) siteId = 'IN-123456';
 
-  let gbpaItems = [];
-  if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpa && typeof NexusApi.indusGbpa.getAll === 'function') {
+  let poGbpaItems = [];
+  if (poNo && typeof NexusApi !== 'undefined' && NexusApi.commercial && typeof NexusApi.commercial.getCurrentPoGbpaItems === 'function') {
     try {
-      const resp = await NexusApi.indusGbpa.getAll(activeCust ? { customer_name: activeCust, page: 1, page_size: 500 } : { page: 1, page_size: 500 });
-      gbpaItems = (resp && Array.isArray(resp.items)) ? resp.items : [];
-      if (gbpaItems.length === 0 && activeCust) {
-        const respAll = await NexusApi.indusGbpa.getAll({ page: 1, page_size: 500 });
-        gbpaItems = (respAll && Array.isArray(respAll.items)) ? respAll.items : [];
-      }
-      window._gbpaItemsForProjectMaterial = gbpaItems;
+      const resp = await NexusApi.commercial.getCurrentPoGbpaItems({
+        po_no: poNo,
+        toggle: 'materials',
+        customer_name: activeCust
+      });
+      poGbpaItems = (resp && Array.isArray(resp.data)) ? resp.data : [];
     } catch (e) {
-      console.warn('Failed to load GBPA items for Materials modal:', e);
+      console.warn('Failed to load current-PO GBPA items for Materials modal:', e);
     }
   }
 
-  const poTypeNorm = _getActivePmPoTypeNorm();
-  const gbpaNames = gbpaItems
-    .filter(item => {
-      const matEnabled = item.materials_enabled === true || String(item.materials_enabled).toLowerCase() === 'true';
-      if (!matEnabled) return false;
-      if (!poTypeNorm) return true;
-      const itemType = String(item.item_type || item.itemType || '').trim().toLowerCase();
-      return itemType === poTypeNorm;
-    })
-    .map(item => String(item.item_name || item.itemName || item.item_description || '').trim())
-    .filter(Boolean);
+  window._pmMaterialsItemCodeByName = window._pmMaterialsItemCodeByName || {};
+  const gbpaNames = [];
+  poGbpaItems.forEach(item => {
+    const nm = String(item.item_name || item.itemName || '').trim();
+    const cd = String(item.item_code || item.itemCode || '').trim();
+    if (nm) {
+      gbpaNames.push(nm);
+      if (cd) window._pmMaterialsItemCodeByName[nm.toLowerCase()] = cd;
+    }
+  });
 
   const key = `${poNo || ''}::${siteId || ''}`;
   const manuallyAdded = (window._pmMaterialsAddedItemNamesByKey && Array.isArray(window._pmMaterialsAddedItemNamesByKey[key]))
@@ -39218,18 +39206,23 @@ window.openPmMaterialEntryModal = async function(itemName) {
     }
   }
 
-  // Fetch Material Descriptions from GBPA -> Materials page for this Item Name
+  // Fetch Material Descriptions from GBPA -> Materials page for this Item Name/Code (Active only)
+  const targetLower = cleanItemName.toLowerCase();
+  const targetItemCode = (window._pmMaterialsItemCodeByName && targetLower) ? (window._pmMaterialsItemCodeByName[targetLower] || '') : '';
   let gbpaMaterials = [];
   if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaMaterials && typeof NexusApi.indusGbpaMaterials.getAll === 'function') {
     try {
       const activeProj = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
       const activeCust = (activeProj && (activeProj.customerName || activeProj.customer)) || '';
+      const baseParams = { status: 'Active', page: 1, page_size: 500 };
+      if (cleanItemName) baseParams.item_name = cleanItemName;
+      if (targetItemCode) baseParams.item_code = targetItemCode;
       if (activeCust) {
-        const respCust = await NexusApi.indusGbpaMaterials.getAll({ customer_name: activeCust, page: 1, page_size: 500 });
+        const respCust = await NexusApi.indusGbpaMaterials.getAll({ ...baseParams, customer_name: activeCust });
         gbpaMaterials = (respCust && Array.isArray(respCust.items)) ? respCust.items : [];
       }
       if (gbpaMaterials.length === 0) {
-        const respAll = await NexusApi.indusGbpaMaterials.getAll({ page: 1, page_size: 500 });
+        const respAll = await NexusApi.indusGbpaMaterials.getAll(baseParams);
         gbpaMaterials = (respAll && Array.isArray(respAll.items)) ? respAll.items : [];
       }
     } catch (e) {
@@ -39237,8 +39230,13 @@ window.openPmMaterialEntryModal = async function(itemName) {
     }
   }
 
-  const targetLower = cleanItemName.toLowerCase();
-  const matched = gbpaMaterials.filter(m => String(m.item_name || m.itemName || '').trim().toLowerCase() === targetLower);
+  const targetCodeLow = targetItemCode.toLowerCase();
+  const matched = gbpaMaterials.filter(m => {
+    if (String(m.status || 'Active').trim().toLowerCase().includes('in')) return false;
+    const mName = String(m.item_name || m.itemName || '').trim().toLowerCase();
+    const mCode = String(m.item_code || m.itemCode || '').trim().toLowerCase();
+    return (targetLower && mName === targetLower) || (targetCodeLow && mCode === targetCodeLow);
+  });
   const uniqueDescs = Array.from(new Set(
     matched.map(m => String(m.material_description || m.materialDescription || '').trim()).filter(Boolean)
   ));
@@ -39508,25 +39506,44 @@ window.openPmInfraViewEditModal = async function(rowId) {
   }
   if (editBtn) editBtn.title = 'Edit';
 
-  // Populate Infra Description dropdown from GBPA Infra page
+  // Populate Infra Description dropdown strictly from GBPA Infra page for this Item Name/Code (Active only)
   const descSel = document.getElementById('inpPmInfraViewDesc');
   if (descSel) {
+    const catRaw = String(row.category || '').trim();
+    const catLow = catRaw.toLowerCase();
+    const codeRaw = String(row.itemCode || row.item_code || '').trim();
+    const codeLow = codeRaw.toLowerCase();
     let gbpaInfras = [];
     if (window.NexusApi && window.NexusApi.indusGbpaInfra && typeof window.NexusApi.indusGbpaInfra.getAll === 'function') {
       try {
-        const resp = await window.NexusApi.indusGbpaInfra.getAll({ page: 1, page_size: 500 });
-        gbpaInfras = (resp && Array.isArray(resp.items)) ? resp.items : [];
+        const activeProj = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
+        const activeCust = (activeProj && (activeProj.customerName || activeProj.customer)) || '';
+        const baseParams = { status: 'Active', page: 1, page_size: 500 };
+        if (catRaw) baseParams.item_name = catRaw;
+        if (codeRaw) baseParams.item_code = codeRaw;
+        if (activeCust) {
+          const respCust = await window.NexusApi.indusGbpaInfra.getAll({ ...baseParams, customer_name: activeCust });
+          gbpaInfras = (respCust && Array.isArray(respCust.items)) ? respCust.items : [];
+        }
+        if (gbpaInfras.length === 0) {
+          const respAll = await window.NexusApi.indusGbpaInfra.getAll(baseParams);
+          gbpaInfras = (respAll && Array.isArray(respAll.items)) ? respAll.items : [];
+        }
       } catch (e) {
         console.warn('Failed to load GBPA Infra descriptions:', e);
       }
     }
-    const catLow = String(row.category || '').trim().toLowerCase();
-    const byCat = gbpaInfras.filter(it => String(it.item_name || it.itemName || it.infra_category || it.infraCategory || '').trim().toLowerCase() === catLow);
-    const source = byCat.length > 0 ? byCat : gbpaInfras;
-    const descs = Array.from(new Set(source.map(it => String(it.infra_description || it.infraDescription || '').trim()).filter(Boolean))).sort();
+    const matchedInfras = gbpaInfras.filter(it => {
+      if (String(it.status || 'Active').trim().toLowerCase().includes('in')) return false;
+      const iName = String(it.item_name || it.itemName || '').trim().toLowerCase();
+      const iCode = String(it.item_code || it.itemCode || '').trim().toLowerCase();
+      return (catLow && iName === catLow) || (codeLow && iCode === codeLow);
+    });
+    const descs = Array.from(new Set(matchedInfras.map(it => String(it.infra_description || it.infraDescription || '').trim()).filter(Boolean))).sort();
     const esc = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    descSel.innerHTML = '<option value="">Select Infra Description</option>' +
-      descs.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+    descSel.innerHTML = (descs.length > 0
+      ? '<option value="">Select Infra Description</option>' + descs.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')
+      : '<option value="">No infra descriptions found for this item</option>');
     if (row.infraDescription) {
       if (!descs.includes(row.infraDescription)) {
         const opt = document.createElement('option');
@@ -40052,65 +40069,109 @@ window.sendMailPmWorklist = function() {
   showToast(`Mail notification queued for ${selectedRows.length} selected site(s).`);
 };
 
-window.exportPmWorklistToCsv = function() {
-  const data = (filteredDataset && filteredDataset.length > 0) ? filteredDataset : (pmStatusDataStore || []);
-  const headers = isPmColumnsExpanded ? [
-    "Site Name", "Status", "Project ID", "Site ID", "Project Type", "Sub-Project Type", "STN", "SRN", "CAM", "Materials", "Support Required", "Pending With", "Remarks", "Ageing"
-  ] : [
-    "Site Name", "Status", "Project ID", "Site ID", "Project Type", "Sub-Project Type", "STN", "SRN", "CAM", "Materials", "Ageing"
+window.exportPmWorklistToCsv = async function() {
+  const activeView = String(currentWorklistView || '').trim().toUpperCase();
+  const baseData = (Array.isArray(filteredDataset) && filteredDataset.length > 0)
+    ? filteredDataset
+    : (Array.isArray(pmStatusDataStore)
+      ? pmStatusDataStore.filter(r => !activeView || ['YTS', 'WIP', 'HOLD', 'NR'].includes(activeView) ? String(r.status || r.projectStatus || '').trim().toUpperCase() === activeView : true)
+      : []);
+
+  const headers = [
+    "Site Name",
+    "PO No",
+    "Project ID",
+    "Site ID",
+    "Project Type",
+    "STN",
+    "SRN",
+    "CAM",
+    "Materials",
+    "Project Status",
+    "Support Required",
+    "Pending With",
+    "Remarks",
+    "Ageing"
   ];
 
+  const exportRows = baseData.map(r => ({
+    siteName: r.siteName || r.site_name || '',
+    poNo: r.poNo || r.po_no || '',
+    projectId: r.projectId || r.project_id || '',
+    siteId: r.siteId || r.site_id || '',
+    projectType: r.projectType || r.project_type || '',
+    stn: r.stn || '',
+    srn: r.srn || '',
+    cam: r.cam || '',
+    materials: r.materials || '',
+    projectStatus: r.projectStatus || r.project_status || r.status || activeView || '',
+    supportRequired: r.supportRequired || r.support_required || '',
+    pendingWith: r.pendingWith || r.pending_with || '',
+    remarks: r.remarks || '',
+    ageing: r.ageing || ''
+  }));
+
+  const statusName = (currentWorklistView || 'PM_Worklist').toUpperCase();
+  const dateStamp = new Date().toISOString().slice(0, 10);
+
+  // Generate native Excel (.xlsx) via backend openpyxl endpoint
+  try {
+    const apiBase = (window.NexusApi && window.NexusApi.baseUrl) ? window.NexusApi.baseUrl : '/api/v1';
+    const res = await fetch(`${apiBase}/commercial/projects/export-pm-excel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status_name: statusName, rows: exportRows })
+    });
+    if (res && res.ok) {
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.setAttribute('href', url);
+      link.setAttribute('download', `${statusName}_Export_${dateStamp}.xlsx`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`${statusName} Excel exported successfully.`);
+      return;
+    }
+  } catch (err) {
+    console.warn('Excel export endpoint unavailable, falling back to CSV:', err);
+  }
+
+  // Fallback CSV export with the exact same 14 columns
   const escapeCsv = (str) => {
     if (str === null || str === undefined) return '""';
     const s = String(str).replace(/"/g, '""');
     return `"${s}"`;
   };
+  const csvRows = exportRows.map(r => [
+    escapeCsv(r.siteName),
+    escapeCsv(r.poNo),
+    escapeCsv(r.projectId),
+    escapeCsv(r.siteId),
+    escapeCsv(r.projectType),
+    escapeCsv(r.stn),
+    escapeCsv(r.srn),
+    escapeCsv(r.cam),
+    escapeCsv(r.materials),
+    escapeCsv(r.projectStatus),
+    escapeCsv(r.supportRequired),
+    escapeCsv(r.pendingWith),
+    escapeCsv(r.remarks),
+    escapeCsv(r.ageing)
+  ].join(','));
 
-  const rows = data.map(r => {
-    if (isPmColumnsExpanded) {
-      return [
-        escapeCsv(r.siteName),
-        escapeCsv(r.status),
-        escapeCsv(r.projectId),
-        escapeCsv(r.siteId),
-        escapeCsv(r.projectType),
-        escapeCsv(r.subProjectType),
-        escapeCsv(r.stn),
-        escapeCsv(r.srn),
-        escapeCsv(r.cam),
-        escapeCsv(r.materials),
-        escapeCsv(r.supportRequired),
-        escapeCsv(r.pendingWith),
-        escapeCsv(r.remarks),
-        escapeCsv(r.ageing)
-      ].join(',');
-    } else {
-      return [
-        escapeCsv(r.siteName),
-        escapeCsv(r.status),
-        escapeCsv(r.projectId),
-        escapeCsv(r.siteId),
-        escapeCsv(r.projectType),
-        escapeCsv(r.subProjectType),
-        escapeCsv(r.stn),
-        escapeCsv(r.srn),
-        escapeCsv(r.cam),
-        escapeCsv(r.materials),
-        escapeCsv(r.ageing)
-      ].join(',');
-    }
-  });
-
-  const csvContent = "\uFEFF" + [headers.join(','), ...rows].join('\r\n');
+  const csvContent = "\uFEFF" + [headers.join(','), ...csvRows].join('\r\n');
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.setAttribute('href', url);
-  const statusName = (currentWorklistView || 'PM_Worklist').toUpperCase();
-  link.setAttribute('download', `${statusName}_Export_${new Date().toISOString().slice(0,10)}.csv`);
+  link.setAttribute('download', `${statusName}_Export_${dateStamp}.csv`);
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
   showToast(`${statusName} CSV exported successfully.`);
 };
 
@@ -59784,16 +59845,70 @@ function _populateSelectUnique(selectEl, values, placeholder, selectedVal) {
   }
 }
 
+function handleGbpaMaterialDescriptionChange(selectedDesc = '') {
+  const products = (typeof masterProductsData !== 'undefined' && Array.isArray(masterProductsData)) ? masterProductsData : (window.masterProductsData || []);
+  const normDesc = String(selectedDesc || '').trim().toLowerCase();
+  const makeEl = document.getElementById('inpMaterialMake');
+  if (!makeEl) return;
+  if (!normDesc) {
+    makeEl.value = '';
+    return;
+  }
+  const normHead = String(document.getElementById('inpMaterialHead')?.value || '').trim().toLowerCase();
+  const normCat = String(document.getElementById('inpMaterialCategory')?.value || '').trim().toLowerCase();
+  let matched = products.find(p =>
+    String(p.product_name || p.productName || '').trim().toLowerCase() === normDesc &&
+    (!normHead || String(p.material_head || p.productHead || p.product_head || '').trim().toLowerCase() === normHead) &&
+    (!normCat || String(p.material_category || p.productCategory || p.product_category || '').trim().toLowerCase() === normCat)
+  );
+  if (!matched) {
+    matched = products.find(p => String(p.product_name || p.productName || '').trim().toLowerCase() === normDesc);
+  }
+  if (matched) {
+    makeEl.value = String(matched.ucf || matched.make || '').trim();
+  }
+}
+window.handleGbpaMaterialDescriptionChange = handleGbpaMaterialDescriptionChange;
+
 function handleGbpaMaterialCategoryChange(selectedCat = '', selectedDesc = '') {
   const products = (typeof masterProductsData !== 'undefined' && Array.isArray(masterProductsData)) ? masterProductsData : (window.masterProductsData || []);
+  const normHead = String(document.getElementById('inpMaterialHead')?.value || '').trim().toLowerCase();
   const normCat = String(selectedCat || '').trim().toLowerCase();
   const matchingProducts = normCat
-    ? products.filter(p => String(p.material_category || p.productCategory || p.product_category || '').trim().toLowerCase() === normCat)
+    ? products.filter(p => {
+        const pCat = String(p.material_category || p.productCategory || p.product_category || '').trim().toLowerCase();
+        if (pCat !== normCat) return false;
+        if (!normHead) return true;
+        const pHead = String(p.material_head || p.productHead || p.product_head || '').trim().toLowerCase();
+        return pHead === normHead;
+      })
     : [];
   const prodNames = matchingProducts.map(p => p.product_name || p.productName);
-  _populateSelectUnique(document.getElementById('inpMaterialDescription'), prodNames, 'Select Material Description', selectedDesc);
+  const descEl = document.getElementById('inpMaterialDescription');
+  _populateSelectUnique(descEl, prodNames, 'Select Material Description', selectedDesc);
+  const effectiveDesc = selectedDesc || (descEl ? descEl.value : '');
+  if (effectiveDesc) {
+    handleGbpaMaterialDescriptionChange(effectiveDesc);
+  } else if (!selectedDesc) {
+    const makeEl = document.getElementById('inpMaterialMake');
+    if (makeEl) makeEl.value = '';
+  }
 }
 window.handleGbpaMaterialCategoryChange = handleGbpaMaterialCategoryChange;
+
+function handleGbpaMaterialHeadChange(selectedHead = '', selectedCat = '', selectedDesc = '') {
+  const products = (typeof masterProductsData !== 'undefined' && Array.isArray(masterProductsData)) ? masterProductsData : (window.masterProductsData || []);
+  const normHead = String(selectedHead || '').trim().toLowerCase();
+  const matchingProducts = normHead
+    ? products.filter(p => String(p.material_head || p.productHead || p.product_head || '').trim().toLowerCase() === normHead)
+    : [];
+  const cats = matchingProducts.map(p => p.material_category || p.productCategory || p.product_category);
+  const catEl = document.getElementById('inpMaterialCategory');
+  _populateSelectUnique(catEl, cats, 'Select Material Category', selectedCat);
+  const effectiveCat = selectedCat || (catEl ? catEl.value : '');
+  handleGbpaMaterialCategoryChange(effectiveCat, selectedDesc);
+}
+window.handleGbpaMaterialHeadChange = handleGbpaMaterialHeadChange;
 
 async function populateGbpaMaterialDropdowns(selectedHead = '', selectedCat = '', selectedDesc = '') {
   let products = (typeof masterProductsData !== 'undefined' && Array.isArray(masterProductsData)) ? masterProductsData : (window.masterProductsData || []);
@@ -59806,11 +59921,10 @@ async function populateGbpaMaterialDropdowns(selectedHead = '', selectedCat = ''
     } catch (e) { console.warn('Failed to load master products for GBPA Material dropdowns:', e); }
   }
   const heads = products.map(p => p.material_head || p.productHead || p.product_head);
-  const cats = products.map(p => p.material_category || p.productCategory || p.product_category);
-  _populateSelectUnique(document.getElementById('inpMaterialHead'), heads, 'Select Material Head', selectedHead);
-  _populateSelectUnique(document.getElementById('inpMaterialCategory'), cats, 'Select Material Category', selectedCat);
-  const effectiveCat = selectedCat || (document.getElementById('inpMaterialCategory')?.value || '');
-  handleGbpaMaterialCategoryChange(effectiveCat, selectedDesc);
+  const headEl = document.getElementById('inpMaterialHead');
+  _populateSelectUnique(headEl, heads, 'Select Material Head', selectedHead);
+  const effectiveHead = selectedHead || (headEl ? headEl.value : '');
+  handleGbpaMaterialHeadChange(effectiveHead, selectedCat, selectedDesc);
 }
 window.populateGbpaMaterialDropdowns = populateGbpaMaterialDropdowns;
 

@@ -579,6 +579,205 @@ def get_other_po_gbpa_items(
     return {"success": True, "count": len(data), "po_type": po_type_norm, "data": data}
 
 
+@router.get("/projects/current-po-gbpa-items", summary="Get GBPA items present in the active PO matched by item_code, toggle, and Active status")
+def get_current_po_gbpa_items(
+    po_no: str = Query(..., description="Active PO Number"),
+    toggle: str = Query("expenses", description="GBPA toggle filter: expenses, materials, or infra"),
+    customer_name: Optional[str] = Query(None, description="Customer name filter"),
+    project_db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
+    _auth: AuthenticatedUser = Depends(get_current_user)
+):
+    """
+    Returns distinct Active GBPA items whose item_code appears in the active PO (telecom_indus_po),
+    filtered by the requested GBPA toggle (expenses_enabled / materials_enabled / infra_enabled)
+    and status = Active.
+    """
+    from sqlalchemy import func
+    from app.models.commercial_project import TelecomIndusPo
+    from app.models.indus_gbpa import IndusCustomerGbpa
+
+    clean_po = str(po_no or "").strip()
+    if not clean_po:
+        return {"success": True, "count": 0, "data": []}
+
+    po_rows = (
+        project_db.query(TelecomIndusPo.item_code)
+        .filter(
+            TelecomIndusPo.po_no == clean_po,
+            TelecomIndusPo.item_code.isnot(None),
+            func.trim(TelecomIndusPo.item_code) != ""
+        )
+        .order_by(TelecomIndusPo.project_po_line_item_id.asc())
+        .all()
+    )
+    ordered_codes = []
+    seen_codes = set()
+    for (c,) in po_rows:
+        low = str(c).strip().lower()
+        if low and low not in seen_codes:
+            seen_codes.add(low)
+            ordered_codes.append(low)
+
+    if not ordered_codes:
+        return {"success": True, "count": 0, "data": []}
+
+    toggle_clean = str(toggle or "expenses").strip().lower()
+
+    def _run_gbpa_query(use_customer: bool):
+        q = master_db.query(IndusCustomerGbpa).filter(
+            IndusCustomerGbpa.item_code.isnot(None),
+            func.lower(func.trim(IndusCustomerGbpa.item_code)).in_(ordered_codes),
+            ~func.lower(func.coalesce(IndusCustomerGbpa.status, "Active")).like("%in%")
+        )
+        if use_customer and customer_name and str(customer_name).strip():
+            q = q.filter(func.lower(func.trim(IndusCustomerGbpa.customer_name)) == str(customer_name).strip().lower())
+        if toggle_clean == "materials":
+            q = q.filter(IndusCustomerGbpa.materials_enabled.is_(True))
+        elif toggle_clean == "infra":
+            q = q.filter(IndusCustomerGbpa.infra_enabled.is_(True))
+        else:
+            q = q.filter(IndusCustomerGbpa.expenses_enabled.is_(True))
+        return q.all()
+
+    gbpa_rows = _run_gbpa_query(use_customer=True)
+    if not gbpa_rows and customer_name and str(customer_name).strip():
+        gbpa_rows = _run_gbpa_query(use_customer=False)
+
+    gbpa_by_code = {}
+    for g in gbpa_rows:
+        c_low = str(g.item_code or "").strip().lower()
+        if c_low and c_low not in gbpa_by_code:
+            gbpa_by_code[c_low] = g
+
+    seen_names = set()
+    data = []
+    for c_low in ordered_codes:
+        g = gbpa_by_code.get(c_low)
+        if not g:
+            continue
+        name = str(g.item_name or "").strip()
+        if not name or name.lower() in seen_names:
+            continue
+        seen_names.add(name.lower())
+        data.append({
+            "item_id": g.item_id,
+            "item_code": g.item_code or "",
+            "item_name": name,
+            "item_type": g.item_type or "",
+            "uom": g.uom or "",
+            "rate": float(g.rate) if g.rate is not None else 0.0
+        })
+
+    return {"success": True, "count": len(data), "data": data}
+
+
+@router.post("/projects/export-pm-excel", summary="Export YTS/WIP/HOLD/NR worklist rows to Excel (.xlsx)")
+def export_pm_worklist_excel(
+    payload: dict,
+    project_db: Session = Depends(get_project_db),
+    _auth: AuthenticatedUser = Depends(get_current_user)
+):
+    """
+    Generates an Excel (.xlsx) export for YTS/WIP/HOLD/NR pages with the exact 14 requested columns:
+    Site Name, PO No, Project ID, Site ID, Project Type, STN, SRN, CAM, Materials,
+    Project Status, Support Required, Pending With, Remarks, Ageing.
+    """
+    import io
+    import re
+    from datetime import date
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+
+    headers = [
+        "Site Name",
+        "PO No",
+        "Project ID",
+        "Site ID",
+        "Project Type",
+        "STN",
+        "SRN",
+        "CAM",
+        "Materials",
+        "Project Status",
+        "Support Required",
+        "Pending With",
+        "Remarks",
+        "Ageing",
+    ]
+
+    status_name = str((payload or {}).get("status_name") or "PM_Worklist").strip()
+    safe_status = re.sub(r"[^A-Za-z0-9_-]+", "_", status_name).strip("_") or "PM_Worklist"
+    rows = (payload or {}).get("rows")
+    if not isinstance(rows, list):
+        rows = []
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = safe_status[:31]
+
+    header_fill = PatternFill(start_color="8C9399", end_color="8C9399", fill_type="solid")
+    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    cell_font = Font(name="Calibri", size=10, color="1E293B")
+    thin_side = Side(style="thin", color="CBD5E1")
+    border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+
+    ws.append(headers)
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = border
+    ws.row_dimensions[1].height = 24
+
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        row_vals = [
+            str(r.get("siteName") or r.get("site_name") or ""),
+            str(r.get("poNo") or r.get("po_no") or ""),
+            str(r.get("projectId") or r.get("project_id") or ""),
+            str(r.get("siteId") or r.get("site_id") or ""),
+            str(r.get("projectType") or r.get("project_type") or ""),
+            str(r.get("stn") or ""),
+            str(r.get("srn") or ""),
+            str(r.get("cam") or ""),
+            str(r.get("materials") or ""),
+            str(r.get("projectStatus") or r.get("project_status") or r.get("status") or ""),
+            str(r.get("supportRequired") or r.get("support_required") or ""),
+            str(r.get("pendingWith") or r.get("pending_with") or ""),
+            str(r.get("remarks") or ""),
+            str(r.get("ageing") or ""),
+        ]
+        ws.append(row_vals)
+        cur_row = ws.max_row
+        for col_idx in range(1, len(headers) + 1):
+            c = ws.cell(row=cur_row, column=col_idx)
+            c.font = cell_font
+            c.border = border
+            c.alignment = Alignment(horizontal="left", vertical="center")
+
+    for col_idx, h in enumerate(headers, start=1):
+        col_letter = openpyxl.utils.get_column_letter(col_idx)
+        max_len = len(h)
+        for row_idx in range(2, ws.max_row + 1):
+            val = ws.cell(row=row_idx, column=col_idx).value
+            if val is not None:
+                max_len = max(max_len, len(str(val)))
+        ws.column_dimensions[col_letter].width = min(max(max_len + 4, 12), 45)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    filename = f"{safe_status}_Export_{date.today().isoformat()}.xlsx"
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.post("/projects/expenses", summary="Create or Save Project Expense")
 def create_project_expense(
     payload: dict,

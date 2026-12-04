@@ -25,7 +25,7 @@
     if (typeof NexusApi === 'undefined' || !NexusApi.indusProjects) return [];
     try {
       const resp = await NexusApi.indusProjects.getAll({
-        company_name: 'Indus Tower Ltd',
+        customer_name: getActiveGbpaCustomerName(),
         page: 1,
         page_size: 500
       });
@@ -69,11 +69,25 @@
   }
   window.getActiveGbpaCustomerName = getActiveGbpaCustomerName;
   
+  function getActiveGbpaItemFilter() {
+    const rawName = (typeof selectedProductName !== 'undefined' && selectedProductName && selectedProductName !== 'Product Name')
+      ? String(selectedProductName).trim()
+      : '';
+    const rawCode = (rawName && typeof window.getActiveGbpaItemCode === 'function')
+      ? String(window.getActiveGbpaItemCode(rawName) || '').trim()
+      : '';
+    const filter = {};
+    if (rawName) filter.item_name = rawName;
+    if (rawCode) filter.item_code = rawCode;
+    return filter;
+  }
+
   async function fetchGbpaMaterials(renderAfter = true) {
     try {
       if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaMaterials) {
         const resp = await NexusApi.indusGbpaMaterials.getAll({
           customer_name: getActiveGbpaCustomerName(),
+          ...getActiveGbpaItemFilter(),
           page: 1,
           page_size: 500
         });
@@ -108,6 +122,7 @@
       if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaExpenses) {
         const resp = await NexusApi.indusGbpaExpenses.getAll({
           customer_name: getActiveGbpaCustomerName(),
+          ...getActiveGbpaItemFilter(),
           page: 1,
           page_size: 500
         });
@@ -142,6 +157,7 @@
       if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaInfra) {
         const resp = await NexusApi.indusGbpaInfra.getAll({
           customer_name: getActiveGbpaCustomerName(),
+          ...getActiveGbpaItemFilter(),
           page: 1,
           page_size: 500
         });
@@ -272,7 +288,7 @@
   async function fetchIndusEsh(renderAfter = true) {
     try {
       if (typeof NexusApi !== 'undefined' && NexusApi.indusEsh) {
-        const resp = await NexusApi.indusEsh.getAll({ company_name: 'Indus Tower Ltd', page: 1, page_size: 500 });
+        const resp = await NexusApi.indusEsh.getAll({ company_name: getActiveGbpaCustomerName(), page: 1, page_size: 500 });
         indusEshData = (resp && resp.items) ? resp.items : [];
       }
       if (currentIndusSubpage === 'esh') {
@@ -317,6 +333,14 @@
     })() || 'Indus Towers Ltd';
     currentModule = 'indus_towers';
     currentIndusSubpage = 'site';
+    indusSiteData = [];
+    indusProductsData = [];
+    indusInfraData = [];
+    indusProjectsData = [];
+    indusEshData = [];
+    indusProductMaterialsData = [];
+    indusProductExpensesData = [];
+    indusProductInfraData = [];
     activeColumnFilters = {};
     updateURL();
     renderApp();
@@ -325,11 +349,12 @@
   }
   
   function loadIndusDataset() {
+    const activeCust = getActiveGbpaCustomerName();
     if (currentIndusSubpage === 'site') {
       currentDataset = [...indusSiteData];
       // Trigger async refresh if indusSiteData is empty or needs refresh
       if (typeof NexusApi !== 'undefined' && NexusApi.indusSites) {
-        NexusApi.indusSites.getAll({ page: 1, page_size: 500 }).then(resp => {
+        NexusApi.indusSites.getAll({ customer_name: activeCust, page: 1, page_size: 500 }).then(resp => {
           if (resp && resp.items) {
             indusSiteData = resp.items;
             if (currentIndusSubpage === 'site') {
@@ -344,7 +369,7 @@
     } else if (currentIndusSubpage === 'products') {
       currentDataset = [...indusProductsData];
       if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpa) {
-        NexusApi.indusGbpa.getAll({ page: 1, page_size: 500 }).then(resp => {
+        NexusApi.indusGbpa.getAll({ customer_name: activeCust, page: 1, page_size: 500 }).then(resp => {
           if (resp && resp.items) {
             indusProductsData = resp.items.map(item => {
               const isNsActive = Boolean(item.non_standard === true || item.nonStandard === true || String(item.non_standard).toLowerCase() === 'true' || String(item.non_standard).toLowerCase() === 'active');
@@ -366,7 +391,7 @@
     } else if (currentIndusSubpage === 'infra') {
       currentDataset = [...indusInfraData];
       if (typeof NexusApi !== 'undefined' && NexusApi.indusInfra) {
-        NexusApi.indusInfra.getAll({ customer_name: 'Indus Tower Ltd', page: 1, page_size: 500 }).then(resp => {
+        NexusApi.indusInfra.getAll({ customer_name: activeCust, page: 1, page_size: 500 }).then(resp => {
           if (resp && resp.items) {
             indusInfraData = resp.items;
             if (currentIndusSubpage === 'infra') {
@@ -386,7 +411,7 @@
     } else if (currentIndusSubpage === 'esh') {
       currentDataset = [...indusEshData];
       if (typeof NexusApi !== 'undefined' && NexusApi.indusEsh) {
-        NexusApi.indusEsh.getAll({ company_name: 'Indus Tower Ltd', page: 1, page_size: 500 }).then(resp => {
+        NexusApi.indusEsh.getAll({ company_name: activeCust, page: 1, page_size: 500 }).then(resp => {
           if (resp && resp.items) {
             indusEshData = resp.items;
             if (currentIndusSubpage === 'esh') {
@@ -405,10 +430,11 @@
         currentDataset = [...indusProjectSurveyData];
       }
     } else if (currentIndusSubpage === 'product_details') {
+      const itemFilter = getActiveGbpaItemFilter();
       if (currentIndusProductSubpage === 'materials') {
         currentDataset = [...indusProductMaterialsData];
         if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaMaterials) {
-          NexusApi.indusGbpaMaterials.getAll({ customer_name: getActiveGbpaCustomerName(), page: 1, page_size: 500 }).then(resp => {
+          NexusApi.indusGbpaMaterials.getAll({ customer_name: activeCust, ...itemFilter, page: 1, page_size: 500 }).then(resp => {
             if (resp && resp.items) {
               indusProductMaterialsData = resp.items;
               if (currentIndusSubpage === 'product_details' && currentIndusProductSubpage === 'materials') {
@@ -421,7 +447,7 @@
       } else if (currentIndusProductSubpage === 'expenses') {
         currentDataset = [...indusProductExpensesData];
         if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaExpenses) {
-          NexusApi.indusGbpaExpenses.getAll({ customer_name: getActiveGbpaCustomerName(), page: 1, page_size: 500 }).then(resp => {
+          NexusApi.indusGbpaExpenses.getAll({ customer_name: activeCust, ...itemFilter, page: 1, page_size: 500 }).then(resp => {
             if (resp && resp.items) {
               indusProductExpensesData = resp.items;
               if (currentIndusSubpage === 'product_details' && currentIndusProductSubpage === 'expenses') {
@@ -434,7 +460,7 @@
       } else if (currentIndusProductSubpage === 'infra') {
         currentDataset = [...indusProductInfraData];
         if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaInfra) {
-          NexusApi.indusGbpaInfra.getAll({ customer_name: getActiveGbpaCustomerName(), page: 1, page_size: 500 }).then(resp => {
+          NexusApi.indusGbpaInfra.getAll({ customer_name: activeCust, ...itemFilter, page: 1, page_size: 500 }).then(resp => {
             if (resp && resp.items) {
               indusProductInfraData = resp.items;
               if (currentIndusSubpage === 'product_details' && currentIndusProductSubpage === 'infra') {
@@ -503,9 +529,10 @@
             return;
           }
   
+          const activeCustName = getActiveGbpaCustomerName();
           const payload = {
-            company_name: 'Indus Tower Ltd',
-            customer_name: 'Indus Tower Ltd',
+            company_name: activeCustName,
+            customer_name: activeCustName,
             project_type: projectType,
             sub_project_type: subProjectType,
             upgradation_type: upgradationType,
@@ -946,7 +973,7 @@
   
           const payload = {
             company_name: 'Nexus',
-            customer_name: 'Indus Tower Ltd',
+            customer_name: getActiveGbpaCustomerName(),
             item_code: itemCode,
             item_name: productName,
             item_description: productDescription,
@@ -1020,6 +1047,7 @@
         }
   
         const payload = {
+          customer_name: getActiveGbpaCustomerName(),
           site_code: siteCodeVal,
           site_name: siteNameVal,
           wh_id: whIdVal || null,

@@ -714,6 +714,10 @@ function openIndusProductDetails(productName, custName) {
   currentModule = 'indus_towers';
   currentIndusSubpage = 'product_details';
   selectedProductName = productName || 'Product Name';
+  window.selectedProductName = selectedProductName;
+  indusProductMaterialsData = [];
+  indusProductExpensesData = [];
+  indusProductInfraData = [];
   const flags = getActiveGbpaProductFlags();
   const enabledTabs = [];
   if (flags.materials) enabledTabs.push('materials');
@@ -728,6 +732,20 @@ function openIndusProductDetails(productName, custName) {
   if (flags.infra && typeof fetchGbpaInfra === 'function') fetchGbpaInfra(currentIndusProductSubpage === 'infra');
   showToast(`Opened Product Details for ${selectedProductName}`);
 }
+window.openIndusProductDetails = openIndusProductDetails;
+
+function openIndusProductDetailsById(itemId) {
+  const list = (typeof indusProductsData !== 'undefined' && Array.isArray(indusProductsData)) ? indusProductsData : [];
+  const row = list.find(p => String(p.item_id || p.id || '') === String(itemId));
+  if (!row) {
+    showToast('GBPA item not found.');
+    return;
+  }
+  const prodName = row.item_name || row.itemName || row.productName || 'Product Name';
+  const custName = row.customer_name || row.customerName || window.currentCustomerName || 'Indus Tower Ltd';
+  openIndusProductDetails(prodName, custName);
+}
+window.openIndusProductDetailsById = openIndusProductDetailsById;
 
 // Worklist -> PO Dataset (Empty by default; populated from Purchase PO Approval Pending)
 let poData = [];
@@ -981,6 +999,7 @@ window.loadProjectInfraFromApi = async function() {
     const gbpaNames = gbpaItems
       .filter(it => {
         if (!isInfraEnabled(it)) return false;
+        if (String(it.status || 'Active').trim().toLowerCase().includes('in')) return false;
         if (!poTypeNorm) return true;
         const itemType = String(it.item_type || it.itemType || '').trim().toLowerCase();
         return itemType === poTypeNorm;
@@ -21309,36 +21328,38 @@ window.closeExpenseDetailsModal = function() {
   if (modal) {
     modal.classList.remove('card-dimmed-blurred');
     modal.classList.remove('wide-expense-mode');
+    modal.style.removeProperty('filter');
+    modal.style.removeProperty('pointer-events');
     modal.style.setProperty('width', '820px', 'important');
     modal.style.display = 'none';
   }
   const cardsRow = document.querySelector('.side-form-cards-row');
   if (cardsRow) cardsRow.classList.remove('has-dimmed-card');
 
-  const inlineContainer = document.getElementById('expenseDetailsInlineTableContainer');
-  if (inlineContainer) inlineContainer.style.display = 'none';
+  const expBackdrop = document.getElementById('wmPaymentExpensesBackdrop');
+  if (expBackdrop) expBackdrop.style.display = 'none';
 
-  const addItemModal = document.getElementById('pmAddItemNameModal');
-  if (addItemModal) addItemModal.style.display = 'none';
+  [
+    'expenseDetailsInlineTableContainer',
+    'pmAddItemNameModal',
+    'pmAddExpenseTableModal',
+    'pmAddExpenseEntryModal',
+    'pmEditExpenseModal',
+    'pmTransferDetailsModal',
+    'wmPaymentExpensesModal',
+    'pmPoExpenseItemsModal'
+  ].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+  });
 
-  const addExpTableModal = document.getElementById('pmAddExpenseTableModal');
-  if (addExpTableModal) addExpTableModal.style.display = 'none';
-
-  const addExpEntryModal = document.getElementById('pmAddExpenseEntryModal');
-  if (addExpEntryModal) addExpEntryModal.style.display = 'none';
-
-  const editExpModal = document.getElementById('pmEditExpenseModal');
-  if (editExpModal) editExpModal.style.display = 'none';
-
-  const transferModal = document.getElementById('pmTransferDetailsModal');
-  if (transferModal) transferModal.style.display = 'none';
+  window.pmExpenseSourceModalOpen = false;
+  window._wmExpenseOpenedFromPoExpense = false;
 
   const overlay = document.getElementById('sideFormOverlay');
   if (overlay) {
-    const visibleCards = overlay.querySelectorAll('.side-form-card:not([style*="display: none"]), .side-contact-popup:not([style*="display: none"])');
-    if (visibleCards.length === 0) {
-      overlay.style.display = 'none';
-    }
+    overlay.classList.remove('active');
+    overlay.style.display = 'none';
   }
 };
 
@@ -22431,22 +22452,25 @@ window.openAddItemNameModal = async function() {
     const dropdown = document.getElementById('dropdownAddExpenseItemName');
     if (dropdown) dropdown.style.display = 'none';
 
-    // Load GBPA items for Capex/Opex filtering based on the active project's PO Type
+    // Load GBPA items present in OTHER PO numbers where Expense toggle is enabled & matching PO Type (Capex/Opex)
     const activeProject = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
     const activeCust = (activeProject && (activeProject.customerName || activeProject.customer)) || '';
+    const ids = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
+    const activePoNo = ids.poNo || (activeProject && (activeProject.poNo || activeProject.po_no)) || '';
+    const poTypeNorm = (typeof _getActivePmPoTypeNorm === 'function') ? _getActivePmPoTypeNorm() : '';
 
     window._gbpaItemsForProjectExpenseLineItem = [];
-    if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpa && typeof NexusApi.indusGbpa.getAll === 'function') {
+    if (typeof NexusApi !== 'undefined' && NexusApi.commercial && typeof NexusApi.commercial.getOtherPoGbpaItems === 'function') {
       try {
-        const gbpaResp = await NexusApi.indusGbpa.getAll(activeCust ? { customer_name: activeCust, page: 1, page_size: 500 } : { page: 1, page_size: 500 });
-        let gbpaItems = (gbpaResp && Array.isArray(gbpaResp.items)) ? gbpaResp.items : [];
-        if (gbpaItems.length === 0 && activeCust) {
-          const gbpaAll = await NexusApi.indusGbpa.getAll({ page: 1, page_size: 500 });
-          gbpaItems = (gbpaAll && Array.isArray(gbpaAll.items)) ? gbpaAll.items : [];
-        }
-        window._gbpaItemsForProjectExpenseLineItem = gbpaItems;
+        const res = await NexusApi.commercial.getOtherPoGbpaItems({
+          po_no: activePoNo,
+          po_type: poTypeNorm,
+          toggle: 'expenses',
+          customer_name: activeCust
+        });
+        window._gbpaItemsForProjectExpenseLineItem = (res && Array.isArray(res.data)) ? res.data : [];
       } catch (e) {
-        console.warn('Failed to load GBPA items for Add Line Item autocomplete:', e);
+        console.warn('Failed to load other-PO GBPA items for Add Line Item autocomplete:', e);
       }
     }
   } else {
@@ -22511,15 +22535,15 @@ window.handleExpenseItemNameInput = function(val, forceOpen = false) {
     ? 'opex'
     : (String(poTypeRaw).toLowerCase().includes('capex') ? 'capex' : '');
 
-  // List GBPA items matching the active PO's type (Capex -> Capex items, Opex -> Opex items)
-  const gbpaList = Array.isArray(window._gbpaItemsForProjectExpenseLineItem) && window._gbpaItemsForProjectExpenseLineItem.length > 0
+  // List other-PO GBPA items (already filtered server-side by different PO, expenses_enabled, and Capex/Opex)
+  const gbpaList = Array.isArray(window._gbpaItemsForProjectExpenseLineItem)
     ? window._gbpaItemsForProjectExpenseLineItem
-    : (typeof indusProductsData !== 'undefined' && Array.isArray(indusProductsData) ? indusProductsData : []);
+    : [];
 
   const filteredGbpa = poTypeNorm
     ? gbpaList.filter(it => {
         const t = String(it.item_type || it.itemType || it.productType || '').trim().toLowerCase();
-        return t === poTypeNorm || t.includes(poTypeNorm);
+        return !t || t === poTypeNorm || t.includes(poTypeNorm);
       })
     : gbpaList;
 
@@ -23488,6 +23512,12 @@ function renderProjectsTableHead() {
             <button type="button" class="filter-funnel-btn ${activeColumnFilters['category'] ? 'has-active-filter' : ''}" data-filter-col="category" title="Filter Category">&#9660;</button>
           </div>
         </th>
+        <th style="width: 35ch; min-width: 35ch; max-width: 35ch; text-align: left !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding-left: 12px;">
+          <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: flex-start; gap: 6px;">
+            <span>Infra Description</span>
+            <button type="button" class="filter-funnel-btn ${activeColumnFilters['infraDescription'] ? 'has-active-filter' : ''}" data-filter-col="infraDescription" title="Filter Infra Description">&#9660;</button>
+          </div>
+        </th>
         <th style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
           <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: center; gap: 6px;">
             <span>Doc Type</span>
@@ -23499,12 +23529,6 @@ function renderProjectsTableHead() {
         </th>
         <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
           <span>BOQ Date</span>
-        </th>
-        <th style="width: 35ch; min-width: 35ch; max-width: 35ch; text-align: left !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding-left: 12px;">
-          <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: flex-start; gap: 6px;">
-            <span>Infra Description</span>
-            <button type="button" class="filter-funnel-btn ${activeColumnFilters['infraDescription'] ? 'has-active-filter' : ''}" data-filter-col="infraDescription" title="Filter Infra Description">&#9660;</button>
-          </div>
         </th>
         <th style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
           <span>Qty</span>
@@ -29024,23 +29048,26 @@ window.populateExpenseDescriptionOptions = async function(category, selectElemen
       'Lodging & Accommodation Charges',
       'Labour Cost',
       'Travelling Expenses',
-      'Staff Welfare Expenses'
+      'Food Expenses'
     ];
     selectElement.innerHTML = operationalOptions.map(opt => `<option value="${opt}">${opt}</option>`).join('');
   } else if (cat.includes('po expense') || cat.includes('po_expense')) {
-    // Populate Expense Description options from GBPA Expense page for the clicked Item Name
-    const targetItem = String(window.selectedPoExpenseItemName || '').trim().toLowerCase();
+    // Populate Expense Description options from GBPA Expense page for the clicked Item Name where Status is Active
+    const targetItemRaw = String(window.selectedPoExpenseItemName || '').trim();
+    const targetItem = targetItemRaw.toLowerCase();
     let gbpaExpenses = [];
     if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaExpenses && typeof NexusApi.indusGbpaExpenses.getAll === 'function') {
       try {
         const activeProj = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
         const activeCust = (activeProj && (activeProj.customerName || activeProj.customer)) || '';
+        const baseParams = { status: 'Active', page: 1, page_size: 500 };
+        if (targetItemRaw) baseParams.item_name = targetItemRaw;
         if (activeCust) {
-          const respCust = await NexusApi.indusGbpaExpenses.getAll({ customer_name: activeCust, page: 1, page_size: 500 });
+          const respCust = await NexusApi.indusGbpaExpenses.getAll({ ...baseParams, customer_name: activeCust });
           gbpaExpenses = (respCust && Array.isArray(respCust.items)) ? respCust.items : [];
         }
         if (gbpaExpenses.length === 0) {
-          const respAll = await NexusApi.indusGbpaExpenses.getAll({ page: 1, page_size: 500 });
+          const respAll = await NexusApi.indusGbpaExpenses.getAll(baseParams);
           gbpaExpenses = (respAll && Array.isArray(respAll.items)) ? respAll.items : [];
         }
       } catch (e) {
@@ -29048,9 +29075,12 @@ window.populateExpenseDescriptionOptions = async function(category, selectElemen
       }
     }
 
-    const matched = targetItem
-      ? gbpaExpenses.filter(e => String(e.item_name || e.itemName || '').trim().toLowerCase() === targetItem)
-      : gbpaExpenses;
+    const isActiveStatus = (st) => !String(st || 'Active').trim().toLowerCase().includes('in');
+    const matched = gbpaExpenses.filter(e => {
+      if (!isActiveStatus(e.status)) return false;
+      if (!targetItem) return true;
+      return String(e.item_name || e.itemName || '').trim().toLowerCase() === targetItem;
+    });
 
     const uniqueDescs = Array.from(new Set(
       matched.map(e => String(e.expense_description || e.expenseDescription || '').trim()).filter(Boolean)
@@ -29062,7 +29092,7 @@ window.populateExpenseDescriptionOptions = async function(category, selectElemen
         return `<option value="${safe}">${safe}</option>`;
       }).join('');
     } else {
-      selectElement.innerHTML = `<option value="">No expense descriptions found for this item</option>`;
+      selectElement.innerHTML = `<option value="">No active expense descriptions found for this item</option>`;
     }
   } else {
     const defaultOptions = [
@@ -29072,7 +29102,7 @@ window.populateExpenseDescriptionOptions = async function(category, selectElemen
       'Labour Cost',
       'Service Vendor Cost',
       'Travelling Expenses',
-      'Staff Welfare Expenses'
+      'Food Expenses'
     ];
     selectElement.innerHTML = defaultOptions.map(opt => `<option value="${opt}">${opt}</option>`).join('');
   }
@@ -29136,10 +29166,25 @@ window.openWmPaymentAddExpensesModal = async function(itemName, customTitle) {
   window.editingWmExpenseId = null;
   if (document.getElementById('inpWmExpenseQty')) document.getElementById('inpWmExpenseQty').value = '';
   if (document.getElementById('inpWmExpenseRate')) document.getElementById('inpWmExpenseRate').value = '';
+  if (document.getElementById('inpWmExpenseAmount')) document.getElementById('inpWmExpenseAmount').value = '';
   if (document.getElementById('inpWmExpenseRemarks')) document.getElementById('inpWmExpenseRemarks').value = '';
   if (document.getElementById('lblWmExpensePdfName')) document.getElementById('lblWmExpensePdfName').textContent = '';
   if (document.getElementById('inpWmExpensePdfFile')) document.getElementById('inpWmExpensePdfFile').value = '';
   window.selectedWmExpensePdfName = '';
+
+  const isServiceVendorPayment = normalizedCat === 'Service Vendor Payment';
+  const rowDesc = document.getElementById('rowWmExpenseDescription');
+  const rowQty = document.getElementById('rowWmExpenseQty');
+  const rowRate = document.getElementById('rowWmExpenseRate');
+  const rowAmt = document.getElementById('rowWmExpenseAmount');
+  const rowRem = document.getElementById('rowWmExpenseRemarks');
+  const rowDoc = document.getElementById('rowWmExpenseAttachDoc');
+  if (rowDesc) rowDesc.style.display = isServiceVendorPayment ? 'none' : 'flex';
+  if (rowQty) rowQty.style.display = isServiceVendorPayment ? 'none' : 'flex';
+  if (rowRate) rowRate.style.display = isServiceVendorPayment ? 'none' : 'flex';
+  if (rowAmt) rowAmt.style.display = isServiceVendorPayment ? 'flex' : 'none';
+  if (rowRem) rowRem.style.display = 'flex';
+  if (rowDoc) rowDoc.style.display = isServiceVendorPayment ? 'none' : 'flex';
 
   const titleEl = document.getElementById('lblWmPaymentExpensesTitle');
   if (titleEl) {
@@ -29196,6 +29241,7 @@ window.editWmExpenseRecord = function(id) {
 
   if (document.getElementById('inpWmExpenseQty')) document.getElementById('inpWmExpenseQty').value = row.qty;
   if (document.getElementById('inpWmExpenseRate')) document.getElementById('inpWmExpenseRate').value = row.rate;
+  if (document.getElementById('inpWmExpenseAmount')) document.getElementById('inpWmExpenseAmount').value = row.amount || '';
   if (document.getElementById('inpWmExpenseRemarks')) document.getElementById('inpWmExpenseRemarks').value = row.remarks || '';
   if (row.pdf && document.getElementById('lblWmExpensePdfName')) {
     document.getElementById('lblWmExpensePdfName').textContent = row.pdf;
@@ -29279,18 +29325,31 @@ window.renderWmExpensesTable = function() {
     : (window.currentActiveExpenseCategory || 'Operational Expenses');
 
   const gstEnabled = !!window.expenseDetailsGstEnabled;
+  const isServiceVendorPayment = activeCategory === 'Service Vendor Payment';
+
   if (thead) {
-    thead.innerHTML = `
-      <tr style="background-color: #8c9399;">
-        <th style="width: ${gstEnabled ? '24%' : '34%'}; text-align: center !important; vertical-align: middle; padding: 8px 10px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Expense Description</span></th>
-        <th style="width: 9%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Uom</span></th>
-        <th style="width: 10%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Qty</span></th>
-        <th style="width: 13%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Rate</span></th>
-        <th style="width: ${gstEnabled ? '14%' : '34%'}; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Amount</span></th>
-        ${gstEnabled ? `<th style="width: 12%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>GST</span></th>` : ''}
-        ${gstEnabled ? `<th style="width: 18%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Total Amount</span></th>` : ''}
-      </tr>
-    `;
+    if (isServiceVendorPayment) {
+      thead.innerHTML = `
+        <tr style="background-color: #8c9399;">
+          <th style="width: ${gstEnabled ? '42%' : '65%'}; text-align: center !important; vertical-align: middle; padding: 8px 10px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Remarks</span></th>
+          <th style="width: ${gstEnabled ? '20%' : '35%'}; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Amount</span></th>
+          ${gstEnabled ? `<th style="width: 14%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>GST</span></th>` : ''}
+          ${gstEnabled ? `<th style="width: 24%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Total Amount</span></th>` : ''}
+        </tr>
+      `;
+    } else {
+      thead.innerHTML = `
+        <tr style="background-color: #8c9399;">
+          <th style="width: ${gstEnabled ? '24%' : '34%'}; text-align: center !important; vertical-align: middle; padding: 8px 10px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Expense Description</span></th>
+          <th style="width: 9%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Uom</span></th>
+          <th style="width: 10%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Qty</span></th>
+          <th style="width: 13%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Rate</span></th>
+          <th style="width: ${gstEnabled ? '14%' : '34%'}; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Amount</span></th>
+          ${gstEnabled ? `<th style="width: 12%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>GST</span></th>` : ''}
+          ${gstEnabled ? `<th style="width: 18%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Total Amount</span></th>` : ''}
+        </tr>
+      `;
+    }
   }
 
   const categoryItems = (typeof wmExpensesDataStore !== 'undefined' ? wmExpensesDataStore : []).filter(r => {
@@ -29314,9 +29373,10 @@ window.renderWmExpensesTable = function() {
   }
 
   if (categoryItems.length === 0) {
+    const emptyColSpan = isServiceVendorPayment ? (gstEnabled ? 4 : 2) : (gstEnabled ? 7 : 5);
     tbody.innerHTML = `
       <tr>
-        <td colspan="${gstEnabled ? 7 : 5}" style="text-align: center; padding: 20px; color: #64748b; font-size: 0.95rem;">No expense records added for ${activeCategory} yet.</td>
+        <td colspan="${emptyColSpan}" style="text-align: center; padding: 20px; color: #64748b; font-size: 0.95rem;">No expense records added for ${activeCategory} yet.</td>
       </tr>
     `;
     return;
@@ -29330,6 +29390,22 @@ window.renderWmExpensesTable = function() {
       ? (parseFloat(row.gstRate) || 0)
       : (typeof window._getMasterExpenseGstPercent === 'function' ? window._getMasterExpenseGstPercent(row.description) : 0);
     const totalAmt = amtVal + (amtVal * gstPct / 100);
+    if (isServiceVendorPayment) {
+      const remText = row.remarks || row.description || '';
+      const safeRem = String(remText).replace(/"/g, '&quot;');
+      return `
+        <tr onclick="editWmExpenseRecord('${row.id}')" style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'}; cursor: pointer;" title="Click to edit">
+          <td style="text-align: left !important; vertical-align: middle; padding: 8px 12px; color: #1e293b; font-size: 0.92rem; font-weight: 500; border: 1px solid #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${safeRem}">
+            ${remText}
+          </td>
+          <td style="text-align: right !important; vertical-align: middle; padding: 8px 8px; color: #1e293b; font-size: 0.92rem; font-weight: 600; border: 1px solid #e2e8f0; white-space: nowrap;">
+            ${amtVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </td>
+          ${gstEnabled ? `<td style="text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #1e293b; font-size: 0.92rem; border: 1px solid #e2e8f0; white-space: nowrap;">${gstPct}%</td>` : ''}
+          ${gstEnabled ? `<td style="text-align: right !important; vertical-align: middle; padding: 8px 8px; color: #0454e4; font-size: 0.92rem; font-weight: 700; border: 1px solid #e2e8f0; white-space: nowrap;">${totalAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>` : ''}
+        </tr>
+      `;
+    }
     return `
       <tr onclick="editWmExpenseRecord('${row.id}')" style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'}; cursor: pointer;" title="Click to edit ${row.description}">
         <td style="text-align: left !important; vertical-align: middle; padding: 8px 12px; color: #1e293b; font-size: 0.92rem; font-weight: 500; border: 1px solid #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${(row.description || '').replace(/"/g, '&quot;')}">
@@ -29358,36 +29434,53 @@ window.saveWmPaymentExpenseEntry = function() {
   const descEl = document.getElementById('selWmExpenseDescription');
   const qtyEl = document.getElementById('inpWmExpenseQty');
   const rateEl = document.getElementById('inpWmExpenseRate');
+  const amtEl = document.getElementById('inpWmExpenseAmount');
   const remEl = document.getElementById('inpWmExpenseRemarks');
-
-  const desc = descEl ? descEl.value : 'Civil Foundation Work & Excavation';
-  const qty = parseFloat(qtyEl ? qtyEl.value : 0) || 0;
-  const rate = parseFloat(rateEl ? rateEl.value : 0) || 0;
-  const remarks = remEl ? remEl.value.trim() : '';
-
-  if (qty <= 0) {
-    showToast('Please enter a valid Quantity.');
-    if (qtyEl) qtyEl.focus();
-    return;
-  }
-  if (rate <= 0) {
-    showToast('Please enter a valid Rate.');
-    if (rateEl) rateEl.focus();
-    return;
-  }
-
-  const amount = qty * rate;
-  let uom = 'Nos';
-  const dLower = desc.toLowerCase();
-  if (dLower.includes('civil') || dLower.includes('foundation') || dLower.includes('survey')) uom = 'Sq.Ft';
-  else if (dLower.includes('cable') || dLower.includes('cabling')) uom = 'Mtr';
-  else if (dLower.includes('fuel') || dLower.includes('generator')) uom = 'Ltr';
-  else if (dLower.includes('manpower') || dLower.includes('labour')) uom = 'Mandays';
-  else if (dLower.includes('equipment') || dLower.includes('rental')) uom = 'Hours';
 
   const activeCategory = (typeof normalizeExpenseCategory === 'function')
     ? normalizeExpenseCategory(window.currentActiveExpenseCategory || 'Operational Expenses')
     : (window.currentActiveExpenseCategory || 'Operational Expenses');
+  const isServiceVendorPayment = activeCategory === 'Service Vendor Payment';
+
+  const remarks = remEl ? remEl.value.trim() : '';
+  let desc, qty, rate, amount, uom;
+
+  if (isServiceVendorPayment) {
+    amount = parseFloat(amtEl ? amtEl.value : 0) || 0;
+    if (amount <= 0) {
+      showToast('Please enter a valid Amount.');
+      if (amtEl) amtEl.focus();
+      return;
+    }
+    qty = 1;
+    rate = amount;
+    uom = 'Lumsum';
+    desc = remarks || 'Service Vendor Payment';
+  } else {
+    desc = descEl ? descEl.value : 'Civil Foundation Work & Excavation';
+    qty = parseFloat(qtyEl ? qtyEl.value : 0) || 0;
+    rate = parseFloat(rateEl ? rateEl.value : 0) || 0;
+
+    if (qty <= 0) {
+      showToast('Please enter a valid Quantity.');
+      if (qtyEl) qtyEl.focus();
+      return;
+    }
+    if (rate <= 0) {
+      showToast('Please enter a valid Rate.');
+      if (rateEl) rateEl.focus();
+      return;
+    }
+
+    amount = qty * rate;
+    uom = 'Nos';
+    const dLower = desc.toLowerCase();
+    if (dLower.includes('civil') || dLower.includes('foundation') || dLower.includes('survey')) uom = 'Sq.Ft';
+    else if (dLower.includes('cable') || dLower.includes('cabling')) uom = 'Mtr';
+    else if (dLower.includes('fuel') || dLower.includes('generator')) uom = 'Ltr';
+    else if (dLower.includes('manpower') || dLower.includes('labour')) uom = 'Mandays';
+    else if (dLower.includes('equipment') || dLower.includes('rental')) uom = 'Hours';
+  }
 
   if (window.editingWmExpenseId) {
     const editIdx = wmExpensesDataStore.findIndex(r => r.id === window.editingWmExpenseId);
@@ -29401,13 +29494,13 @@ window.saveWmPaymentExpenseEntry = function() {
         rate: rate,
         amount: amount,
         remarks: remarks,
-        pdf: window.selectedWmExpensePdfName || wmExpensesDataStore[editIdx].pdf || ''
+        pdf: isServiceVendorPayment ? '' : (window.selectedWmExpensePdfName || wmExpensesDataStore[editIdx].pdf || '')
       };
       showToast('Expense detail updated successfully!');
     }
     window.editingWmExpenseId = null;
   } else {
-    const existingIdx = wmExpensesDataStore.findIndex(r => {
+    const existingIdx = isServiceVendorPayment ? -1 : wmExpensesDataStore.findIndex(r => {
       const rCat = (typeof normalizeExpenseCategory === 'function')
         ? normalizeExpenseCategory(r.category || 'Operational Expenses')
         : (r.category || 'Operational Expenses');
@@ -29434,7 +29527,7 @@ window.saveWmPaymentExpenseEntry = function() {
         rate: rate,
         amount: amount,
         remarks: remarks,
-        pdf: window.selectedWmExpensePdfName || ''
+        pdf: isServiceVendorPayment ? '' : (window.selectedWmExpensePdfName || '')
       });
       showToast('Expense detail saved successfully!');
     }
@@ -29486,6 +29579,7 @@ window.saveWmPaymentExpenseEntry = function() {
   // Reset fields
   if (qtyEl) qtyEl.value = '';
   if (rateEl) rateEl.value = '';
+  if (amtEl) amtEl.value = '';
   if (remEl) remEl.value = '';
   const fileLbl = document.getElementById('lblWmExpensePdfName');
   const fileInp = document.getElementById('inpWmExpensePdfFile');
@@ -38745,20 +38839,25 @@ window.openAddBoqNameModal = async function() {
   const dropdown = document.getElementById('dropdownAddMaterialName');
   if (dropdown) dropdown.style.display = 'none';
 
-  // Load GBPA items for Capex/Opex filtering based on the active project's PO Type
+  // Load GBPA items present in OTHER PO numbers where Material toggle is enabled & matching PO Type (Capex/Opex)
   const activeProjForMat = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
   const activeCustForMat = (activeProjForMat && (activeProjForMat.customerName || activeProjForMat.customer)) || '';
-  if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpa && typeof NexusApi.indusGbpa.getAll === 'function') {
+  const matIds = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
+  const activePoNoForMat = matIds.poNo || (activeProjForMat && (activeProjForMat.poNo || activeProjForMat.po_no)) || '';
+  const poTypeNormForMat = (typeof _getActivePmPoTypeNorm === 'function') ? _getActivePmPoTypeNorm() : '';
+
+  window._gbpaItemsForProjectMaterial = [];
+  if (typeof NexusApi !== 'undefined' && NexusApi.commercial && typeof NexusApi.commercial.getOtherPoGbpaItems === 'function') {
     try {
-      const gbpaResp = await NexusApi.indusGbpa.getAll(activeCustForMat ? { customer_name: activeCustForMat, page: 1, page_size: 500 } : { page: 1, page_size: 500 });
-      let gbpaItems = (gbpaResp && Array.isArray(gbpaResp.items)) ? gbpaResp.items : [];
-      if (gbpaItems.length === 0 && activeCustForMat) {
-        const gbpaAll = await NexusApi.indusGbpa.getAll({ page: 1, page_size: 500 });
-        gbpaItems = (gbpaAll && Array.isArray(gbpaAll.items)) ? gbpaAll.items : [];
-      }
-      window._gbpaItemsForProjectMaterial = gbpaItems;
+      const res = await NexusApi.commercial.getOtherPoGbpaItems({
+        po_no: activePoNoForMat,
+        po_type: poTypeNormForMat,
+        toggle: 'materials',
+        customer_name: activeCustForMat
+      });
+      window._gbpaItemsForProjectMaterial = (res && Array.isArray(res.data)) ? res.data : [];
     } catch (e) {
-      console.warn('Failed to load GBPA items for Add Material search:', e);
+      console.warn('Failed to load other-PO GBPA items for Add Material search:', e);
     }
   }
 
@@ -38803,16 +38902,16 @@ window.handleMaterialNameInput = function(val, forceOpen = false) {
     ? 'opex'
     : (String(poTypeRaw).toLowerCase().includes('capex') ? 'capex' : '');
 
-  // List GBPA items matching the active PO's type (Capex -> Capex items, Opex -> Opex items)
-  const gbpaSource = Array.isArray(window._gbpaItemsForProjectMaterial) && window._gbpaItemsForProjectMaterial.length > 0
+  // List other-PO GBPA items (already filtered server-side by different PO, materials_enabled, and Capex/Opex)
+  const gbpaSource = Array.isArray(window._gbpaItemsForProjectMaterial)
     ? window._gbpaItemsForProjectMaterial
-    : ((typeof indusProductsData !== 'undefined' && Array.isArray(indusProductsData)) ? indusProductsData : []);
+    : [];
 
   const filteredGbpaNames = gbpaSource
     .filter(item => {
       if (!poTypeNorm) return true;
       const itemType = String(item.item_type || item.itemType || '').trim().toLowerCase();
-      return itemType === poTypeNorm;
+      return !itemType || itemType === poTypeNorm;
     })
     .map(item => String(item.item_name || item.itemName || item.item_description || '').trim())
     .filter(Boolean);
@@ -39533,17 +39632,22 @@ window.openPmAddInfraSearchModal = async function() {
 
   const activeProj = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
   const activeCust = (activeProj && (activeProj.customerName || activeProj.customer)) || '';
-  if (window.NexusApi && window.NexusApi.indusGbpa && typeof window.NexusApi.indusGbpa.getAll === 'function') {
+  const infIds = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
+  const activePoNo = infIds.poNo || (activeProj && (activeProj.poNo || activeProj.po_no)) || '';
+  const poTypeNorm = (typeof _getActivePmPoTypeNorm === 'function') ? _getActivePmPoTypeNorm() : '';
+
+  window._pmInfraAddSearchGbpaCache = [];
+  if (window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.getOtherPoGbpaItems === 'function') {
     try {
-      const resp = await window.NexusApi.indusGbpa.getAll(activeCust ? { customer_name: activeCust, page: 1, page_size: 500 } : { page: 1, page_size: 500 });
-      let items = (resp && Array.isArray(resp.items)) ? resp.items : [];
-      if (items.length === 0 && activeCust) {
-        const respAll = await window.NexusApi.indusGbpa.getAll({ page: 1, page_size: 500 });
-        items = (respAll && Array.isArray(respAll.items)) ? respAll.items : [];
-      }
-      window._pmInfraAddSearchGbpaCache = items;
+      const res = await window.NexusApi.commercial.getOtherPoGbpaItems({
+        po_no: activePoNo,
+        po_type: poTypeNorm,
+        toggle: 'infra',
+        customer_name: activeCust
+      });
+      window._pmInfraAddSearchGbpaCache = (res && Array.isArray(res.data)) ? res.data : [];
     } catch (e) {
-      console.warn('Failed to load GBPA items for Add Infra search:', e);
+      console.warn('Failed to load other-PO GBPA items for Add Infra search:', e);
     }
   }
 
@@ -39571,21 +39675,13 @@ window.handlePmAddInfraSearchInput = function(val, forceOpen = false) {
   const query = String(val || '').trim().toLowerCase();
   const poTypeNorm = (typeof _getActivePmPoTypeNorm === 'function') ? _getActivePmPoTypeNorm() : '';
 
-  const isExpenseEnabled = (it) => {
-    if (!it) return false;
-    if (it.expenses_enabled === true || it.expensesEnabled === true) return true;
-    const raw = String(it.expenses_enabled ?? it.expensesEnabled ?? '').trim().toLowerCase();
-    return raw === 'true' || raw === '1' || raw === 'yes' || raw === 'active';
-  };
-
   const source = Array.isArray(window._pmInfraAddSearchGbpaCache) ? window._pmInfraAddSearchGbpaCache : [];
   const filteredNames = Array.from(new Set(
     source
       .filter(it => {
-        if (!isExpenseEnabled(it)) return false;
         if (!poTypeNorm) return true;
         const t = String(it.item_type || it.itemType || '').trim().toLowerCase();
-        return t === poTypeNorm;
+        return !t || t === poTypeNorm;
       })
       .map(it => String(it.item_name || it.itemName || '').trim())
       .filter(Boolean)
@@ -48459,15 +48555,15 @@ function applyFiltersAndRender() {
         const dispUom = row.uom || 'Pcs';
         const dispRate = row.rate !== undefined && row.rate !== null ? row.rate : (row.activeRate || '0.00');
         const isSelected = String(selectedGbpaRowId) === String(rowKey);
-        const safeItemName = dispItemName.replace(/'/g, "\\'");
-        const safeCustName = (row.customer_name || row.customerName || window.currentCustomerName || 'Indus Tower Ltd').replace(/'/g, "\\'");
+        const safeRowKey = String(rowKey).replace(/'/g, "\\'");
+        const safeItemNameHtml = String(dispItemName).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         return `
           <tr data-row-id="${rowKey}" id="gbpa-row-${rowKey}" class="${isSelected ? 'row-selected-highlight' : ''}" style="border-bottom: 1px solid #e2e8f0; ${isSelected ? 'background-color: rgba(0, 203, 160, 0.12) !important;' : ''}">
             <td style="width: 8ch; min-width: 8ch; max-width: 8ch; text-align: center !important; padding: 10px 6px; vertical-align: middle;">
-              <input type="radio" name="gbpaRowSelect" class="gbpa-row-radio" value="${rowKey}" ${isSelected ? 'checked' : ''} onclick="handleGbpaRadioClick(event, '${rowKey}')">
+              <input type="radio" name="gbpaRowSelect" class="gbpa-row-radio" value="${rowKey}" ${isSelected ? 'checked' : ''} onclick="handleGbpaRadioClick(event, '${safeRowKey}')">
             </td>
-            <td style="width: 40ch; min-width: 40ch; max-width: 40ch; text-align: left !important; padding: 10px 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${dispItemName.replace(/"/g, '&quot;')}">
-              <a href="#" class="req-link td-link-blue" onclick="openIndusProductDetails('${safeItemName}', '${safeCustName}'); return false;" style="color: #0454e4; text-decoration: underline; text-decoration-color: #0454e4; text-underline-offset: 3px; font-weight: 600; cursor: pointer;">${dispItemName}</a>
+            <td style="width: 40ch; min-width: 40ch; max-width: 40ch; text-align: left !important; padding: 10px 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${safeItemNameHtml}">
+              <a href="#" class="req-link td-link-blue" onclick="openIndusProductDetailsById('${safeRowKey}'); return false;" style="color: #0454e4; text-decoration: underline; text-decoration-color: #0454e4; text-underline-offset: 3px; font-weight: 600; cursor: pointer;">${safeItemNameHtml}</a>
             </td>
             <td style="width: 30ch; min-width: 30ch; max-width: 30ch; text-align: left !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b;" title="${dispItemCode.replace(/"/g, '&quot;')}">${dispItemCode}</td>
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 8px; white-space: nowrap; color: #1e293b;">${dispProductType}</td>
@@ -49215,10 +49311,10 @@ function applyFiltersAndRender() {
           <td style="width: 30ch; min-width: 30ch; max-width: 30ch; text-align: left !important; padding: 10px 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${safeCat}">
             <a href="#" class="req-link td-link-blue" onclick="openPmInfraViewEditModal('${safeId}'); return false;" style="color: #0454e4; text-decoration: underline; text-underline-offset: 3px; font-weight: 600; cursor: pointer;">${safeCat}</a>
           </td>
+          <td style="width: 35ch; min-width: 35ch; max-width: 35ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">${safeDesc}</td>
           <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; padding: 10px 14px;">${row.docType || ''}</td>
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.boqNo || ''}</td>
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.boqDate || ''}</td>
-          <td style="width: 35ch; min-width: 35ch; max-width: 35ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">${safeDesc}</td>
           <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; padding: 10px 14px;">${row.qy || ''}</td>
           <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; padding: 10px 14px;">${statusHtml}</td>
         </tr>
@@ -60830,11 +60926,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const stToggle = document.getElementById('inpEshStatusToggle');
     const status = (stToggle && stToggle.checked) ? 'Active' : 'In - Active';
 
+    const activeEshCustomer = (typeof getActiveGbpaCustomerName === 'function'
+      ? getActiveGbpaCustomerName()
+      : (window.getActiveGbpaCustomerName ? window.getActiveGbpaCustomerName() : 'Indus Tower Ltd'));
     const createPayload = {
       name: empName,
       employeeType: empType,
       serviceVendorName: vendName,
-      companyName: empType === 'Service Vendor' ? (vendName || 'Indus Tower Ltd') : 'Indus Tower Ltd',
+      companyName: activeEshCustomer,
       aadharNumber: aadhar,
       trainingType: trnType,
       trainingIdNumber: trnId,

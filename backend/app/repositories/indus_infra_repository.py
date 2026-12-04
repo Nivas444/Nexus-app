@@ -105,21 +105,14 @@ class IndusInfraRepository:
 
         if customer_name:
             resolved_cust = resolve_customer_name(self.db, customer_name)
-            if "indus" in resolved_cust.lower():
-                query = query.filter(
-                    or_(
-                        IndusCustomerInfra.customer_name.ilike("%indus%"),
-                        IndusCustomerInfra.customer_name == "Indus Tower Ltd"
-                    )
-                )
-            else:
-                query = query.filter(IndusCustomerInfra.customer_name.ilike(f"%{resolved_cust}%"))
+            query = query.filter(
+                func.lower(func.trim(IndusCustomerInfra.customer_name)) == resolved_cust.strip().lower()
+            )
         else:
             # Default to Indus Tower Ltd for this module
             query = query.filter(
                 or_(
-                    IndusCustomerInfra.customer_name.ilike("%indus%"),
-                    IndusCustomerInfra.customer_name == "Indus Tower Ltd",
+                    func.lower(func.trim(IndusCustomerInfra.customer_name)) == "indus tower ltd",
                     IndusCustomerInfra.customer_name.is_(None)
                 )
             )

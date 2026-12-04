@@ -3,7 +3,7 @@ from datetime import date, datetime
 import math
 import re
 from sqlalchemy.orm import Session
-from sqlalchemy import or_, desc, asc
+from sqlalchemy import or_, desc, asc, func
 
 from app.models.indus_esh import IndusEshDetails
 from app.models.customer import Customer
@@ -18,9 +18,6 @@ def resolve_company_name(db: Session, comp_identifier: Optional[str]) -> str:
 
     clean_id = comp_identifier.strip()
     if not clean_id or clean_id.lower() in ["undefined", "null"]:
-        return "Indus Tower Ltd"
-
-    if "indus" in clean_id.lower():
         return "Indus Tower Ltd"
 
     cust = None
@@ -84,20 +81,13 @@ class IndusEshRepository:
 
         if company_name:
             resolved_comp = resolve_company_name(self.db, company_name)
-            if "indus" in resolved_comp.lower():
-                query = query.filter(
-                    or_(
-                        IndusEshDetails.company_name.ilike("%indus%"),
-                        IndusEshDetails.company_name == "Indus Tower Ltd"
-                    )
-                )
-            else:
-                query = query.filter(IndusEshDetails.company_name.ilike(f"%{resolved_comp}%"))
+            query = query.filter(
+                func.lower(func.trim(IndusEshDetails.company_name)) == resolved_comp.strip().lower()
+            )
         else:
             query = query.filter(
                 or_(
-                    IndusEshDetails.company_name.ilike("%indus%"),
-                    IndusEshDetails.company_name == "Indus Tower Ltd",
+                    func.lower(func.trim(IndusEshDetails.company_name)) == "indus tower ltd",
                     IndusEshDetails.company_name.is_(None)
                 )
             )

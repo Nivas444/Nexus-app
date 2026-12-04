@@ -39,10 +39,11 @@
   let _wakeUpPromise = null;
   let _isRedirectingToLogin = false;
 
-  // Performance: in-flight GET deduplication & short-TTL GET response cache (auto-invalidated on writes)
+  // Performance: in-flight GET deduplication & session-long GET response cache (scoped invalidation on writes)
   const _inflightGetRequests = new Map();
   const _clientGetCache = new Map();
-  const CLIENT_GET_CACHE_TTL_MS = 20000;
+  const _fetchGetCache = new Map();
+  const CLIENT_GET_CACHE_MAX_ENTRIES = 250;
   const _activeActionLocks = new Set();
 
   // Lightweight frontend performance telemetry (never logs tokens, passwords, or PII)
@@ -84,17 +85,76 @@
   }
 
   function _isCacheableGet(endpoint) {
-    if (!endpoint || endpoint.includes('/auth/') || endpoint.includes('/health')) return false;
+    if (!endpoint) return false;
+    const lower = String(endpoint).toLowerCase();
+    if (
+      lower.includes('/auth/') ||
+      lower.includes('/health') ||
+      lower.includes('/download') ||
+      lower.includes('/export') ||
+      lower.includes('/pdf') ||
+      lower.includes('/template')
+    ) {
+      return false;
+    }
     return true;
+  }
+
+  function _setBoundedCache(map, key, value) {
+    if (map.has(key)) map.delete(key);
+    map.set(key, value);
+    if (map.size > CLIENT_GET_CACHE_MAX_ENTRIES) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey !== undefined) map.delete(oldestKey);
+    }
+  }
+
+  function _extractCachePrefix(urlOrEndpoint) {
+    if (!urlOrEndpoint) return '';
+    let path = String(urlOrEndpoint);
+    const qIdx = path.indexOf('?');
+    if (qIdx !== -1) path = path.slice(0, qIdx);
+    const apiIdx = path.indexOf('/api/v1');
+    if (apiIdx !== -1) path = path.slice(apiIdx + '/api/v1'.length);
+    const segs = path.split('/').filter(Boolean);
+    if (segs.length === 0) return '';
+    // Keep non-numeric leading resource segments (up to 4 for nested paths like /customer/indus/gbpa/materials)
+    const cleanSegs = [];
+    for (let i = 0; i < segs.length && cleanSegs.length < 4; i++) {
+      const s = segs[i];
+      if (/^\d+$/.test(s) || s === 'bulk-upload' || s === 'status' || s === 'toggle') break;
+      cleanSegs.push(s);
+    }
+    return '/' + cleanSegs.join('/');
   }
 
   function clearClientApiCache(prefix) {
     if (!prefix) {
       _clientGetCache.clear();
+      _fetchGetCache.clear();
       return;
     }
+    const target = String(prefix).toLowerCase();
     for (const k of _clientGetCache.keys()) {
-      if (k.includes(prefix)) _clientGetCache.delete(k);
+      if (k.toLowerCase().includes(target)) _clientGetCache.delete(k);
+    }
+    for (const k of _fetchGetCache.keys()) {
+      if (k.toLowerCase().includes(target)) _fetchGetCache.delete(k);
+    }
+  }
+
+  function _invalidateCacheForEndpoint(urlOrEndpoint) {
+    const prefix = _extractCachePrefix(urlOrEndpoint);
+    if (!prefix || prefix === '/') {
+      clearClientApiCache();
+      return;
+    }
+    clearClientApiCache(prefix);
+    // If mutating a nested commercial/project sub-resource, also clear its parent commercial/projects cache
+    if (prefix.startsWith('/commercial/projects')) {
+      clearClientApiCache('/commercial/projects');
+    } else if (prefix.startsWith('/customer/indus/projects')) {
+      clearClientApiCache('/customer/indus/projects');
     }
   }
 
@@ -339,7 +399,7 @@
       _loaderDelayTimer = setTimeout(() => {
         _loaderDelayTimer = null;
         showNow();
-      }, 150);
+      }, 180);
     }
   }
 
@@ -353,14 +413,14 @@
       if (_loaderHideTimer) {
         clearTimeout(_loaderHideTimer);
       }
-      // Smooth hide debounce (350ms) so sequential initial GETs merge into one steady loader without flickering
+      // Crisp hide debounce (120ms) so back-to-back GETs merge cleanly without lingering
       _loaderHideTimer = setTimeout(() => {
         _loaderHideTimer = null;
         if (_loaderCount === 0) {
           const overlay = (typeof document !== 'undefined') ? document.getElementById('nexusGlobalLoaderOverlay') : null;
           if (overlay) overlay.classList.remove('active');
         }
-      }, 350);
+      }, 120);
     }
   }
 
@@ -405,6 +465,30 @@
 
       const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
       const isMutation = method !== 'GET';
+      const bypassFetchCache = Boolean(init && (init.bypassCache || init.cache === 'no-store' || init.cache === 'reload'));
+      const fetchCacheKey = `FETCH_GET:${urlStr}`;
+
+      // Scoped invalidation on mutating direct fetch() calls; serve cached JSON GETs instantly without loader
+      if (isMutation) {
+        _invalidateCacheForEndpoint(urlStr);
+      } else if (!bypassFetchCache && _isCacheableGet(urlStr)) {
+        const cachedResp = _fetchGetCache.get(fetchCacheKey);
+        if (cachedResp) {
+          _perfMetrics.recordRequest({
+            method,
+            endpoint: urlStr,
+            status: cachedResp.status,
+            durationMs: 0.1,
+            cacheHit: true
+          });
+          return new Response(cachedResp.bodyText, {
+            status: cachedResp.status,
+            statusText: cachedResp.statusText,
+            headers: cachedResp.headers
+          });
+        }
+      }
+
       // Show global spinner on mutations, explicit forceLoader calls, or when table has no visible data yet
       // (hide debounce merges back-to-back initial GETs into a single smooth spinner with no flicker)
       const useLoader = !_shouldSkipGlobalLoader(urlStr, init) && (
@@ -465,6 +549,23 @@
         }
       }
 
+      if (!isMutation && !bypassFetchCache && response && response.ok && _isCacheableGet(urlStr)) {
+        const ct = response.headers ? (response.headers.get('content-type') || '') : '';
+        if (ct.includes('application/json')) {
+          try {
+            const bodyText = await response.clone().text();
+            const hdrObj = {};
+            response.headers.forEach((v, k) => { hdrObj[k] = v; });
+            _setBoundedCache(_fetchGetCache, fetchCacheKey, {
+              status: response.status,
+              statusText: response.statusText,
+              headers: hdrObj,
+              bodyText
+            });
+          } catch (e) {}
+        }
+      }
+
       return response;
       } finally {
         if (useLoader) {
@@ -480,12 +581,12 @@
     const bypassCache = Boolean(options.bypassCache);
     const cacheKey = `${method}:${url}`;
 
-    // Invalidate cached GETs on any mutating operation so data stays strictly consistent
+    // Invalidate only the affected resource's cached GETs on mutating operations
     if (method !== 'GET') {
-      clearClientApiCache();
+      _invalidateCacheForEndpoint(endpoint);
     } else if (!bypassCache && _isCacheableGet(endpoint)) {
       const cached = _clientGetCache.get(cacheKey);
-      if (cached && cached.expiresAt > Date.now()) {
+      if (cached) {
         _perfMetrics.recordRequest({
           method,
           endpoint,
@@ -571,8 +672,8 @@
         }
 
         if (method === 'GET' && _isCacheableGet(endpoint) && data !== undefined) {
-          _clientGetCache.set(cacheKey, {
-            expiresAt: Date.now() + CLIENT_GET_CACHE_TTL_MS,
+          _setBoundedCache(_clientGetCache, cacheKey, {
+            cachedAt: Date.now(),
             data
           });
         }
@@ -611,6 +712,7 @@
   const NexusApi = {
     baseUrl: API_BASE_URL,
     healthUrl: HEALTH_URL,
+    clearCache: clearClientApiCache,
 
     health: {
       /**
@@ -2007,6 +2109,8 @@
         if (params.page_size || params.limit) query.set('page_size', params.page_size || params.limit);
         if (params.search) query.set('search', params.search);
         if (params.customer_name) query.set('customer_name', params.customer_name);
+        if (params.item_name) query.set('item_name', params.item_name);
+        if (params.item_code) query.set('item_code', params.item_code);
         if (params.status) query.set('status', params.status);
         if (params.sort_by) query.set('sort_by', params.sort_by);
         if (params.sort_desc !== undefined) query.set('sort_desc', params.sort_desc);
@@ -2051,6 +2155,8 @@
         if (params.page_size || params.limit) query.set('page_size', params.page_size || params.limit);
         if (params.search) query.set('search', params.search);
         if (params.customer_name) query.set('customer_name', params.customer_name);
+        if (params.item_name) query.set('item_name', params.item_name);
+        if (params.item_code) query.set('item_code', params.item_code);
         if (params.status) query.set('status', params.status);
         if (params.sort_by) query.set('sort_by', params.sort_by);
         if (params.sort_desc !== undefined) query.set('sort_desc', params.sort_desc);
@@ -2095,6 +2201,8 @@
         if (params.page_size || params.limit) query.set('page_size', params.page_size || params.limit);
         if (params.search) query.set('search', params.search);
         if (params.customer_name) query.set('customer_name', params.customer_name);
+        if (params.item_name) query.set('item_name', params.item_name);
+        if (params.item_code) query.set('item_code', params.item_code);
         if (params.status) query.set('status', params.status);
         if (params.sort_by) query.set('sort_by', params.sort_by);
         if (params.sort_desc !== undefined) query.set('sort_desc', params.sort_desc);
@@ -2352,6 +2460,15 @@
         let url = `/commercial/projects/po-line-items?po_no=${encodeURIComponent(poNo)}`;
         if (query) url += `&q=${encodeURIComponent(query)}`;
         return await request(url, { method: 'GET' });
+      },
+      async getOtherPoGbpaItems(params = {}) {
+        const q = new URLSearchParams();
+        if (params.po_no) q.set('po_no', params.po_no);
+        if (params.po_type) q.set('po_type', params.po_type);
+        if (params.toggle) q.set('toggle', params.toggle);
+        if (params.customer_name) q.set('customer_name', params.customer_name);
+        const qs = q.toString();
+        return await request(`/commercial/projects/other-po-gbpa-items${qs ? '?' + qs : ''}`, { method: 'GET' });
       },
       async saveProjectExpense(expenseData) {
         return await request('/commercial/projects/expenses', {

@@ -147,6 +147,8 @@ class GbpaMaterialsService:
         page_size: int = 100,
         search: Optional[str] = None,
         customer_name: Optional[str] = None,
+        item_name: Optional[str] = None,
+        item_code: Optional[str] = None,
         status_filter: Optional[str] = None,
         sort_by: str = "item_material_id",
         sort_desc: bool = False
@@ -157,6 +159,8 @@ class GbpaMaterialsService:
             limit=page_size,
             search=search,
             customer_name=customer_name,
+            item_name=item_name,
+            item_code=item_code,
             status_filter=status_filter,
             sort_by=sort_by,
             sort_desc=sort_desc
@@ -429,6 +433,8 @@ class GbpaExpensesService:
         page_size: int = 100,
         search: Optional[str] = None,
         customer_name: Optional[str] = None,
+        item_name: Optional[str] = None,
+        item_code: Optional[str] = None,
         status_filter: Optional[str] = None,
         sort_by: str = "item_expense_id",
         sort_desc: bool = False
@@ -439,6 +445,8 @@ class GbpaExpensesService:
             limit=page_size,
             search=search,
             customer_name=customer_name,
+            item_name=item_name,
+            item_code=item_code,
             status_filter=status_filter,
             sort_by=sort_by,
             sort_desc=sort_desc
@@ -700,6 +708,8 @@ class GbpaInfraService:
         page_size: int = 100,
         search: Optional[str] = None,
         customer_name: Optional[str] = None,
+        item_name: Optional[str] = None,
+        item_code: Optional[str] = None,
         status_filter: Optional[str] = None,
         sort_by: str = "item_infrastructure_id",
         sort_desc: bool = False
@@ -710,6 +720,8 @@ class GbpaInfraService:
             limit=page_size,
             search=search,
             customer_name=customer_name,
+            item_name=item_name,
+            item_code=item_code,
             status_filter=status_filter,
             sort_by=sort_by,
             sort_desc=sort_desc
@@ -755,18 +767,22 @@ class GbpaInfraService:
         inf_desc = (payload.infra_description or payload.infraDescription or "").strip()
         inf_type = (payload.type or payload.infra_type or "Parent").strip()
 
-        # Enforce unique Infra Description (case-insensitive, whitespace-normalized)
+        # Enforce unique Infra Description per (customer_name, item_name)
         if inf_desc:
-            from sqlalchemy import func
             norm_desc = " ".join(inf_desc.split()).lower()
-            existing_descs = self.db.query(IndusCustomerGbpaInfra).filter(
+            desc_q = self.db.query(IndusCustomerGbpaInfra).filter(
                 func.lower(func.trim(IndusCustomerGbpaInfra.customer_name)) == customer_name.strip().lower()
-            ).all()
+            )
+            if payload.item_name and payload.item_name.strip():
+                desc_q = desc_q.filter(
+                    func.lower(func.trim(IndusCustomerGbpaInfra.item_name)) == payload.item_name.strip().lower()
+                )
+            existing_descs = desc_q.all()
             for row in existing_descs:
                 if row.infra_description and " ".join(row.infra_description.split()).lower() == norm_desc:
                     raise HTTPException(
                         status_code=status.HTTP_409_CONFLICT,
-                        detail="This Infra Description already exists. Please select a unique Infra Description."
+                        detail="This Infra Description already exists for this GBPA item. Please select a unique Infra Description."
                     )
 
         resolved_item_name = payload.item_name.strip() if payload.item_name else None
@@ -846,18 +862,23 @@ class GbpaInfraService:
         if inf_desc is not None:
             inf_desc_clean = inf_desc.strip()
             if inf_desc_clean:
-                from sqlalchemy import func
                 target_cust = update_dict.get("customer_name") or item.customer_name or "Indus Tower Ltd"
+                target_item_name = update_dict.get("item_name") if "item_name" in update_dict else item.item_name
                 norm_desc = " ".join(inf_desc_clean.split()).lower()
-                existing_descs = self.db.query(IndusCustomerGbpaInfra).filter(
+                desc_q = self.db.query(IndusCustomerGbpaInfra).filter(
                     IndusCustomerGbpaInfra.item_infrastructure_id != infra_id,
                     func.lower(func.trim(IndusCustomerGbpaInfra.customer_name)) == target_cust.strip().lower()
-                ).all()
+                )
+                if target_item_name and str(target_item_name).strip():
+                    desc_q = desc_q.filter(
+                        func.lower(func.trim(IndusCustomerGbpaInfra.item_name)) == str(target_item_name).strip().lower()
+                    )
+                existing_descs = desc_q.all()
                 for row in existing_descs:
                     if row.infra_description and " ".join(row.infra_description.split()).lower() == norm_desc:
                         raise HTTPException(
                             status_code=status.HTTP_409_CONFLICT,
-                            detail="This Infra Description already exists. Please select a unique Infra Description."
+                            detail="This Infra Description already exists for this GBPA item. Please select a unique Infra Description."
                         )
             update_dict["infra_description"] = inf_desc_clean if inf_desc_clean else None
 

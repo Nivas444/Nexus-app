@@ -6852,7 +6852,7 @@
                   <option value="Labour Cost">Labour Cost</option>
                   <option value="Service Vendor Cost">Service Vendor Cost</option>
                   <option value="Travelling Expenses">Travelling Expenses</option>
-                  <option value="Staff Welfare Expenses">Staff Welfare Expenses</option>
+                  <option value="Food Expenses">Food Expenses</option>
                 </select>
               </div>
             </div>
@@ -6931,7 +6931,7 @@
                   <option value="Labour Cost">Labour Cost</option>
                   <option value="Service Vendor Cost">Service Vendor Cost</option>
                   <option value="Travelling Expenses">Travelling Expenses</option>
-                  <option value="Staff Welfare Expenses">Staff Welfare Expenses</option>
+                  <option value="Food Expenses">Food Expenses</option>
                 </select>
               </div>
             </div>
@@ -17143,7 +17143,7 @@
       <!-- Form Fields (Directly in tab, no nested border) -->
       <div style="display: flex; flex-direction: column; gap: 10px;">
         <!-- 1. Expense Description -->
-        <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+        <div class="pm-field-row" id="rowWmExpenseDescription" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
           <label style="min-width: 170px; font-weight: 600; color: #334155; font-size: 0.95rem; flex-shrink: 0; text-align: left;">Expense Description</label>
           <div style="flex: 1; position: relative;">
             <select id="selWmExpenseDescription" class="form-input-control"
@@ -17154,13 +17154,13 @@
               <option value="Labour Cost">Labour Cost</option>
               <option value="Service Vendor Cost">Service Vendor Cost</option>
               <option value="Travelling Expenses">Travelling Expenses</option>
-              <option value="Staff Welfare Expenses">Staff Welfare Expenses</option>
+              <option value="Food Expenses">Food Expenses</option>
             </select>
           </div>
         </div>
 
         <!-- 2. Qty -->
-        <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+        <div class="pm-field-row" id="rowWmExpenseQty" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
           <label style="min-width: 170px; font-weight: 600; color: #334155; font-size: 0.95rem; flex-shrink: 0; text-align: left;">Qty</label>
           <div style="flex: 1;">
             <input type="number" step="0.01" min="0" id="inpWmExpenseQty" placeholder="0.00" class="form-input-control"
@@ -17169,7 +17169,7 @@
         </div>
 
         <!-- 3. Rate -->
-        <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+        <div class="pm-field-row" id="rowWmExpenseRate" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
           <label style="min-width: 170px; font-weight: 600; color: #334155; font-size: 0.95rem; flex-shrink: 0; text-align: left;">Rate</label>
           <div style="flex: 1;">
             <input type="number" step="0.01" min="0" id="inpWmExpenseRate" placeholder="0.00" class="form-input-control"
@@ -17177,8 +17177,17 @@
           </div>
         </div>
 
+        <!-- 3b. Amount (Service Vendor Payment only) -->
+        <div class="pm-field-row" id="rowWmExpenseAmount" style="display: none; align-items: center; justify-content: space-between; gap: 16px;">
+          <label style="min-width: 170px; font-weight: 600; color: #334155; font-size: 0.95rem; flex-shrink: 0; text-align: left;">Amount</label>
+          <div style="flex: 1;">
+            <input type="number" step="0.01" min="0" id="inpWmExpenseAmount" placeholder="0.00" class="form-input-control"
+              style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 14px; font-size: 0.95rem; color: #0f172a; box-sizing: border-box; outline: none;">
+          </div>
+        </div>
+
         <!-- 4. Remarks -->
-        <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+        <div class="pm-field-row" id="rowWmExpenseRemarks" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
           <label style="min-width: 170px; font-weight: 600; color: #334155; font-size: 0.95rem; flex-shrink: 0; text-align: left;">Remarks</label>
           <div style="flex: 1;">
             <input type="text" id="inpWmExpenseRemarks" placeholder="Enter remarks" class="form-input-control"
@@ -17187,7 +17196,7 @@
         </div>
 
         <!-- 5. Attach Documents -->
-        <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+        <div class="pm-field-row" id="rowWmExpenseAttachDoc" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
           <label style="min-width: 170px; font-weight: 600; color: #334155; font-size: 0.95rem; flex-shrink: 0; text-align: left;">Attach Documents</label>
           <div style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;">
             <input type="file" id="inpWmExpensePdfFile" accept=".pdf,application/pdf" style="display: none;" onchange="handleWmExpensePdfFile(this)">
@@ -17716,12 +17725,12 @@
     </div>
   </div>
 
-  <script src="assets/js/api.js?v=20261203_01"></script>
+  <script src="assets/js/api.js?v=20261204_02"></script>
   <script src="assets/js/module-loader.js?v=20261130_01"></script>
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
   <script src="assets/js/components/excel-filters.js?v=20261201_01"></script>
-  <script src="assets/js/home.js?v=20261203_06"></script>
+  <script src="assets/js/home.js?v=20261204_04"></script>
 </body>
 
 </html>

@@ -29,9 +29,6 @@ def resolve_customer_name(db: Session, comp_identifier: Optional[str]) -> str:
     if not clean_id or clean_id.lower() in ["undefined", "null"]:
         return "Indus Tower Ltd"
 
-    if "indus" in clean_id.lower():
-        return "Indus Tower Ltd"
-
     cust = None
     if clean_id.isdigit():
         cust = db.query(Customer).filter(Customer.customer_id == int(clean_id)).first()
@@ -98,20 +95,13 @@ class IndusProjectRepository:
 
         if customer_name:
             resolved_cust = resolve_customer_name(self.db, customer_name)
-            if "indus" in resolved_cust.lower():
-                query = query.filter(
-                    or_(
-                        IndusCustomerProjectType.customer_name.ilike("%indus%"),
-                        IndusCustomerProjectType.customer_name == "Indus Tower Ltd"
-                    )
-                )
-            else:
-                query = query.filter(IndusCustomerProjectType.customer_name.ilike(f"%{resolved_cust}%"))
+            query = query.filter(
+                func.lower(func.trim(IndusCustomerProjectType.customer_name)) == resolved_cust.strip().lower()
+            )
         else:
             query = query.filter(
                 or_(
-                    IndusCustomerProjectType.customer_name.ilike("%indus%"),
-                    IndusCustomerProjectType.customer_name == "Indus Tower Ltd",
+                    func.lower(func.trim(IndusCustomerProjectType.customer_name)) == "indus tower ltd",
                     IndusCustomerProjectType.customer_name.is_(None)
                 )
             )

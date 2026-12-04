@@ -21,6 +21,8 @@ class GbpaMaterialsRepository:
         limit: int = 100,
         search: Optional[str] = None,
         customer_name: Optional[str] = None,
+        item_name: Optional[str] = None,
+        item_code: Optional[str] = None,
         status_filter: Optional[str] = None,
         sort_by: str = "item_material_id",
         sort_desc: bool = False
@@ -28,11 +30,22 @@ class GbpaMaterialsRepository:
         query = self.db.query(IndusCustomerGbpaMaterial)
 
         if customer_name and customer_name.strip():
-            c_name = customer_name.strip()
-            if "indus" in c_name.lower():
-                query = query.filter(func.lower(IndusCustomerGbpaMaterial.customer_name).like("%indus%"))
-            else:
-                query = query.filter(func.lower(IndusCustomerGbpaMaterial.customer_name) == c_name.lower())
+            c_name = customer_name.strip().lower()
+            query = query.filter(func.lower(func.trim(IndusCustomerGbpaMaterial.customer_name)) == c_name)
+
+        if item_name and item_name.strip() and item_code and item_code.strip():
+            in_low = item_name.strip().lower()
+            ic_low = item_code.strip().lower()
+            query = query.filter(
+                or_(
+                    func.lower(func.trim(IndusCustomerGbpaMaterial.item_name)) == in_low,
+                    func.lower(func.trim(IndusCustomerGbpaMaterial.item_code)) == ic_low
+                )
+            )
+        elif item_name and item_name.strip():
+            query = query.filter(func.lower(func.trim(IndusCustomerGbpaMaterial.item_name)) == item_name.strip().lower())
+        elif item_code and item_code.strip():
+            query = query.filter(func.lower(func.trim(IndusCustomerGbpaMaterial.item_code)) == item_code.strip().lower())
 
         if search and search.strip():
             s = f"%{search.strip().lower()}%"
@@ -125,6 +138,8 @@ class GbpaExpensesRepository:
         limit: int = 100,
         search: Optional[str] = None,
         customer_name: Optional[str] = None,
+        item_name: Optional[str] = None,
+        item_code: Optional[str] = None,
         status_filter: Optional[str] = None,
         sort_by: str = "item_expense_id",
         sort_desc: bool = False
@@ -132,11 +147,22 @@ class GbpaExpensesRepository:
         query = self.db.query(IndusCustomerGbpaExpense)
 
         if customer_name and customer_name.strip():
-            c_name = customer_name.strip()
-            if "indus" in c_name.lower():
-                query = query.filter(func.lower(IndusCustomerGbpaExpense.customer_name).like("%indus%"))
-            else:
-                query = query.filter(func.lower(IndusCustomerGbpaExpense.customer_name) == c_name.lower())
+            c_name = customer_name.strip().lower()
+            query = query.filter(func.lower(func.trim(IndusCustomerGbpaExpense.customer_name)) == c_name)
+
+        if item_name and item_name.strip() and item_code and item_code.strip():
+            in_low = item_name.strip().lower()
+            ic_low = item_code.strip().lower()
+            query = query.filter(
+                or_(
+                    func.lower(func.trim(IndusCustomerGbpaExpense.item_name)) == in_low,
+                    func.lower(func.trim(IndusCustomerGbpaExpense.item_code)) == ic_low
+                )
+            )
+        elif item_name and item_name.strip():
+            query = query.filter(func.lower(func.trim(IndusCustomerGbpaExpense.item_name)) == item_name.strip().lower())
+        elif item_code and item_code.strip():
+            query = query.filter(func.lower(func.trim(IndusCustomerGbpaExpense.item_code)) == item_code.strip().lower())
 
         if search and search.strip():
             s = f"%{search.strip().lower()}%"
@@ -238,6 +264,8 @@ class GbpaInfraRepository:
         limit: int = 100,
         search: Optional[str] = None,
         customer_name: Optional[str] = None,
+        item_name: Optional[str] = None,
+        item_code: Optional[str] = None,
         status_filter: Optional[str] = None,
         sort_by: str = "item_infrastructure_id",
         sort_desc: bool = False
@@ -245,11 +273,22 @@ class GbpaInfraRepository:
         query = self.db.query(IndusCustomerGbpaInfra)
 
         if customer_name and customer_name.strip():
-            c_name = customer_name.strip()
-            if "indus" in c_name.lower():
-                query = query.filter(func.lower(IndusCustomerGbpaInfra.customer_name).like("%indus%"))
-            else:
-                query = query.filter(func.lower(IndusCustomerGbpaInfra.customer_name) == c_name.lower())
+            c_name = customer_name.strip().lower()
+            query = query.filter(func.lower(func.trim(IndusCustomerGbpaInfra.customer_name)) == c_name)
+
+        if item_name and item_name.strip() and item_code and item_code.strip():
+            in_low = item_name.strip().lower()
+            ic_low = item_code.strip().lower()
+            query = query.filter(
+                or_(
+                    func.lower(func.trim(IndusCustomerGbpaInfra.item_name)) == in_low,
+                    func.lower(func.trim(IndusCustomerGbpaInfra.item_code)) == ic_low
+                )
+            )
+        elif item_name and item_name.strip():
+            query = query.filter(func.lower(func.trim(IndusCustomerGbpaInfra.item_name)) == item_name.strip().lower())
+        elif item_code and item_code.strip():
+            query = query.filter(func.lower(func.trim(IndusCustomerGbpaInfra.item_code)) == item_code.strip().lower())
 
         if search and search.strip():
             s = f"%{search.strip().lower()}%"

@@ -486,6 +486,99 @@ def get_po_line_items(
     return {"success": True, "count": len(items), "data": items}
 
 
+@router.get("/projects/other-po-gbpa-items", summary="Get GBPA items present in different POs filtered by toggle and Capex/Opex")
+def get_other_po_gbpa_items(
+    po_no: Optional[str] = Query(None, description="Current active PO Number to exclude"),
+    po_type: Optional[str] = Query(None, description="PO Type filter: Capex or Opex"),
+    toggle: str = Query("expenses", description="GBPA toggle filter: expenses, materials, or infra"),
+    customer_name: Optional[str] = Query(None, description="Customer name filter"),
+    project_db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
+    _auth: AuthenticatedUser = Depends(get_current_user)
+):
+    """
+    Returns distinct Active GBPA items whose item_code appears in a different PO number
+    in telecom_indus_po, filtered by the requested GBPA toggle (expenses/materials/infra)
+    and PO type (Capex/Opex).
+    """
+    from sqlalchemy import func
+    from app.models.commercial_project import TelecomIndusPo, TelecomProject
+    from app.models.indus_gbpa import IndusCustomerGbpa
+
+    clean_po = str(po_no or "").strip()
+    po_type_norm = ""
+    if po_type and str(po_type).strip():
+        pt = str(po_type).strip().lower()
+        po_type_norm = "opex" if "opex" in pt else ("capex" if "capex" in pt else "")
+    elif clean_po:
+        proj = project_db.query(TelecomProject).filter(TelecomProject.po_no == clean_po).first()
+        if proj and proj.po_type:
+            pt = str(proj.po_type).strip().lower()
+            po_type_norm = "opex" if "opex" in pt else ("capex" if "capex" in pt else "")
+
+    other_q = project_db.query(TelecomIndusPo.item_code).filter(
+        TelecomIndusPo.item_code.isnot(None),
+        func.trim(TelecomIndusPo.item_code) != ""
+    )
+    if clean_po:
+        other_q = other_q.filter(TelecomIndusPo.po_no != clean_po)
+    other_codes = {str(r[0]).strip().lower() for r in other_q.distinct().all() if r[0] and str(r[0]).strip()}
+
+    current_codes = set()
+    if clean_po:
+        cur_rows = project_db.query(TelecomIndusPo.item_code).filter(
+            TelecomIndusPo.po_no == clean_po,
+            TelecomIndusPo.item_code.isnot(None)
+        ).distinct().all()
+        current_codes = {str(r[0]).strip().lower() for r in cur_rows if r[0] and str(r[0]).strip()}
+
+    eligible_codes = other_codes - current_codes
+    if not eligible_codes:
+        return {"success": True, "count": 0, "po_type": po_type_norm, "data": []}
+
+    toggle_clean = str(toggle or "expenses").strip().lower()
+
+    def _run_gbpa_query(use_customer: bool):
+        q = master_db.query(IndusCustomerGbpa).filter(
+            IndusCustomerGbpa.item_code.isnot(None),
+            func.lower(func.trim(IndusCustomerGbpa.item_code)).in_(list(eligible_codes)),
+            ~func.lower(func.coalesce(IndusCustomerGbpa.status, "Active")).like("%in%")
+        )
+        if use_customer and customer_name and str(customer_name).strip():
+            q = q.filter(func.lower(func.trim(IndusCustomerGbpa.customer_name)) == str(customer_name).strip().lower())
+        if po_type_norm:
+            q = q.filter(func.lower(func.trim(IndusCustomerGbpa.item_type)) == po_type_norm)
+        if toggle_clean == "materials":
+            q = q.filter(IndusCustomerGbpa.materials_enabled.is_(True))
+        elif toggle_clean == "infra":
+            q = q.filter(IndusCustomerGbpa.infra_enabled.is_(True))
+        else:
+            q = q.filter(IndusCustomerGbpa.expenses_enabled.is_(True))
+        return q.order_by(IndusCustomerGbpa.item_name.asc()).all()
+
+    gbpa_rows = _run_gbpa_query(use_customer=True)
+    if not gbpa_rows and customer_name and str(customer_name).strip():
+        gbpa_rows = _run_gbpa_query(use_customer=False)
+
+    seen_names = set()
+    data = []
+    for g in gbpa_rows:
+        name = str(g.item_name or "").strip()
+        if not name or name.lower() in seen_names:
+            continue
+        seen_names.add(name.lower())
+        data.append({
+            "item_id": g.item_id,
+            "item_code": g.item_code or "",
+            "item_name": name,
+            "item_type": g.item_type or "",
+            "uom": g.uom or "",
+            "rate": float(g.rate) if g.rate is not None else 0.0
+        })
+
+    return {"success": True, "count": len(data), "po_type": po_type_norm, "data": data}
+
+
 @router.post("/projects/expenses", summary="Create or Save Project Expense")
 def create_project_expense(
     payload: dict,

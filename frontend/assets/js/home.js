@@ -1005,16 +1005,34 @@ window.loadProjectInfraFromApi = async function() {
       ? window._pmInfraAddedCategoriesByKey[projKey]
       : [];
 
+    // Also load DB-saved indus_project_infra rows for this PO + Site
+    const dbFilledByCat = {};
+    if (activePoNo && window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.getProjectInfraItems === 'function') {
+      try {
+        const dbRes = await window.NexusApi.commercial.getProjectInfraItems(activePoNo, ids.siteId || '');
+        const dbItems = (dbRes && Array.isArray(dbRes.data)) ? dbRes.data : [];
+        dbItems.forEach(d => {
+          const k = String(d.category || '').trim().toLowerCase();
+          if (k) dbFilledByCat[k] = d;
+        });
+      } catch (e) {
+        console.warn('Failed to fetch saved project infra rows from DB:', e);
+      }
+    }
+
     const uniqueCategories = Array.from(new Set([...gbpaNames, ...addedManual]));
     const filledMap = window._pmInfraFilledByKey[projKey] || {};
 
     projectInfraData.length = 0;
     uniqueCategories.forEach((catName, idx) => {
-      const saved = filledMap[catName.toLowerCase()] || {};
+      const catKey = catName.toLowerCase();
+      const dbSaved = dbFilledByCat[catKey] || {};
+      const memSaved = filledMap[catKey] || {};
+      const saved = { ...dbSaved, ...memSaved };
       projectInfraData.push({
         id: `pm-infra-${idx + 1}`,
         category: catName,
-        itemCode: itemCodeByCat[catName.toLowerCase()] || saved.itemCode || '',
+        itemCode: itemCodeByCat[catKey] || saved.itemCode || '',
         docType: saved.docType || '',
         boqNo: saved.boqNo || '',
         boqDate: saved.boqDate || '',
@@ -22611,8 +22629,28 @@ window.saveNewExpenseItemName = async function() {
   }
 
   if (window._addItemNameOpenedFromPoExpense) {
+    const activeProjectPo = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
     const ids = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
-    const key = `${ids.poNo || ''}::${ids.siteId || ''}`;
+    const activePoNo = ids.poNo || (activeProjectPo && (activeProjectPo.poNo || activeProjectPo.po_no)) || '';
+    const activeSiteId = ids.siteId || (activeProjectPo && (activeProjectPo.siteId || activeProjectPo.site_id)) || '';
+    const activeCust = (activeProjectPo && (activeProjectPo.customerName || activeProjectPo.customer)) || 'Indus Tower Ltd';
+    const matchedOther = (Array.isArray(window._gbpaItemsForProjectExpenseLineItem) ? window._gbpaItemsForProjectExpenseLineItem : [])
+      .find(it => String(it.item_name || it.itemName || '').trim().toLowerCase() === val.toLowerCase());
+    if (activePoNo && window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.addPoItem === 'function') {
+      try {
+        await window.NexusApi.commercial.addPoItem({
+          po_no: activePoNo,
+          site_id: activeSiteId,
+          customer_name: activeCust,
+          item_name: val,
+          item_code: matchedOther ? (matchedOther.item_code || '') : '',
+          module: 'expense'
+        });
+      } catch (err) {
+        console.warn('Failed to persist added PO Expense item to DB:', err);
+      }
+    }
+    const key = `${ids.poNo || activePoNo || ''}::${ids.siteId || activeSiteId || ''}`;
     if (!window._pmPoExpenseAddedItemNamesByKey) window._pmPoExpenseAddedItemNamesByKey = {};
     if (!Array.isArray(window._pmPoExpenseAddedItemNamesByKey[key])) window._pmPoExpenseAddedItemNamesByKey[key] = [];
     const exists = window._pmPoExpenseAddedItemNamesByKey[key].some(n => String(n).trim().toLowerCase() === val.toLowerCase());
@@ -38993,7 +39031,22 @@ window.submitAddBoqName = async function() {
     rate: matched ? (matched.rate || matched.po_rate || 0) : 0
   };
 
-  if (window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.saveProjectMaterial === 'function') {
+  const matchedOtherMat = (Array.isArray(window._gbpaItemsForProjectMaterial) ? window._gbpaItemsForProjectMaterial : [])
+    .find(it => String(it.item_name || it.itemName || '').trim().toLowerCase() === selectedMaterial.toLowerCase());
+  if (poNo && window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.addPoItem === 'function') {
+    try {
+      await window.NexusApi.commercial.addPoItem({
+        po_no: poNo,
+        site_id: siteId,
+        customer_name: custName,
+        item_name: selectedMaterial,
+        item_code: matchedOtherMat ? (matchedOtherMat.item_code || '') : '',
+        module: 'material'
+      });
+    } catch (err) {
+      console.warn('Failed to persist added Material item into telecom_indus_po/project_materials:', err);
+    }
+  } else if (window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.saveProjectMaterial === 'function') {
     try {
       await window.NexusApi.commercial.saveProjectMaterial(payload);
     } catch (err) {
@@ -39601,8 +39654,29 @@ window.togglePmInfraViewEditMode = function() {
   row.qy = qty;
   row.status = (docType || boqNo || boqDate || infraDesc || qty) ? 'Active' : '';
 
+  const activeProjInf = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
   const ids = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
-  const projKey = `${ids.poNo || ''}::${ids.siteId || ''}`;
+  const activePoNoInf = ids.poNo || (activeProjInf && (activeProjInf.poNo || activeProjInf.po_no)) || '';
+  const activeSiteIdInf = ids.siteId || (activeProjInf && (activeProjInf.siteId || activeProjInf.site_id)) || '';
+  const activeCustInf = (activeProjInf && (activeProjInf.customerName || activeProjInf.customer)) || 'Indus Tower Ltd';
+
+  if (window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.saveProjectInfraItem === 'function') {
+    window.NexusApi.commercial.saveProjectInfraItem({
+      po_no: activePoNoInf,
+      site_id: activeSiteIdInf,
+      customer_name: activeCustInf,
+      category: row.category,
+      docType: row.docType,
+      boqNo: row.boqNo,
+      boqDate: row.boqDate,
+      infraDescription: row.infraDescription,
+      installationType: row.installationType,
+      qy: row.qy,
+      status: row.status || 'Active'
+    }).catch(err => console.warn('Failed to persist infra details to DB:', err));
+  }
+
+  const projKey = `${ids.poNo || activePoNoInf || ''}::${ids.siteId || activeSiteIdInf || ''}`;
   if (!window._pmInfraFilledByKey) window._pmInfraFilledByKey = {};
   if (!window._pmInfraFilledByKey[projKey]) window._pmInfraFilledByKey[projKey] = {};
   window._pmInfraFilledByKey[projKey][String(row.category || '').trim().toLowerCase()] = {
@@ -39741,7 +39815,7 @@ window.selectPmAddInfraSearch = function(val) {
   if (dropdown) dropdown.style.display = 'none';
 };
 
-window.submitPmAddInfraSearch = function() {
+window.submitPmAddInfraSearch = async function() {
   const inp = document.getElementById('inpAddPmInfraSearch');
   const selected = inp ? inp.value.trim() : '';
   if (!selected) {
@@ -39749,8 +39823,30 @@ window.submitPmAddInfraSearch = function() {
     return;
   }
 
+  const activeProj = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
   const ids = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
-  const projKey = `${ids.poNo || ''}::${ids.siteId || ''}`;
+  const activePoNo = ids.poNo || (activeProj && (activeProj.poNo || activeProj.po_no)) || '';
+  const activeSiteId = ids.siteId || (activeProj && (activeProj.siteId || activeProj.site_id)) || '';
+  const activeCust = (activeProj && (activeProj.customerName || activeProj.customer)) || 'Indus Tower Ltd';
+  const matchedOtherInf = (Array.isArray(window._pmInfraAddSearchGbpaCache) ? window._pmInfraAddSearchGbpaCache : [])
+    .find(it => String(it.item_name || it.itemName || '').trim().toLowerCase() === selected.toLowerCase());
+
+  if (activePoNo && window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.addPoItem === 'function') {
+    try {
+      await window.NexusApi.commercial.addPoItem({
+        po_no: activePoNo,
+        site_id: activeSiteId,
+        customer_name: activeCust,
+        item_name: selected,
+        item_code: matchedOtherInf ? (matchedOtherInf.item_code || '') : '',
+        module: 'infra'
+      });
+    } catch (err) {
+      console.warn('Failed to persist added Infra item to DB:', err);
+    }
+  }
+
+  const projKey = `${ids.poNo || activePoNo || ''}::${ids.siteId || activeSiteId || ''}`;
   if (!window._pmInfraAddedCategoriesByKey) window._pmInfraAddedCategoriesByKey = {};
   if (!Array.isArray(window._pmInfraAddedCategoriesByKey[projKey])) window._pmInfraAddedCategoriesByKey[projKey] = [];
 
@@ -39760,6 +39856,7 @@ window.submitPmAddInfraSearch = function() {
     projectInfraData.push({
       id: `pm-infra-${Date.now()}`,
       category: selected,
+      itemCode: matchedOtherInf ? (matchedOtherInf.item_code || '') : '',
       docType: '',
       boqNo: '',
       boqDate: '',

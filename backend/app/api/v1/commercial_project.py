@@ -672,6 +672,305 @@ def get_current_po_gbpa_items(
     return {"success": True, "count": len(data), "data": data}
 
 
+@router.post("/projects/add-po-item", summary="Add an item to telecom_indus_po with po_qty=0 and into respective project table")
+def add_project_po_item(
+    payload: dict,
+    project_db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
+    _auth: AuthenticatedUser = Depends(get_current_user)
+):
+    """
+    When a user adds an item via + in Projects -> Expense / Material / Infra:
+    1. Inserts the item into `telecom_indus_po` with `po_qty = 0` (if not already present for this PO + Site).
+    2. Inserts a corresponding row into `project_expenses`, `project_materials`, or `indus_project_infra`.
+    """
+    from decimal import Decimal
+    from sqlalchemy import func
+    from app.models.commercial_project import (
+        TelecomIndusPo,
+        ProjectExpense,
+        ProjectMaterial,
+        IndusProjectInfra,
+    )
+    from app.models.indus_gbpa import IndusCustomerGbpa
+
+    po_no = str((payload or {}).get("po_no") or "").strip()
+    site_id = str((payload or {}).get("site_id") or "").strip()
+    customer_name = str((payload or {}).get("customer_name") or "Indus Tower Ltd").strip()
+    item_name = str((payload or {}).get("item_name") or "").strip()
+    item_code = str((payload or {}).get("item_code") or "").strip()
+    module = str((payload or {}).get("module") or "expense").strip().lower()
+
+    if not po_no or not item_name:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="po_no and item_name are required."
+        )
+
+    # Resolve canonical GBPA item metadata (item_code, uom, rate, hsn_sac)
+    gbpa_row = None
+    if item_code:
+        gbpa_row = master_db.query(IndusCustomerGbpa).filter(
+            func.lower(func.trim(IndusCustomerGbpa.item_code)) == item_code.lower()
+        ).first()
+    if not gbpa_row:
+        gbpa_row = master_db.query(IndusCustomerGbpa).filter(
+            func.lower(func.trim(IndusCustomerGbpa.item_name)) == item_name.lower()
+        ).first()
+
+    resolved_code = (gbpa_row.item_code.strip() if gbpa_row and gbpa_row.item_code else item_code) or item_name[:100]
+    resolved_desc = (gbpa_row.item_description or gbpa_row.item_name or item_name) if gbpa_row else item_name
+    resolved_uom = (gbpa_row.uom or "Nos") if gbpa_row else "Nos"
+    resolved_rate = Decimal(str(gbpa_row.rate or 0)) if gbpa_row else Decimal("0")
+    resolved_hsn = (gbpa_row.hsn_sac or "HSN") if gbpa_row else "HSN"
+    resolved_hsn_code = (gbpa_row.hsn_sac_code or "") if gbpa_row else ""
+
+    # 1. Upsert into telecom_indus_po with po_qty = 0
+    po_q = project_db.query(TelecomIndusPo).filter(
+        TelecomIndusPo.po_no == po_no,
+        func.lower(func.trim(TelecomIndusPo.item_code)) == resolved_code.lower()
+    )
+    if site_id:
+        po_q = po_q.filter(TelecomIndusPo.site_id == site_id)
+    existing_po_line = po_q.first()
+    po_line_created = False
+
+    if not existing_po_line:
+        max_line = (
+            project_db.query(func.max(TelecomIndusPo.line_number))
+            .filter(TelecomIndusPo.po_no == po_no)
+            .scalar()
+        )
+        next_line_no = int(max_line or 0) + 10
+        new_po_line = TelecomIndusPo(
+            company_name="Nexus",
+            customer_name=customer_name,
+            po_no=po_no,
+            site_id=site_id or None,
+            line_number=next_line_no,
+            hsn_sac=resolved_hsn,
+            hsn_sac_code=resolved_hsn_code or None,
+            item_code=resolved_code,
+            item_description=resolved_desc,
+            uom=resolved_uom,
+            po_qty=Decimal("0"),
+            po_rate=resolved_rate,
+            po_amount=Decimal("0"),
+            gst_amount=Decimal("0"),
+            po_total_amount=Decimal("0"),
+            jms_qty=Decimal("0"),
+            jms_amount=Decimal("0"),
+            jms_status="Pending",
+        )
+        project_db.add(new_po_line)
+        project_db.flush()
+        existing_po_line = new_po_line
+        po_line_created = True
+
+    # 2. Insert into respective module table in Project DB
+    module_record_id = None
+    if module == "expense":
+        exp_q = project_db.query(ProjectExpense).filter(
+            ProjectExpense.po_no == po_no,
+            func.lower(func.trim(ProjectExpense.expense_name)) == item_name.lower()
+        )
+        if site_id:
+            exp_q = exp_q.filter(ProjectExpense.site_id == site_id)
+        existing_exp = exp_q.first()
+        if not existing_exp:
+            existing_exp = ProjectExpense(
+                company_name="Nexus",
+                customer_name=customer_name,
+                po_no=po_no,
+                site_id=site_id or None,
+                expense_head="PO Expense",
+                expense_name=item_name,
+                expense_description=item_name,
+                expense_type="PO Expense",
+                uom=resolved_uom,
+                qty=Decimal("0"),
+                rate=resolved_rate,
+                amount=Decimal("0"),
+                approved_amount=Decimal("0"),
+                transferred_amount=Decimal("0"),
+                payable_amount=Decimal("0"),
+                status="Pending",
+            )
+            project_db.add(existing_exp)
+            project_db.flush()
+        module_record_id = existing_exp.expense_management_id
+    elif module == "material":
+        mat_q = project_db.query(ProjectMaterial).filter(
+            ProjectMaterial.po_no == po_no,
+            func.lower(func.trim(ProjectMaterial.materials_name)) == item_name.lower()
+        )
+        if site_id:
+            mat_q = mat_q.filter(ProjectMaterial.site_id == site_id)
+        existing_mat = mat_q.first()
+        if not existing_mat:
+            existing_mat = ProjectMaterial(
+                company_name="Nexus",
+                customer_name=customer_name,
+                po_no=po_no,
+                site_id=site_id or None,
+                materials_name=item_name,
+                materials_description=resolved_desc,
+                uom=resolved_uom,
+                request_qty=Decimal("0"),
+                dispatched_qty=Decimal("0"),
+                mrn_qty=Decimal("0"),
+                jms_qty=Decimal("0"),
+                rate=resolved_rate,
+                amount=Decimal("0"),
+            )
+            project_db.add(existing_mat)
+            project_db.flush()
+        module_record_id = existing_mat.material_management_id
+    elif module == "infra":
+        inf_q = project_db.query(IndusProjectInfra).filter(
+            IndusProjectInfra.po_no == po_no,
+            func.lower(func.trim(IndusProjectInfra.infra_category)) == item_name.lower()
+        )
+        if site_id:
+            inf_q = inf_q.filter(IndusProjectInfra.site_id == site_id)
+        existing_inf = inf_q.first()
+        if not existing_inf:
+            existing_inf = IndusProjectInfra(
+                company_name="Nexus",
+                customer_name=customer_name,
+                po_no=po_no,
+                site_id=site_id or None,
+                infra_category=item_name,
+                uom=resolved_uom,
+                qty=Decimal("0"),
+                status="Pending",
+            )
+            project_db.add(existing_inf)
+            project_db.flush()
+        module_record_id = existing_inf.infrastructure_management_id
+
+    project_db.commit()
+    return {
+        "success": True,
+        "po_line_item_id": existing_po_line.project_po_line_item_id,
+        "po_line_created": po_line_created,
+        "po_qty": float(existing_po_line.po_qty or 0),
+        "item_code": resolved_code,
+        "item_name": item_name,
+        "module": module,
+        "module_record_id": module_record_id,
+    }
+
+
+@router.get("/projects/infra-items", summary="List saved indus_project_infra rows for a PO / Site")
+def get_project_infra_items(
+    po_no: Optional[str] = Query(None, description="PO Number"),
+    site_id: Optional[str] = Query(None, description="Site ID"),
+    project_db: Session = Depends(get_project_db),
+    _auth: AuthenticatedUser = Depends(get_current_user)
+):
+    from app.models.commercial_project import IndusProjectInfra
+
+    q = project_db.query(IndusProjectInfra)
+    if po_no and str(po_no).strip():
+        q = q.filter(IndusProjectInfra.po_no == str(po_no).strip())
+    if site_id and str(site_id).strip():
+        q = q.filter(IndusProjectInfra.site_id == str(site_id).strip())
+    rows = q.order_by(IndusProjectInfra.infrastructure_management_id.asc()).all()
+    data = []
+    for r in rows:
+        data.append({
+            "id": r.infrastructure_management_id,
+            "po_no": r.po_no or "",
+            "site_id": r.site_id or "",
+            "category": r.infra_category or "",
+            "docType": r.document_type or "",
+            "boqNo": r.boq_number or "",
+            "boqDate": r.boq_date.isoformat() if r.boq_date else "",
+            "infraDescription": r.infra_description or "",
+            "installationType": r.installation_type or "",
+            "qy": str(r.qty) if r.qty is not None and float(r.qty) != 0 else "",
+            "status": r.status or "",
+        })
+    return {"success": True, "count": len(data), "data": data}
+
+
+@router.post("/projects/save-infra-item", summary="Upsert Projects -> Infra details into indus_project_infra")
+def save_project_infra_item(
+    payload: dict,
+    project_db: Session = Depends(get_project_db),
+    _auth: AuthenticatedUser = Depends(get_current_user)
+):
+    from decimal import Decimal
+    from datetime import datetime
+    from sqlalchemy import func
+    from app.models.commercial_project import IndusProjectInfra
+
+    po_no = str((payload or {}).get("po_no") or "").strip()
+    site_id = str((payload or {}).get("site_id") or "").strip()
+    customer_name = str((payload or {}).get("customer_name") or "Indus Tower Ltd").strip()
+    category = str((payload or {}).get("category") or (payload or {}).get("infra_category") or "").strip()
+    if not category:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="category is required.")
+
+    doc_type = str((payload or {}).get("docType") or (payload or {}).get("document_type") or "").strip() or None
+    boq_no = str((payload or {}).get("boqNo") or (payload or {}).get("boq_number") or "").strip() or None
+    boq_date_raw = str((payload or {}).get("boqDate") or (payload or {}).get("boq_date") or "").strip()
+    boq_date_val = None
+    if boq_date_raw:
+        for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y"):
+            try:
+                boq_date_val = datetime.strptime(boq_date_raw[:10], fmt).date()
+                break
+            except Exception:
+                continue
+    infra_desc = str((payload or {}).get("infraDescription") or (payload or {}).get("infra_description") or "").strip() or None
+    install_type = str((payload or {}).get("installationType") or (payload or {}).get("installation_type") or "").strip() or None
+    qty_raw = str((payload or {}).get("qy") or (payload or {}).get("qty") or "0").strip()
+    try:
+        qty_val = Decimal(qty_raw) if qty_raw else Decimal("0")
+    except Exception:
+        qty_val = Decimal("0")
+    status_val = str((payload or {}).get("status") or "Active").strip() or "Active"
+
+    q = project_db.query(IndusProjectInfra).filter(
+        func.lower(func.trim(IndusProjectInfra.infra_category)) == category.lower()
+    )
+    if po_no:
+        q = q.filter(IndusProjectInfra.po_no == po_no)
+    if site_id:
+        q = q.filter(IndusProjectInfra.site_id == site_id)
+    rec = q.first()
+
+    if rec:
+        rec.document_type = doc_type
+        rec.boq_number = boq_no
+        rec.boq_date = boq_date_val
+        rec.infra_description = infra_desc
+        rec.installation_type = install_type
+        rec.qty = qty_val
+        rec.status = status_val
+    else:
+        rec = IndusProjectInfra(
+            company_name="Nexus",
+            customer_name=customer_name,
+            po_no=po_no or None,
+            site_id=site_id or None,
+            document_type=doc_type,
+            boq_number=boq_no,
+            boq_date=boq_date_val,
+            infra_category=category,
+            infra_description=infra_desc,
+            installation_type=install_type,
+            qty=qty_val,
+            status=status_val,
+        )
+        project_db.add(rec)
+    project_db.commit()
+    project_db.refresh(rec)
+    return {"success": True, "id": rec.infrastructure_management_id}
+
+
 @router.post("/projects/export-pm-excel", summary="Export YTS/WIP/HOLD/NR worklist rows to Excel (.xlsx)")
 def export_pm_worklist_excel(
     payload: dict,

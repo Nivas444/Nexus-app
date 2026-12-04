@@ -2478,6 +2478,25 @@
         const qs = q.toString();
         return await request(`/commercial/projects/current-po-gbpa-items${qs ? '?' + qs : ''}`, { method: 'GET' });
       },
+      async addPoItem(payload) {
+        return await request('/commercial/projects/add-po-item', {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        });
+      },
+      async getProjectInfraItems(poNo, siteId) {
+        const q = new URLSearchParams();
+        if (poNo) q.set('po_no', poNo);
+        if (siteId) q.set('site_id', siteId);
+        const qs = q.toString();
+        return await request(`/commercial/projects/infra-items${qs ? '?' + qs : ''}`, { method: 'GET' });
+      },
+      async saveProjectInfraItem(payload) {
+        return await request('/commercial/projects/save-infra-item', {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        });
+      },
       async saveProjectExpense(expenseData) {
         return await request('/commercial/projects/expenses', {
           method: 'POST',

@@ -991,13 +991,16 @@ window.loadProjectInfraFromApi = async function() {
     }
 
     const itemCodeByCat = {};
+    const infraTypeByCat = {};
     const gbpaNames = [];
     poGbpaItems.forEach(it => {
       const nm = String(it.item_name || it.itemName || '').trim();
       const cd = String(it.item_code || it.itemCode || '').trim();
+      const iType = String(it.infra_type || it.infraType || '').trim();
       if (nm) {
         gbpaNames.push(nm);
         if (cd) itemCodeByCat[nm.toLowerCase()] = cd;
+        if (iType) infraTypeByCat[nm.toLowerCase()] = iType;
       }
     });
 
@@ -1033,7 +1036,7 @@ window.loadProjectInfraFromApi = async function() {
         id: `pm-infra-${idx + 1}`,
         category: catName,
         itemCode: itemCodeByCat[catKey] || saved.itemCode || '',
-        docType: saved.docType || '',
+        docType: infraTypeByCat[catKey] || saved.docType || '',
         boqNo: saved.boqNo || '',
         boqDate: saved.boqDate || '',
         infraDescription: saved.infraDescription || '',
@@ -17488,17 +17491,26 @@ window.renderPoCapexTable = function() {
     return;
   }
 
-  tbody.innerHTML = filtered.map(item => `
+  tbody.innerHTML = filtered.map(item => {
+    const isAdded = Boolean(item.isAddedItem);
+    const cellColor = isAdded ? '#dc2626' : '#334155';
+    const fontWeight = isAdded ? 'font-weight: 600;' : '';
+    const lineNoDisplay = isAdded ? '' : (item.lineNo || '');
+    const qtyDisplay = isAdded ? '0' : (typeof item.qty === 'number' ? item.qty.toFixed(2) : item.qty);
+    const rateDisplay = isAdded ? '' : ((typeof formatIndianCurrency === 'function') ? formatIndianCurrency(item.rate) : Number(item.rate).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+    const amtDisplay = isAdded ? '' : ((typeof formatIndianCurrency === 'function') ? formatIndianCurrency(item.amount) : Number(item.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+    return `
     <tr style="border-bottom: 1px solid #e2e8f0;">
-      <td style="text-align: center; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">${item.lineNo}</td>
-      <td style="text-align: left; width: 22ch; min-width: 22ch; max-width: 22ch; padding: 12px 8px; color: #334155; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${item.itemCode}</td>
-      <td style="text-align: left; min-width: 30ch; padding: 12px 12px; color: #334155; font-size: 0.9rem;">${item.description}</td>
-      <td style="text-align: center; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">${item.uom}</td>
-      <td style="text-align: right; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">${typeof item.qty === 'number' ? item.qty.toFixed(2) : item.qty}</td>
-      <td style="text-align: right; width: 15ch; min-width: 15ch; max-width: 15ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">${(typeof formatIndianCurrency === 'function') ? formatIndianCurrency(item.rate) : Number(item.rate).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-      <td style="text-align: right; width: 15ch; min-width: 15ch; max-width: 15ch; padding: 12px 8px; color: #334155; font-size: 0.9rem;">${(typeof formatIndianCurrency === 'function') ? formatIndianCurrency(item.amount) : Number(item.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+      <td style="text-align: center; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px; color: ${cellColor}; ${fontWeight} font-size: 0.9rem;">${lineNoDisplay}</td>
+      <td style="text-align: left; width: 22ch; min-width: 22ch; max-width: 22ch; padding: 12px 8px; color: ${cellColor}; ${fontWeight} font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${item.itemCode}</td>
+      <td style="text-align: left; min-width: 30ch; padding: 12px 12px; color: ${cellColor}; ${fontWeight} font-size: 0.9rem;">${item.description}</td>
+      <td style="text-align: center; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px; color: ${cellColor}; ${fontWeight} font-size: 0.9rem;">${item.uom}</td>
+      <td style="text-align: right; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 12px 8px; color: ${cellColor}; ${fontWeight} font-size: 0.9rem;">${qtyDisplay}</td>
+      <td style="text-align: right; width: 15ch; min-width: 15ch; max-width: 15ch; padding: 12px 8px; color: ${cellColor}; ${fontWeight} font-size: 0.9rem;">${rateDisplay}</td>
+      <td style="text-align: right; width: 15ch; min-width: 15ch; max-width: 15ch; padding: 12px 8px; color: ${cellColor}; ${fontWeight} font-size: 0.9rem;">${amtDisplay}</td>
     </tr>
-  `).join('');
+  `;
+  }).join('');
   updatePoCapexTotalAmount();
 };
 
@@ -17593,19 +17605,21 @@ window.openPoCapexModal = async function(titleText) {
       const res = await NexusApi.commercial.jms.getPoDetails(poNo, siteId);
       if (res && Array.isArray(res.lineItems) && res.lineItems.length > 0) {
         poCapexItemsData = res.lineItems.map(item => {
+          const isAdded = Boolean(item.isAddedItem) || (!item.lineNo && Number(item.poQty) === 0 && Number(item.rate) === 0 && Number(item.amount) === 0);
           const rVal = parseFloat(item.rate) || 0;
           const qVal = (item.poQty !== undefined && item.poQty !== null) ? parseFloat(item.poQty) : (parseFloat(item.qty) || 1);
           const amtVal = rVal * qVal;
           return {
-            lineNo: String(item.lineNo || '10'),
+            lineNo: isAdded ? '' : String(item.lineNo || '10'),
             itemCode: item.itemCode || '',
             description: item.itemName || item.itemDescription || '',
             uom: item.uom || 'Nos',
-            qty: qVal,
-            rate: rVal,
-            amount: amtVal,
+            qty: isAdded ? 0 : qVal,
+            rate: isAdded ? null : rVal,
+            amount: isAdded ? null : amtVal,
             gst: 0,
-            total: amtVal
+            total: isAdded ? 0 : amtVal,
+            isAddedItem: isAdded
           };
         });
       }
@@ -21187,13 +21201,82 @@ window.renderPoExpenseSavedTable = function() {
   }).join('');
 };
 
-window.submitPoExpenseModal = function() {
+window.syncProjectExpensesToMaster = async function(rows, categoryLabel) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (list.length === 0) return { synced: 0, skipped: 0 };
+
+  const activeProject = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
+  const projPoTypeRaw = (activeProject && (activeProject.poType || activeProject.po_type || activeProject.type)) || '';
+  const expenseHead = String(projPoTypeRaw).trim().toLowerCase() === 'capex' ? 'Capex' : 'Opex';
+  const catName = String(categoryLabel || 'Operational Expenses').trim();
+
+  let synced = 0;
+  let skipped = 0;
+  for (const row of list) {
+    const rawDesc = String(row.description || row.expenseDescription || row.remarks || '').trim();
+    if (!rawDesc) continue;
+    const gstVal = (row.gstRate !== undefined && row.gstRate !== null && row.gstRate !== '')
+      ? Number(row.gstRate)
+      : (typeof window._getMasterExpenseGstPercent === 'function' ? window._getMasterExpenseGstPercent(rawDesc) : 18);
+    const payload = {
+      expense_name: rawDesc,
+      expense_category: catName,
+      expense_sub_category: String(row.remarks || rawDesc).trim(),
+      expense_description: String(row.remarks || rawDesc).trim(),
+      expense_head: expenseHead,
+      uom: String(row.uom || 'Nos').trim(),
+      gst_rate: isNaN(gstVal) ? 18 : gstVal,
+      depreciation: false,
+      rcm: false,
+      status: 'Active'
+    };
+    try {
+      const res = await fetch('/api/v1/master/expenses', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        synced++;
+      } else if (res.status === 409) {
+        skipped++;
+      } else {
+        console.warn('Master expense sync returned status:', res.status, rawDesc);
+      }
+    } catch (err) {
+      console.warn('Failed to sync expense row to Master -> Expense:', rawDesc, err);
+    }
+  }
+
+  if (typeof loadMasterExpensesFromApi === 'function') {
+    try {
+      await loadMasterExpensesFromApi();
+    } catch (e) {}
+  }
+  return { synced, skipped };
+};
+
+window.submitPoExpenseModal = async function() {
+  const poItems = (typeof wmExpensesDataStore !== 'undefined' && Array.isArray(wmExpensesDataStore))
+    ? wmExpensesDataStore.filter(r => {
+        const c = (typeof normalizeExpenseCategory === 'function') ? normalizeExpenseCategory(r.category) : (r.category || '');
+        return c === 'PO Expenses';
+      })
+    : [];
+  const rowsToSync = poItems.length > 0
+    ? poItems
+    : (Array.isArray(window.poExpenseSavedItems) ? window.poExpenseSavedItems : []);
+
+  if (rowsToSync.length > 0 && typeof window.syncProjectExpensesToMaster === 'function') {
+    await window.syncProjectExpensesToMaster(rowsToSync, 'PO Expenses');
+  }
+
   if (typeof showSvgSuccessPopup === 'function') {
-    showSvgSuccessPopup('PO Expense submitted successfully!', 'Task Completed', () => {
+    showSvgSuccessPopup('PO Expense submitted and moved to Master Expense!', 'Task Completed', () => {
       closePoExpenseItemsModal();
     });
   } else {
-    showToast('PO Expense submitted successfully!');
+    showToast('PO Expense submitted and moved to Master Expense!');
     closePoExpenseItemsModal();
   }
 };
@@ -21201,9 +21284,26 @@ window.submitPoExpenseModal = function() {
 window.openAddItemNameModalFromPoExpense = async function() {
   window._addItemNameOpenedFromPoExpense = true;
   const poModal = document.getElementById('poExpenseItemsModal');
-  if (poModal) poModal.style.display = 'none';
+  if (poModal) {
+    poModal.style.display = 'block';
+    poModal.classList.add('card-dimmed-blurred');
+    poModal.style.setProperty('filter', 'blur(8px) brightness(0.5)', 'important');
+    poModal.style.setProperty('pointer-events', 'none', 'important');
+  }
+  const expBackdrop = document.getElementById('wmPaymentExpensesBackdrop');
+  if (expBackdrop) expBackdrop.style.display = 'block';
+
   if (typeof window.openAddItemNameModal === 'function') {
     await window.openAddItemNameModal();
+  }
+  const addModal = document.getElementById('pmAddItemNameModal');
+  if (addModal) {
+    addModal.style.setProperty('position', 'fixed', 'important');
+    addModal.style.setProperty('top', '50%', 'important');
+    addModal.style.setProperty('left', '50%', 'important');
+    addModal.style.setProperty('transform', 'translate(-50%, -50%)', 'important');
+    addModal.style.setProperty('z-index', '100001', 'important');
+    addModal.style.setProperty('margin', '0', 'important');
   }
 };
 
@@ -21291,10 +21391,16 @@ window.handleExpenseDetailsGstToggle = async function(isChecked) {
 };
 
 window.openExpenseDetailsModal = function() {
+  const expBackdrop = document.getElementById('wmPaymentExpensesBackdrop');
+  if (expBackdrop) expBackdrop.style.display = 'none';
+
   const overlay = document.getElementById('sideFormOverlay');
   if (overlay) {
     const cards = overlay.querySelectorAll('.side-form-card, .side-contact-popup');
     cards.forEach(card => {
+      card.classList.remove('card-dimmed-blurred');
+      card.style.removeProperty('filter');
+      card.style.removeProperty('pointer-events');
       card.style.display = 'none';
     });
   }
@@ -21302,6 +21408,8 @@ window.openExpenseDetailsModal = function() {
   const modal = document.getElementById('pmExpenseDetailsModal');
   if (!modal) return;
   modal.classList.remove('card-dimmed-blurred');
+  modal.style.removeProperty('filter');
+  modal.style.removeProperty('pointer-events');
 
   const chkGst = document.getElementById('chkExpenseDetailsGstToggle');
   if (chkGst) {
@@ -21342,6 +21450,18 @@ window.closeExpenseDetailsModal = function() {
   const expBackdrop = document.getElementById('wmPaymentExpensesBackdrop');
   if (expBackdrop) expBackdrop.style.display = 'none';
 
+  const overlay = document.getElementById('sideFormOverlay');
+  if (overlay) {
+    overlay.querySelectorAll('.side-form-card, .side-contact-popup').forEach(card => {
+      card.classList.remove('card-dimmed-blurred');
+      card.style.removeProperty('filter');
+      card.style.removeProperty('pointer-events');
+      card.style.display = 'none';
+    });
+    overlay.classList.remove('active');
+    overlay.style.display = 'none';
+  }
+
   [
     'expenseDetailsInlineTableContainer',
     'pmAddItemNameModal',
@@ -21353,17 +21473,17 @@ window.closeExpenseDetailsModal = function() {
     'pmPoExpenseItemsModal'
   ].forEach(id => {
     const el = document.getElementById(id);
-    if (el) el.style.display = 'none';
+    if (el) {
+      el.classList.remove('card-dimmed-blurred');
+      el.style.removeProperty('filter');
+      el.style.removeProperty('pointer-events');
+      el.style.display = 'none';
+    }
   });
 
   window.pmExpenseSourceModalOpen = false;
   window._wmExpenseOpenedFromPoExpense = false;
-
-  const overlay = document.getElementById('sideFormOverlay');
-  if (overlay) {
-    overlay.classList.remove('active');
-    overlay.style.display = 'none';
-  }
+  window._addItemNameOpenedFromPoExpense = false;
 };
 
 window.expenseDetailsInlineItems = window.expenseDetailsInlineItems || [
@@ -22597,7 +22717,25 @@ window.selectExpenseItemName = function(desc) {
 
 window.closeAddItemNameModal = function() {
   const modal = document.getElementById('pmAddItemNameModal');
-  if (modal) modal.style.display = 'none';
+  if (modal) {
+    modal.style.display = 'none';
+    modal.style.removeProperty('position');
+    modal.style.removeProperty('top');
+    modal.style.removeProperty('left');
+    modal.style.removeProperty('transform');
+    modal.style.removeProperty('z-index');
+    modal.style.removeProperty('margin');
+  }
+
+  const expBackdrop = document.getElementById('wmPaymentExpensesBackdrop');
+  if (expBackdrop) expBackdrop.style.display = 'none';
+
+  const poModal = document.getElementById('poExpenseItemsModal');
+  if (poModal) {
+    poModal.classList.remove('card-dimmed-blurred');
+    poModal.style.removeProperty('filter');
+    poModal.style.removeProperty('pointer-events');
+  }
 
   const parentCard = document.getElementById('pmExpenseDetailsModal');
   if (parentCard) parentCard.classList.remove('card-dimmed-blurred');
@@ -22656,8 +22794,24 @@ window.saveNewExpenseItemName = async function() {
     const exists = window._pmPoExpenseAddedItemNamesByKey[key].some(n => String(n).trim().toLowerCase() === val.toLowerCase());
     if (!exists) window._pmPoExpenseAddedItemNamesByKey[key].push(val);
     window._addItemNameOpenedFromPoExpense = false;
+    const expBackdrop = document.getElementById('wmPaymentExpensesBackdrop');
+    if (expBackdrop) expBackdrop.style.display = 'none';
+    const poModal = document.getElementById('poExpenseItemsModal');
+    if (poModal) {
+      poModal.classList.remove('card-dimmed-blurred');
+      poModal.style.removeProperty('filter');
+      poModal.style.removeProperty('pointer-events');
+    }
     const modal = document.getElementById('pmAddItemNameModal');
-    if (modal) modal.style.display = 'none';
+    if (modal) {
+      modal.style.display = 'none';
+      modal.style.removeProperty('position');
+      modal.style.removeProperty('top');
+      modal.style.removeProperty('left');
+      modal.style.removeProperty('transform');
+      modal.style.removeProperty('z-index');
+      modal.style.removeProperty('margin');
+    }
     showToast(`"${val}" added to PO Expense list`);
     if (typeof window.openPoExpenseItemsModal === 'function') {
       await window.openPoExpenseItemsModal();
@@ -29620,7 +29774,23 @@ window.saveWmPaymentExpenseEntry = function() {
   }
 };
 
-window.submitWmPaymentExpensesModal = function() {
+window.submitWmPaymentExpensesModal = async function() {
+  const activeCategory = (typeof normalizeExpenseCategory === 'function')
+    ? normalizeExpenseCategory(window.currentActiveExpenseCategory || 'Operational Expenses')
+    : (window.currentActiveExpenseCategory || 'Operational Expenses');
+
+  if (typeof wmExpensesDataStore !== 'undefined' && Array.isArray(wmExpensesDataStore) && typeof window.syncProjectExpensesToMaster === 'function') {
+    const catRows = wmExpensesDataStore.filter(r => {
+      const rCat = (typeof normalizeExpenseCategory === 'function')
+        ? normalizeExpenseCategory(r.category || 'Operational Expenses')
+        : (r.category || 'Operational Expenses');
+      return rCat === activeCategory;
+    });
+    if (catRows.length > 0) {
+      await window.syncProjectExpensesToMaster(catRows, activeCategory);
+    }
+  }
+
   const modal = document.getElementById('wmPaymentExpensesModal');
   if (modal) modal.style.display = 'none';
 
@@ -29633,7 +29803,7 @@ window.submitWmPaymentExpensesModal = function() {
     if (typeof renderExpenseDetailsInlineTable === 'function') {
       renderExpenseDetailsInlineTable();
     }
-    showToast('Expense details submitted successfully!');
+    showToast('Expense details submitted and moved to Master Expense!');
     const parentModal = document.getElementById('pmExpenseDetailsModal');
     if (parentModal) {
       parentModal.style.display = 'block';
@@ -39554,10 +39724,10 @@ window.openPmInfraViewEditModal = async function(rowId) {
   const editIcon = document.getElementById('imgPmInfraViewEditIcon');
   const editBtn = document.getElementById('btnPmInfraViewEditToggle');
   if (editIcon) {
-    editIcon.src = 'icons/Edit.svg';
-    editIcon.alt = 'Edit';
+    editIcon.src = 'icons/Save.svg';
+    editIcon.alt = 'Save';
   }
-  if (editBtn) editBtn.title = 'Edit';
+  if (editBtn) editBtn.title = 'Save';
 
   // Populate Infra Description dropdown strictly from GBPA Infra page for this Item Name/Code (Active only)
   const descSel = document.getElementById('inpPmInfraViewDesc');
@@ -39608,42 +39778,29 @@ window.openPmInfraViewEditModal = async function(rowId) {
     }
   }
 
-  if (document.getElementById('inpPmInfraViewDocType')) document.getElementById('inpPmInfraViewDocType').value = row.docType || '';
   if (document.getElementById('inpPmInfraViewBoqNo')) document.getElementById('inpPmInfraViewBoqNo').value = row.boqNo || '';
   if (document.getElementById('inpPmInfraViewBoqDate')) document.getElementById('inpPmInfraViewBoqDate').value = row.boqDate || '';
   if (document.getElementById('inpPmInfraViewInstallType')) document.getElementById('inpPmInfraViewInstallType').value = row.installationType || 'Additional';
   if (document.getElementById('inpPmInfraViewQty')) document.getElementById('inpPmInfraViewQty').value = row.qy || '';
 
-  updatePmInfraViewInstallTypeVisibility();
-  _setPmInfraViewFieldsDisabled(true);
+  const rowInstall = document.getElementById('rowPmInfraViewInstallType');
+  if (rowInstall) {
+    rowInstall.style.display = (String(row.docType || '').trim().toUpperCase() === 'STN') ? 'flex' : 'none';
+  }
+  window._isPmInfraViewEditing = true;
+  _setPmInfraViewFieldsDisabled(false);
 };
 
 window.togglePmInfraViewEditMode = function() {
-  const editIcon = document.getElementById('imgPmInfraViewEditIcon');
-  const editBtn = document.getElementById('btnPmInfraViewEditToggle');
-
-  if (!window._isPmInfraViewEditing) {
-    // Switch from View mode -> Edit mode
-    window._isPmInfraViewEditing = true;
-    _setPmInfraViewFieldsDisabled(false);
-    if (editIcon) {
-      editIcon.src = 'icons/Save.svg';
-      editIcon.alt = 'Save';
-    }
-    if (editBtn) editBtn.title = 'Save';
-    showToast('Edit mode enabled');
-    return;
-  }
-
-  // Save changes back to Projects -> Infra table
+  // Always save directly (no edit-mode lock)
   const row = (projectInfraData || []).find(r => String(r.id) === String(window._activePmInfraViewRowId));
   if (!row) return;
 
-  const docType = (document.getElementById('inpPmInfraViewDocType')?.value || '').trim();
+  const docType = (row.docType || '').trim();
   const boqNo = (document.getElementById('inpPmInfraViewBoqNo')?.value || '').trim();
   const boqDate = (document.getElementById('inpPmInfraViewBoqDate')?.value || '').trim();
   const infraDesc = (document.getElementById('inpPmInfraViewDesc')?.value || '').trim();
-  const installType = (docType === 'STN') ? (document.getElementById('inpPmInfraViewInstallType')?.value || 'Additional') : '';
+  const installType = (docType.toUpperCase() === 'STN') ? (document.getElementById('inpPmInfraViewInstallType')?.value || 'Additional') : '';
   const qty = (document.getElementById('inpPmInfraViewQty')?.value || '').trim();
 
   row.docType = docType;
@@ -39690,12 +39847,6 @@ window.togglePmInfraViewEditMode = function() {
   };
 
   window._isPmInfraViewEditing = false;
-  _setPmInfraViewFieldsDisabled(true);
-  if (editIcon) {
-    editIcon.src = 'icons/Edit.svg';
-    editIcon.alt = 'Edit';
-  }
-  if (editBtn) editBtn.title = 'Edit';
 
   currentDataset = [...projectInfraData];
   if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
@@ -54454,6 +54605,9 @@ function openSideForm() {
         if (nsToggle) nsToggle.checked = false;
         const stToggle = document.getElementById('inpGbpaStatusToggle');
         if (stToggle) stToggle.checked = true;
+        const infraTypeSel = document.getElementById('inpGbpaInfraType');
+        if (infraTypeSel) infraTypeSel.value = '';
+        if (typeof window.toggleGbpaInfraTypeRow === 'function') window.toggleGbpaInfraTypeRow();
 
         setGbpaFormReadOnly(false);
         currentViewedGbpaId = null;
@@ -59772,8 +59926,8 @@ function setGbpaFormReadOnly(isReadOnly, isEditMode = false) {
   const form = document.getElementById('frmAddGbpa');
   if (!form) return;
 
-  const editableFieldIds = ['inpGbpaProductName', 'inpGbpaProductType', 'inpGbpaProductDescription', 'inpGbpaUom', 'inpGbpaRate', 'inpGbpaHsnSac', 'inpGbpaHsnSacCode', 'inpGbpaBudgetPercent', 'inpGbpaBudgetAmount'];
-  const allFieldIds = ['inpGbpaItemCode', 'inpGbpaProductName', 'inpGbpaProductType', 'inpGbpaProductDescription', 'inpGbpaUom', 'inpGbpaRate', 'inpGbpaHsnSac', 'inpGbpaHsnSacCode', 'inpGbpaBudgetPercent', 'inpGbpaBudgetAmount'];
+  const editableFieldIds = ['inpGbpaProductName', 'inpGbpaProductType', 'inpGbpaProductDescription', 'inpGbpaUom', 'inpGbpaRate', 'inpGbpaHsnSac', 'inpGbpaHsnSacCode', 'inpGbpaBudgetPercent', 'inpGbpaBudgetAmount', 'inpGbpaInfraType'];
+  const allFieldIds = ['inpGbpaItemCode', 'inpGbpaProductName', 'inpGbpaProductType', 'inpGbpaProductDescription', 'inpGbpaUom', 'inpGbpaRate', 'inpGbpaHsnSac', 'inpGbpaHsnSacCode', 'inpGbpaBudgetPercent', 'inpGbpaBudgetAmount', 'inpGbpaInfraType'];
 
   allFieldIds.forEach(id => {
     const el = document.getElementById(id);
@@ -59896,6 +60050,10 @@ window.openViewGbpaCard = async function(itemId) {
   if (document.getElementById('inpGbpaInfraToggle')) {
     document.getElementById('inpGbpaInfraToggle').checked = item.infra_enabled === undefined || item.infra_enabled === null ? true : Boolean(item.infra_enabled);
   }
+  if (document.getElementById('inpGbpaInfraType')) {
+    document.getElementById('inpGbpaInfraType').value = item.infra_type || item.infraType || '';
+  }
+  if (typeof window.toggleGbpaInfraTypeRow === 'function') window.toggleGbpaInfraTypeRow();
 
   if (document.getElementById('inpGbpaStatusToggle')) {
     document.getElementById('inpGbpaStatusToggle').checked = !((item.status || '').toLowerCase().includes('in'));
@@ -59919,6 +60077,14 @@ function calculateGbpaBudgetAmount() {
     amtEl.value = '';
   }
 }
+window.toggleGbpaInfraTypeRow = function() {
+  const chk = document.getElementById('inpGbpaInfraToggle');
+  const row = document.getElementById('rowGbpaInfraType');
+  if (row) {
+    row.style.display = (chk && chk.checked) ? 'flex' : 'none';
+  }
+};
+
 window.calculateGbpaBudgetAmount = calculateGbpaBudgetAmount;
 
 function _populateSelectUnique(selectEl, values, placeholder, selectedVal) {
@@ -60108,6 +60274,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const matChk = document.getElementById('inpGbpaMaterialsToggle');
       const expChk = document.getElementById('inpGbpaExpensesToggle');
       const infChk = document.getElementById('inpGbpaInfraToggle');
+      const infraTypeSel = document.getElementById('inpGbpaInfraType');
+      const infraTypeVal = (infChk && infChk.checked && infraTypeSel) ? (infraTypeSel.value || '') : '';
 
       const updatePayload = {
         item_name: productName,
@@ -60123,6 +60291,7 @@ document.addEventListener('DOMContentLoaded', () => {
         materials_enabled: Boolean(matChk && matChk.checked),
         expenses_enabled: Boolean(expChk && expChk.checked),
         infra_enabled: Boolean(infChk && infChk.checked),
+        infra_type: infraTypeVal || null,
         status: status
       };
 
@@ -62441,18 +62610,18 @@ function renderDprSurveyReportTable() {
 
   tbody.innerHTML = dprSurveyReportData.map(item => {
     const obs = String(item.observation || '').trim().toLowerCase();
-    const isYes = item.yes !== undefined ? !!item.yes : (obs !== 'no');
-    const isNo = item.no !== undefined ? !!item.no : (obs === 'no');
+    const isYes = obs === 'yes';
+    const isNo = obs === 'no';
     const descEsc = esc(item.description || '');
     return `
       <tr style="border-bottom: 1px solid #f1f5f9;">
         <td style="width: 40ch; text-align: left !important; padding: 10px 12px; white-space: nowrap; color: #1e293b; font-size: 0.95rem;">
-          <a href="#" onclick="openEditDprSurveyItemModal(${Number(item.id)}); return false;" title="Click to edit description" style="color: #0454e4; text-decoration: underline; text-underline-offset: 2px; cursor: pointer;">${descEsc}</a>
+          <a href="#" onclick="openEditDprSurveyItemModal(${Number(item.id)}); return false;" title="Click to edit survey item" style="color: #0454e4; text-decoration: underline; text-underline-offset: 2px; cursor: pointer;">${descEsc}</a>
         </td>
         <td style="width: 10ch; text-align: center !important; padding: 10px 12px; white-space: nowrap; color: ${isYes ? '#1e293b' : '#475569'}; font-size: 0.95rem;">${isYes ? 'Yes' : '-'}</td>
         <td style="width: 10ch; text-align: center !important; padding: 10px 12px; white-space: nowrap; color: ${isNo ? '#1e293b' : '#475569'}; font-size: 0.95rem;">${isNo ? 'No' : '-'}</td>
         <td style="width: 40ch; text-align: left !important; padding: 10px 12px; white-space: nowrap; color: #475569; font-size: 0.95rem;">${esc(item.remarks || '-')}</td>
-        <td style="width: 15ch; text-align: center !important; padding: 10px 8px; white-space: nowrap; color: #0454e4; font-size: 0.95rem;"><a href="#" style="color: #0454e4; text-decoration: underline;" onclick="return false;">${esc(item.photo || 'View')}</a></td>
+        <td style="width: 15ch; text-align: center !important; padding: 10px 8px; white-space: nowrap; color: #0454e4; font-size: 0.95rem;"><a href="#" style="color: #0454e4; text-decoration: underline; cursor: pointer;" onclick="viewDprSurveyPhoto(${Number(item.id)}); return false;">View</a></td>
       </tr>
     `;
   }).join('');
@@ -62529,6 +62698,15 @@ window.openAddDprSurveyItemModal = async function(editItem = null) {
   if (titleEl) titleEl.textContent = window.editingDprSurveyItemId ? 'Edit Survey item' : 'Add Survey item';
   const inp = document.getElementById('inpDprSurveyItemDesc');
   if (inp) inp.value = editItem ? (editItem.description || '') : '';
+  const obsSel = document.getElementById('inpDprSurveyItemObs');
+  if (obsSel) {
+    const rawObs = editItem ? String(editItem.observation || '').trim().toLowerCase() : '';
+    obsSel.value = rawObs === 'yes' ? 'Yes' : (rawObs === 'no' ? 'No' : '');
+  }
+  const remInp = document.getElementById('inpDprSurveyItemRemarks');
+  if (remInp) remInp.value = editItem ? (editItem.remarks || '') : '';
+  const photoInp = document.getElementById('inpDprSurveyItemPhoto');
+  if (photoInp) photoInp.value = '';
   const modal = document.getElementById('dprAddSurveyItemModal');
   const parentModal = document.getElementById('dprSurveyReportModal');
   if (parentModal) {
@@ -62572,30 +62750,61 @@ window.saveDprSurveyItem = async function() {
     showToast('Please enter description');
     return;
   }
+  const obsSel = document.getElementById('inpDprSurveyItemObs');
+  const obsVal = obsSel ? obsSel.value.trim() : '';
+  const remInp = document.getElementById('inpDprSurveyItemRemarks');
+  const remVal = remInp ? remInp.value.trim() : '';
+  const photoInp = document.getElementById('inpDprSurveyItemPhoto');
+
+  let photoData = null;
+  let photoName = null;
+  if (photoInp && photoInp.files && photoInp.files[0]) {
+    const file = photoInp.files[0];
+    photoName = file.name;
+    photoData = await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(file);
+    });
+  }
+
   const ids = window.getActiveDprProjectIdentifiers();
   const editId = window.editingDprSurveyItemId;
   try {
     let res;
     if (editId) {
+      const updatePayload = {
+        description: desc,
+        observation: obsVal,
+        remarks: remVal
+      };
+      if (photoData) {
+        updatePayload.photoData = photoData;
+        updatePayload.photoName = photoName;
+      }
       res = await fetch(`/api/v1/commercial/dpr/survey/${encodeURIComponent(editId)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          description: desc
-        })
+        body: JSON.stringify(updatePayload)
       });
     } else {
+      const createPayload = {
+        companyName: 'Indus Tower Ltd',
+        customerName: 'Indus Tower Ltd',
+        subProjectType: ids.subProjectType || 'Civil',
+        description: desc,
+        observation: obsVal,
+        remarks: remVal
+      };
+      if (photoData) {
+        createPayload.photoData = photoData;
+        createPayload.photoName = photoName;
+      }
       res = await fetch('/api/v1/commercial/dpr/survey', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          companyName: 'Indus Tower Ltd',
-          customerName: 'Indus Tower Ltd',
-          subProjectType: ids.subProjectType || 'Civil',
-          description: desc,
-          observation: 'Yes',
-          remarks: 'Added via DPR Survey'
-        })
+        body: JSON.stringify(createPayload)
       });
     }
     if (res && res.ok) {
@@ -62612,9 +62821,8 @@ window.saveDprSurveyItem = async function() {
       dprSurveyReportData.push({
         id: Date.now(),
         description: desc,
-        yes: true,
-        no: false,
-        remarks: 'Added via DPR Survey',
+        observation: obsVal,
+        remarks: remVal,
         photo: 'View'
       });
       renderDprSurveyReportTable();
@@ -62624,6 +62832,81 @@ window.saveDprSurveyItem = async function() {
   }
   closeAddDprSurveyItemModal();
   showToast(editId ? 'Survey item updated successfully!' : 'Survey item saved successfully!');
+};
+
+window._activeDprSurveyPhoto = { data: '', name: 'survey_photo.png' };
+
+window.viewDprSurveyPhoto = async function(itemId) {
+  try {
+    const res = await fetch(`/api/v1/commercial/dpr/survey/${encodeURIComponent(itemId)}/photo`);
+    if (!res.ok) {
+      showToast('Failed to load survey photo from database.');
+      return;
+    }
+    const json = await res.json();
+    const modal = document.getElementById('dprSurveyPhotoViewerModal');
+    const imgEl = document.getElementById('imgDprSurveyPhotoPreview');
+    const emptyEl = document.getElementById('lblDprSurveyPhotoEmpty');
+    const btnDl = document.getElementById('btnDownloadDprSurveyPhoto');
+    const titleEl = document.getElementById('lblDprSurveyPhotoTitle');
+    const parentModal = document.getElementById('dprSurveyReportModal');
+
+    if (parentModal) parentModal.classList.add('card-dimmed-blurred');
+    if (titleEl) titleEl.textContent = json.photoName || 'Survey Photo';
+
+    if (json.hasPhoto && json.photoData) {
+      const src = json.photoData.startsWith('data:') ? json.photoData : `data:image/png;base64,${json.photoData}`;
+      window._activeDprSurveyPhoto = { data: src, name: json.photoName || `survey_photo_${itemId}.png` };
+      if (imgEl) {
+        imgEl.src = src;
+        imgEl.style.display = 'block';
+      }
+      if (emptyEl) emptyEl.style.display = 'none';
+      if (btnDl) btnDl.style.display = 'inline-block';
+    } else {
+      window._activeDprSurveyPhoto = { data: '', name: '' };
+      if (imgEl) {
+        imgEl.src = '';
+        imgEl.style.display = 'none';
+      }
+      if (emptyEl) emptyEl.style.display = 'block';
+      if (btnDl) btnDl.style.display = 'none';
+    }
+
+    if (modal) modal.style.display = 'block';
+    const overlay = document.getElementById('sideFormOverlay');
+    if (overlay) overlay.style.display = 'flex';
+  } catch (err) {
+    console.error('Error loading survey photo:', err);
+    showToast('Error loading survey photo.');
+  }
+};
+
+window.downloadDprSurveyPhoto = function() {
+  const info = window._activeDprSurveyPhoto;
+  if (!info || !info.data) {
+    showToast('No photo available to download.');
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = info.data;
+  a.download = info.name || 'survey_photo.png';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+};
+
+window.closeDprSurveyPhotoModal = function() {
+  const modal = document.getElementById('dprSurveyPhotoViewerModal');
+  if (modal) modal.style.display = 'none';
+  const parentModal = document.getElementById('dprSurveyReportModal');
+  if (parentModal) {
+    parentModal.classList.remove('card-dimmed-blurred');
+  }
+  if (!parentModal || parentModal.style.display !== 'block') {
+    const overlay = document.getElementById('sideFormOverlay');
+    if (overlay) overlay.style.display = 'none';
+  }
 };
 
 window.triggerBoqFileUpload = function() {
@@ -67177,7 +67460,33 @@ window.openAddJmsDocumentModal = function() {
     }
     if (inpDetails) inpDetails.value = '';
     if (inpName) inpName.value = '';
+    const filePicker = document.getElementById('inpJmsDocPdfFilePicker');
+    if (filePicker) filePicker.value = '';
+    window._pendingUploadedJmsDocId = null;
+    window._pendingUploadedJmsDocRecord = null;
+    if (typeof window._setJmsDocUploadBtnMode === 'function') {
+      window._setJmsDocUploadBtnMode('upload');
+    }
     addCard.style.display = 'block';
+  }
+};
+
+window._setJmsDocUploadBtnMode = function(mode) {
+  const btn = document.getElementById('btnJmsDocPdfUpload');
+  if (!btn) return;
+  const img = btn.querySelector('img');
+  if (mode === 'save') {
+    btn.title = 'Save Document';
+    if (img) {
+      img.src = 'icons/Save.svg';
+      img.alt = 'Save Document';
+    }
+  } else {
+    btn.title = 'Upload PDF Document';
+    if (img) {
+      img.src = 'icons/PDF Upload.svg';
+      img.alt = 'PDF Upload';
+    }
   }
 };
 
@@ -67186,24 +67495,68 @@ window.closeAddJmsDocumentModal = function() {
   const addCard = document.getElementById('addJmsDocumentCard');
   if (addCard) addCard.style.display = 'none';
   if (panel) panel.style.display = 'block';
+  window._pendingUploadedJmsDocId = null;
+  window._pendingUploadedJmsDocRecord = null;
+  if (typeof window._setJmsDocUploadBtnMode === 'function') {
+    window._setJmsDocUploadBtnMode('upload');
+  }
 };
 
 window.triggerJmsDocPdfUpload = function() {
+  if (window._pendingUploadedJmsDocId) {
+    window.saveJmsDocument();
+    return;
+  }
   const filePicker = document.getElementById('inpJmsDocPdfFilePicker');
   if (filePicker) filePicker.click();
 };
 
-window.handleJmsDocPdfFileSelected = function(input) {
-  if (input && input.files && input.files[0]) {
-    const file = input.files[0];
-    const inpName = document.getElementById('inpJmsDocName');
-    const inpDetails = document.getElementById('inpJmsDocDetails');
-    if (inpName) inpName.value = file.name;
-    if (inpDetails && !inpDetails.value) {
-      const typeVal = document.getElementById('inpJmsDocType') ? document.getElementById('inpJmsDocType').value : 'Document';
-      inpDetails.value = `${typeVal} Upload`;
+window.handleJmsDocPdfFileSelected = async function(input) {
+  if (!(input && input.files && input.files[0])) return;
+  const file = input.files[0];
+  const selType = document.getElementById('inpJmsDocType');
+  const inpName = document.getElementById('inpJmsDocName');
+  const inpDetails = document.getElementById('inpJmsDocDetails');
+  if (inpName) inpName.value = file.name;
+  const typeVal = (selType && selType.value) ? selType.value : 'Survey report';
+  if (inpDetails && !inpDetails.value.trim()) {
+    inpDetails.value = `${typeVal} Upload`;
+  }
+
+  const ids = (typeof window.getActiveDprProjectIdentifiers === 'function')
+    ? window.getActiveDprProjectIdentifiers()
+    : { poNo: '', siteId: '' };
+  const poNo = window.selectedJmsPoNo || ids.poNo || '4500128934';
+  const siteId = window.selectedJmsSiteId || ids.siteId || 'IN-123456';
+  window.selectedJmsPoNo = poNo;
+  window.selectedJmsSiteId = siteId;
+
+  try {
+    const formData = new FormData();
+    formData.append('po_no', poNo);
+    if (siteId) formData.append('site_id', siteId);
+    formData.append('doc_type', typeVal);
+    formData.append('doc_details', inpDetails ? inpDetails.value.trim() : `${typeVal} Upload`);
+    formData.append('file', file);
+
+    const res = await fetch('/api/v1/commercial/jms/documents', {
+      method: 'POST',
+      body: formData
+    });
+    if (res.ok) {
+      const uploadedDoc = await res.json();
+      window._pendingUploadedJmsDocId = uploadedDoc.id;
+      window._pendingUploadedJmsDocRecord = uploadedDoc;
+      if (typeof window._setJmsDocUploadBtnMode === 'function') {
+        window._setJmsDocUploadBtnMode('save');
+      }
+      showToast(`PDF "${file.name}" uploaded! Click Save icon to save details.`);
+    } else {
+      showToast('Error uploading PDF to database.');
     }
-    showToast(`PDF selected: ${file.name}`);
+  } catch (err) {
+    console.error('Failed to upload PDF:', err);
+    showToast('Error uploading PDF to database.');
   }
 };
 
@@ -67232,46 +67585,76 @@ window.saveJmsDocument = async function() {
   const key = (typeof selectedJmsRowId !== 'undefined' && selectedJmsRowId) ? selectedJmsRowId : (poNo || 'default');
 
   try {
-    const formData = new FormData();
-    formData.append('po_no', poNo);
-    if (siteId) formData.append('site_id', siteId);
-    formData.append('doc_type', docType);
-    formData.append('doc_details', docDetails);
-
-    if (filePicker && filePicker.files && filePicker.files[0]) {
-      formData.append('file', filePicker.files[0]);
+    let savedDoc = null;
+    if (window._pendingUploadedJmsDocId) {
+      const res = await fetch(`/api/v1/commercial/jms/documents/${encodeURIComponent(window._pendingUploadedJmsDocId)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          docType: docType,
+          docDetails: docDetails,
+          docName: docName
+        })
+      });
+      if (res.ok) {
+        savedDoc = await res.json();
+      } else {
+        showToast('Error saving document details.');
+        return;
+      }
     } else {
-      const dummyPdf = new Blob(['%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj 3 0 obj<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R>>endobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000052 00000 n \n0000000101 00000 n \ntrailer<</Size 4/Root 1 0 R>>\nstartxref\n164\n%%EOF'], { type: 'application/pdf' });
-      formData.append('file', dummyPdf, docName);
+      const formData = new FormData();
+      formData.append('po_no', poNo);
+      if (siteId) formData.append('site_id', siteId);
+      formData.append('doc_type', docType);
+      formData.append('doc_details', docDetails);
+
+      if (filePicker && filePicker.files && filePicker.files[0]) {
+        formData.append('file', filePicker.files[0]);
+      } else {
+        const dummyPdf = new Blob(['%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj 3 0 obj<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R>>endobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000052 00000 n \n0000000101 00000 n \ntrailer<</Size 4/Root 1 0 R>>\nstartxref\n164\n%%EOF'], { type: 'application/pdf' });
+        formData.append('file', dummyPdf, docName);
+      }
+
+      const res = await fetch('/api/v1/commercial/jms/documents', {
+        method: 'POST',
+        body: formData
+      });
+      if (res.ok) {
+        savedDoc = await res.json();
+      } else {
+        showToast('Error uploading document to server.');
+        return;
+      }
     }
 
-    const res = await fetch('/api/v1/commercial/jms/documents', {
-      method: 'POST',
-      body: formData
-    });
-    if (res.ok) {
-      const uploadedDoc = await res.json();
+    if (savedDoc) {
       if (!jmsDocumentsMap[key]) jmsDocumentsMap[key] = [];
-      jmsDocumentsMap[key].unshift({
-        id: uploadedDoc.id,
-        docType: uploadedDoc.docType || docType,
-        docDetails: uploadedDoc.docDetails || docDetails,
-        docName: uploadedDoc.docName || docName,
+      const existingIdx = jmsDocumentsMap[key].findIndex(d => String(d.id) === String(savedDoc.id));
+      const rowObj = {
+        id: savedDoc.id,
+        docType: savedDoc.docType || docType,
+        docDetails: savedDoc.docDetails || docDetails,
+        docName: savedDoc.docName || docName,
         selected: false
-      });
-    } else {
-      showToast('Error uploading document to server.');
-      return;
+      };
+      if (existingIdx !== -1) {
+        jmsDocumentsMap[key][existingIdx] = rowObj;
+      } else {
+        jmsDocumentsMap[key].unshift(rowObj);
+      }
     }
   } catch (err) {
-    console.error('Failed to upload document:', err);
-    showToast('Error uploading document to server.');
+    console.error('Failed to save document:', err);
+    showToast('Error saving document to server.');
     return;
   }
 
+  window._pendingUploadedJmsDocId = null;
+  window._pendingUploadedJmsDocRecord = null;
   closeAddJmsDocumentModal();
   renderJmsDocumentsTable();
-  showToast(`Document "${docName}" added successfully!`);
+  showToast(`Document "${docName}" saved successfully!`);
 };
 
 // ==========================================

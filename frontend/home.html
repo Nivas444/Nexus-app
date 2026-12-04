@@ -3225,9 +3225,21 @@
               <label class="form-label">Infra</label>
               <div class="form-input-wrap slider-wrap">
                 <label class="toggle-slide-switch">
-                  <input type="checkbox" id="inpGbpaInfraToggle">
+                  <input type="checkbox" id="inpGbpaInfraToggle" onchange="toggleGbpaInfraTypeRow()">
                   <span class="toggle-slide-slider"></span>
                 </label>
+              </div>
+            </div>
+
+            <!-- 11E. Infra Type (Visible when Infra Toggle is enabled) -->
+            <div class="form-row-group" id="rowGbpaInfraType" style="display: none;">
+              <label class="form-label" for="inpGbpaInfraType">Infra Type</label>
+              <div class="form-input-wrap">
+                <select class="form-select-control" id="inpGbpaInfraType">
+                  <option value="">Select Infra Type</option>
+                  <option value="STN">STN</option>
+                  <option value="SRN">SRN</option>
+                </select>
               </div>
             </div>
 
@@ -6517,27 +6529,15 @@
               Infra Details
             </div>
             <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 12px;">
-              <button type="button" class="toolbar-icon-btn" id="btnPmInfraViewEditToggle" title="Edit" onclick="togglePmInfraViewEditMode()"
+              <button type="button" class="toolbar-icon-btn" id="btnPmInfraViewEditToggle" title="Save" onclick="togglePmInfraViewEditMode()"
                 style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center;">
-                <img src="icons/Edit.svg" id="imgPmInfraViewEditIcon" alt="Edit" width="26" height="26">
+                <img src="icons/Save.svg" id="imgPmInfraViewEditIcon" alt="Save" width="26" height="26">
               </button>
               <button type="button" class="side-form-close-btn" id="btnClosePmInfraViewEditModal" onclick="closePmInfraViewEditModal()"
                 aria-label="Close" style="color: #ef4444; font-size: 32px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0;">&times;</button>
             </div>
           </div>
           <div style="padding: 12px 24px 24px; display: flex; flex-direction: column; gap: 14px;">
-            <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
-              <label class="pm-field-label" style="min-width: 145px; width: 145px;">Document Type</label>
-              <div style="flex: 1; position: relative;">
-                <select id="inpPmInfraViewDocType" class="form-input-control" onchange="updatePmInfraViewInstallTypeVisibility()"
-                  style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 38px 0 14px; font-size: 0.92rem; color: #0f172a; background: #ffffff url('icons/dropdown-arrow.svg') no-repeat right 14px center / 14px auto; appearance: none; -webkit-appearance: none; -moz-appearance: none; outline: none; box-sizing: border-box;">
-                  <option value="">Select Document Type</option>
-                  <option value="STN">STN</option>
-                  <option value="SRN">SRN</option>
-                  <option value="CAM">CAM</option>
-                </select>
-              </div>
-            </div>
             <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
               <label class="pm-field-label" style="min-width: 145px; width: 145px;">BOQ No</label>
               <input type="text" id="inpPmInfraViewBoqNo" class="form-input-control" placeholder="Enter BOQ No" style="flex: 1; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 14px; font-size: 0.92rem; outline: none; color: #0f172a;">
@@ -14115,6 +14115,44 @@
               <input type="text" id="inpDprSurveyItemDesc" list="dlDprSurveyApprovalOptions" autocomplete="off" class="form-input-control" placeholder="Select or enter Description" style="flex: 1; height: 40px; border: 1px solid #000000; border-radius: 8px; padding: 0 14px; font-size: 0.95rem; outline: none;">
               <datalist id="dlDprSurveyApprovalOptions"></datalist>
             </div>
+            <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 18px;">
+              <label class="pm-field-label" style="min-width: 120px; width: 120px; font-size: 0.95rem; font-weight: 600; color: #64748b;">Yes / No</label>
+              <select id="inpDprSurveyItemObs" class="form-input-control" style="flex: 1; height: 40px; border: 1px solid #000000; border-radius: 8px; padding: 0 14px; font-size: 0.95rem; outline: none; background: #ffffff;">
+                <option value="">-- Select --</option>
+                <option value="Yes">Yes</option>
+                <option value="No">No</option>
+              </select>
+            </div>
+            <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 18px;">
+              <label class="pm-field-label" style="min-width: 120px; width: 120px; font-size: 0.95rem; font-weight: 600; color: #64748b;">Remarks</label>
+              <input type="text" id="inpDprSurveyItemRemarks" autocomplete="off" class="form-input-control" placeholder="Enter Remarks" style="flex: 1; height: 40px; border: 1px solid #000000; border-radius: 8px; padding: 0 14px; font-size: 0.95rem; outline: none;">
+            </div>
+            <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 18px;">
+              <label class="pm-field-label" style="min-width: 120px; width: 120px; font-size: 0.95rem; font-weight: 600; color: #64748b;">Photo</label>
+              <input type="file" id="inpDprSurveyItemPhoto" accept="image/*" class="form-input-control" style="flex: 1; height: 40px; border: 1px solid #000000; border-radius: 8px; padding: 6px 10px; font-size: 0.88rem; outline: none; background: #ffffff;">
+            </div>
+          </div>
+        </div>
+
+        <!-- Survey Photo Viewer Modal (Opened from DPR Survey Report Photo -> View) -->
+        <div class="side-form-card side-contact-popup" id="dprSurveyPhotoViewerModal"
+          style="display: none; width: 640px !important; max-width: 96vw; background: #ffffff; border-radius: 8px; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); overflow: hidden; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 100005;">
+          <div class="side-form-header"
+            style="position: relative; padding: 0 16px 0 0; border-bottom: 1px solid #f1f5f9; display: flex; justify-content: space-between; align-items: center; width: 100%; height: 52px;">
+            <div class="side-form-title-badge" id="lblDprSurveyPhotoTitle"
+              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; padding: 0 48px 0 24px; clip-path: polygon(0 0, 100% 0, calc(100% - 32px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0;">
+              Survey Photo</div>
+            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 12px;">
+              <button type="button" class="side-top-icon-btn" id="btnDownloadDprSurveyPhoto" onclick="downloadDprSurveyPhoto()" title="Download Photo" style="background: #0454e4; color: #ffffff; border: none; border-radius: 6px; padding: 6px 14px; font-size: 0.85rem; font-weight: 600; cursor: pointer;">
+                Download
+              </button>
+              <button type="button" class="side-form-close-btn" onclick="closeDprSurveyPhotoModal()" aria-label="Close"
+                style="color: #ef4444; font-size: 28px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none;">&times;</button>
+            </div>
+          </div>
+          <div style="padding: 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #f8fafc; min-height: 260px; max-height: 75vh; overflow: auto;">
+            <img id="imgDprSurveyPhotoPreview" src="" alt="Survey Photo" style="max-width: 100%; max-height: 65vh; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.12); display: none;">
+            <div id="lblDprSurveyPhotoEmpty" style="color: #64748b; font-size: 0.95rem; display: none;">No photo available in database for this survey item.</div>
           </div>
         </div>
 
@@ -17729,8 +17767,8 @@
   <script src="assets/js/module-loader.js?v=20261130_01"></script>
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
-  <script src="assets/js/components/excel-filters.js?v=20261201_01"></script>
-  <script src="assets/js/home.js?v=20261204_07"></script>
+  <script src="assets/js/components/excel-filters.js?v=20261204_08"></script>
+  <script src="assets/js/home.js?v=20261204_09"></script>
 </body>
 
 </html>

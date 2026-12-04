@@ -88,6 +88,7 @@ def _format_gbpa_response(item: IndusCustomerGbpa) -> IndusGbpaResponse:
         materials_enabled=True if item.materials_enabled is None else bool(item.materials_enabled),
         expenses_enabled=True if item.expenses_enabled is None else bool(item.expenses_enabled),
         infra_enabled=True if item.infra_enabled is None else bool(item.infra_enabled),
+        infra_type=item.infra_type or "",
         created_at=item.created_at,
         updated_at=item.updated_at
     )
@@ -178,6 +179,7 @@ class IndusGbpaService:
             "materials_enabled": _parse_bool(payload.materials_enabled) if payload.materials_enabled is not None else True,
             "expenses_enabled": _parse_bool(payload.expenses_enabled) if payload.expenses_enabled is not None else True,
             "infra_enabled": _parse_bool(payload.infra_enabled) if payload.infra_enabled is not None else True,
+            "infra_type": payload.infra_type.strip() if payload.infra_type else None,
             "status": payload.status.strip() if payload.status else "Active"
         }
 
@@ -260,6 +262,8 @@ class IndusGbpaService:
             update_dict["expenses_enabled"] = _parse_bool(payload.expenses_enabled)
         if payload.infra_enabled is not None:
             update_dict["infra_enabled"] = _parse_bool(payload.infra_enabled)
+        if payload.infra_type is not None:
+            update_dict["infra_type"] = payload.infra_type.strip() if payload.infra_type else None
 
         updated = self.repo.update(item_id, update_dict)
         return _format_gbpa_response(updated)

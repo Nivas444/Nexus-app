@@ -26,13 +26,21 @@
   
     const activeSet = activeColumnFilters[colKey];
   
+    const escAttr = (s) => String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
     chkList.innerHTML = uniqueValues.map(val => {
       const isChecked = activeSet ? activeSet.has(val) : true;
       const displayLabel = val === '' ? '(Blanks)' : val;
+      const safeVal = escAttr(val);
+      const safeLabel = escAttr(displayLabel);
       return `
-        <label class="excel-checkbox-item excel-filter-dynamic-item" data-val="${val}">
-          <input type="checkbox" value="${val}" ${isChecked ? 'checked' : ''}>
-          <span class="chk-label">${displayLabel}</span>
+        <label class="excel-checkbox-item excel-filter-dynamic-item" data-val="${safeVal}">
+          <input type="checkbox" value="${safeVal}" ${isChecked ? 'checked' : ''}>
+          <span class="chk-label">${safeLabel}</span>
         </label>
       `;
     }).join('');

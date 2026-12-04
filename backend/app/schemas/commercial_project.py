@@ -170,6 +170,7 @@ class JmsLineItem(BaseModel):
     jmsStatus: str = "Not Approved"
     highlighted: bool = False
     selected: bool = False
+    isAddedItem: bool = False
 
 
 class JmsPoDetailResponse(BaseModel):

@@ -86,6 +86,8 @@ class IndusCustomerProjectTypeSupply(Base):
     description = Column(Text, nullable=True)
     observation = Column(Text, nullable=True)
     remarks = Column(Text, nullable=True)
+    photo_data = Column(Text, nullable=True)
+    photo_name = Column(String(255), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=True)
 

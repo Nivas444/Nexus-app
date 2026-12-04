@@ -82,7 +82,9 @@ def create_expense(
     Persist a newly added expense into the `company_expenses` PostgreSQL table.
     """
     service = ExpenseService(db)
-    return service.create_expense(payload)
+    res = service.create_expense(payload)
+    reference_data_cache.invalidate_prefix("master:expenses")
+    return res
 
 @router.put("/{expense_id}", response_model=ExpenseResponse, summary="Update Expense")
 def update_expense(
@@ -94,7 +96,9 @@ def update_expense(
     Update an existing expense in `company_expenses`.
     """
     service = ExpenseService(db)
-    return service.update_expense(expense_id, payload)
+    res = service.update_expense(expense_id, payload)
+    reference_data_cache.invalidate_prefix("master:expenses")
+    return res
 
 @router.patch("/{expense_id}/status", response_model=ExpenseResponse, summary="Toggle Expense Status")
 def update_expense_status(
@@ -106,7 +110,9 @@ def update_expense_status(
     Toggle Active/In-Active status of an expense.
     """
     service = ExpenseService(db)
-    return service.update_status(expense_id, payload)
+    res = service.update_status(expense_id, payload)
+    reference_data_cache.invalidate_prefix("master:expenses")
+    return res
 
 @router.delete("/{expense_id}", summary="Delete Expense")
 def delete_expense(
@@ -117,7 +123,9 @@ def delete_expense(
     Delete an expense record from `company_expenses`.
     """
     service = ExpenseService(db)
-    return service.delete_expense(expense_id)
+    res = service.delete_expense(expense_id)
+    reference_data_cache.invalidate_prefix("master:expenses")
+    return res
 
 @router.post("/bulk-upload", summary="Bulk Upload Expenses via Excel or CSV")
 async def bulk_upload_expenses(

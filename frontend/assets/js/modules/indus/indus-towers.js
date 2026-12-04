@@ -950,6 +950,7 @@
           const materialsToggle = document.getElementById('inpGbpaMaterialsToggle');
           const expensesToggle = document.getElementById('inpGbpaExpensesToggle');
           const infraToggle = document.getElementById('inpGbpaInfraToggle');
+          const infraTypeVal = (infraToggle && infraToggle.checked) ? (document.getElementById('inpGbpaInfraType')?.value?.trim() || '') : '';
           const statusToggle = document.getElementById('inpGbpaStatusToggle');
           const status = (statusToggle && statusToggle.checked) ? 'Active' : 'In - Active';
   
@@ -989,6 +990,7 @@
             materials_enabled: Boolean(materialsToggle && materialsToggle.checked),
             expenses_enabled: Boolean(expensesToggle && expensesToggle.checked),
             infra_enabled: Boolean(infraToggle && infraToggle.checked),
+            infra_type: infraTypeVal || null,
             status: status
           };
   

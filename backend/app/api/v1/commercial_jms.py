@@ -159,6 +159,22 @@ async def upload_jms_document(
     )
 
 
+@router.put("/documents/{document_id}", response_model=JmsDocumentResponse, summary="Update Uploaded Document Metadata")
+def update_jms_document(
+    document_id: int,
+    payload: dict,
+    project_db: Session = Depends(get_project_db),
+    _auth: AuthenticatedUser = Depends(get_current_user)
+):
+    service = JmsService(project_db)
+    return service.update_document(
+        doc_id=document_id,
+        doc_type=payload.get("docType") or payload.get("doc_type"),
+        doc_details=payload.get("docDetails") if "docDetails" in payload else payload.get("doc_details"),
+        doc_name=payload.get("docName") or payload.get("doc_name")
+    )
+
+
 @router.delete("/documents/{document_id}", summary="Delete Document")
 def delete_jms_document(
     document_id: int,

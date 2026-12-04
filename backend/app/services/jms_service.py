@@ -84,22 +84,32 @@ class JmsService:
 
             total_jms_amount += jms_amount
 
+            is_added_item = (
+                str(r.po_amendment_type or "").strip().lower() == "project added"
+                or (
+                    (r.line_number is None or str(r.line_number).strip() == "")
+                    and r.po_rate is None
+                    and r.po_amount is None
+                )
+            )
+
             line_items.append(JmsLineItem(
                 id=r.project_po_line_item_id,
-                lineNo=str(r.line_number or ""),
+                lineNo="" if is_added_item else str(r.line_number or ""),
                 itemCode=r.item_code or "",
                 itemName=r.item_description or r.item_code or "",
                 uom=r.uom or "Nos",
-                rate=float(po_rate),
+                rate=0.0 if is_added_item else float(po_rate),
                 poQty=float(po_qty),
                 jmsQty=float(jms_qty),
-                amount=float(jms_amount),
+                amount=0.0 if is_added_item else float(jms_amount),
                 netMaterialQty=float(net_material_qty),
                 poDifference=float(po_diff),
                 materialDifference=float(mat_diff),
                 jmsStatus=jms_status_val,
                 highlighted=highlighted,
-                selected=False
+                selected=False,
+                isAddedItem=is_added_item
             ))
 
         # Query project expenses for scoped sum
@@ -665,6 +675,39 @@ class JmsService:
             date=new_doc.date.strftime("%d/%m/%Y") if new_doc.date else "",
             poNo=new_doc.po_no,
             siteId=new_doc.site_id
+        )
+
+    def update_document(
+        self,
+        doc_id: int,
+        doc_type: Optional[str] = None,
+        doc_details: Optional[str] = None,
+        doc_name: Optional[str] = None
+    ) -> JmsDocumentResponse:
+        doc = self.project_db.query(ProjectDocument).filter(
+            ProjectDocument.project_document_id == doc_id
+        ).first()
+        if not doc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Document {doc_id} not found."
+            )
+        if doc_type is not None and str(doc_type).strip():
+            doc.document_number = str(doc_type).strip()
+        if doc_details is not None:
+            doc.document_details = str(doc_details).strip()
+        if doc_name is not None and str(doc_name).strip():
+            doc.document_name = str(doc_name).strip()
+        self.project_db.commit()
+        self.project_db.refresh(doc)
+        return JmsDocumentResponse(
+            id=doc.project_document_id,
+            docType=doc.document_number or "",
+            docDetails=doc.document_details or "",
+            docName=doc.document_name or "",
+            date=doc.date.strftime("%d/%m/%Y") if doc.date else "",
+            poNo=doc.po_no,
+            siteId=doc.site_id
         )
 
     def delete_document(self, doc_id: int) -> Dict[str, Any]:

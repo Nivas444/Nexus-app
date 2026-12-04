@@ -572,6 +572,7 @@ def get_other_po_gbpa_items(
             "item_code": g.item_code or "",
             "item_name": name,
             "item_type": g.item_type or "",
+            "infra_type": g.infra_type or "",
             "uom": g.uom or "",
             "rate": float(g.rate) if g.rate is not None else 0.0
         })
@@ -665,6 +666,7 @@ def get_current_po_gbpa_items(
             "item_code": g.item_code or "",
             "item_name": name,
             "item_type": g.item_type or "",
+            "infra_type": g.infra_type or "",
             "uom": g.uom or "",
             "rate": float(g.rate) if g.rate is not None else 0.0
         })
@@ -736,30 +738,25 @@ def add_project_po_item(
     po_line_created = False
 
     if not existing_po_line:
-        max_line = (
-            project_db.query(func.max(TelecomIndusPo.line_number))
-            .filter(TelecomIndusPo.po_no == po_no)
-            .scalar()
-        )
-        next_line_no = int(max_line or 0) + 10
         new_po_line = TelecomIndusPo(
             company_name="Nexus",
             customer_name=customer_name,
             po_no=po_no,
             site_id=site_id or None,
-            line_number=next_line_no,
+            line_number=None,
             hsn_sac=resolved_hsn,
             hsn_sac_code=resolved_hsn_code or None,
             item_code=resolved_code,
             item_description=resolved_desc,
             uom=resolved_uom,
             po_qty=Decimal("0"),
-            po_rate=resolved_rate,
-            po_amount=Decimal("0"),
-            gst_amount=Decimal("0"),
-            po_total_amount=Decimal("0"),
+            po_rate=None,
+            po_amount=None,
+            gst_amount=None,
+            po_total_amount=None,
             jms_qty=Decimal("0"),
-            jms_amount=Decimal("0"),
+            jms_amount=None,
+            po_amendment_type="Project Added",
             jms_status="Pending",
         )
         project_db.add(new_po_line)
@@ -1431,42 +1428,102 @@ def delete_dpr_record(
 
 
 # --------------------------------------------------------------------------
-# ATTENDANCE ENDPOINTS (attendance table in Project DB)
+# ATTENDANCE ENDPOINTS (nexus_admin.attendance table in Master DB)
 # --------------------------------------------------------------------------
 
-@router.get("/dpr/attendance", summary="List Attendance records from attendance table in Project DB")
+@router.get("/dpr/attendance", summary="List Attendance records from nexus_admin.attendance table")
 def list_dpr_attendance(
     site_id: Optional[str] = Query(None),
-    db: Session = Depends(get_project_db)
+    master_db: Session = Depends(get_db)
 ):
-    from app.models.commercial_project import ProjectAttendance
-    q = db.query(ProjectAttendance)
-    if site_id and site_id.strip():
-        q = q.filter(ProjectAttendance.site_id == site_id.strip())
-    rows = q.order_by(ProjectAttendance.attendance_id.asc()).all()
-    if not rows and site_id and site_id.strip():
-        # Also return any rows with un-scoped/empty site_id if present in attendance table
-        rows = db.query(ProjectAttendance).order_by(ProjectAttendance.attendance_id.asc()).all()
+    from sqlalchemy import text
+    import calendar
 
-    data = []
-    total_salary = 0.0
+    month_map = {
+        "jan": 1, "january": 1,
+        "feb": 2, "february": 2,
+        "mar": 3, "march": 3,
+        "apr": 4, "april": 4,
+        "may": 5,
+        "jun": 6, "june": 6,
+        "jul": 7, "july": 7,
+        "aug": 8, "august": 8,
+        "sep": 9, "sept": 9, "september": 9,
+        "oct": 10, "october": 10,
+        "nov": 11, "november": 11,
+        "dec": 12, "december": 12,
+    }
+
+    rows = master_db.execute(
+        text("SELECT * FROM nexus_admin.attendance ORDER BY attendance_id ASC")
+    ).mappings().all()
+
+    all_entries = []
+    site_entries = []
+    site_filter = (site_id or "").strip().lower()
+
     for r in rows:
-        sal_amt = float(r.salary_amount or 0)
-        sal_day = float(r.salary_per_day or 0)
-        hrs = float(r.total_hours or 0)
-        total_salary += sal_amt
-        data.append({
-            "id": r.attendance_id,
-            "siteId": r.site_id or "",
-            "employeeId": r.employee_id or "",
-            "employeeName": r.employee_name or "",
-            "date": r.date.strftime("%d/%m/%Y") if r.date else "",
-            "checkInTime": r.check_in_time.strftime("%H:%M") if r.check_in_time else "",
-            "checkOutTime": r.check_out_time.strftime("%H:%M") if r.check_out_time else "",
-            "totalHours": hrs,
-            "salaryPerDay": sal_day,
-            "salaryAmount": sal_amt
-        })
+        att_id = r.get("attendance_id")
+        emp_id = str(r.get("employee_id") or "").strip()
+        emp_name = str(r.get("employee_name") or "").strip()
+        yr = r.get("year")
+        mo_raw = str(r.get("month") or "").strip()
+        mo_num = month_map.get(mo_raw.lower())
+        if mo_num is None:
+            try:
+                mo_num = int(mo_raw)
+            except Exception:
+                mo_num = 1
+        try:
+            yr_num = int(yr) if yr else 2026
+        except Exception:
+            yr_num = 2026
+        max_day = calendar.monthrange(yr_num, max(1, min(12, mo_num)))[1]
+
+        for d in range(1, max_day + 1):
+            day_code = str(r.get(f"day_{d}") or "").strip().upper()
+            day_status = str(r.get(f"day_{d}_status") or "").strip()
+            day_loc = str(r.get(f"day_{d}_location") or "").strip()
+            ci = r.get(f"day_{d}_check_in_time")
+            co = r.get(f"day_{d}_check_out_time")
+            hrs_raw = r.get(f"day_{d}_total_hrs")
+            hrs = float(hrs_raw or 0) if hrs_raw is not None else 0.0
+
+            is_present = (
+                day_code == "P"
+                or day_status.lower() == "present"
+                or ci is not None
+                or co is not None
+                or hrs > 0
+            )
+            if not is_present:
+                continue
+
+            ci_str = ci.strftime("%H:%M") if hasattr(ci, "strftime") else (str(ci)[:5] if ci else "")
+            co_str = co.strftime("%H:%M") if hasattr(co, "strftime") else (str(co)[:5] if co else "")
+            date_str = f"{d:02d}/{mo_num:02d}/{yr_num}"
+
+            entry = {
+                "id": f"{att_id}-{d}",
+                "attendanceId": att_id,
+                "siteId": site_id or "",
+                "location": day_loc,
+                "status": day_status or ("Present" if day_code == "P" else day_code),
+                "employeeId": emp_id,
+                "employeeName": emp_name,
+                "date": date_str,
+                "checkInTime": ci_str,
+                "checkOutTime": co_str,
+                "totalHours": round(hrs, 2),
+                "salaryPerDay": 0.0,
+                "salaryAmount": 0.0,
+            }
+            all_entries.append(entry)
+            if site_filter and site_filter in day_loc.lower():
+                site_entries.append(entry)
+
+    data = site_entries if site_entries else all_entries
+    total_salary = sum(float(e.get("salaryAmount") or 0) for e in data)
     return {
         "success": True,
         "count": len(data),
@@ -1991,11 +2048,33 @@ def list_dpr_survey(
             "subProjectType": r.sub_project_type or "",
             "description": r.description or "",
             "observation": r.observation or "",
-            "remarks": r.remarks or ""
+            "remarks": r.remarks or "",
+            "hasPhoto": bool(r.photo_data),
+            "photoName": r.photo_name or ""
         }
         for r in rows
     ]
     return {"success": True, "count": len(data), "data": data}
+
+
+@router.get("/dpr/survey/{item_id}/photo", summary="Get Survey Photo from Master DB")
+def get_dpr_survey_photo(
+    item_id: int,
+    master_db: Session = Depends(get_db)
+):
+    from app.models.indus_project import IndusCustomerProjectTypeSupply
+    rec = master_db.query(IndusCustomerProjectTypeSupply).filter(
+        IndusCustomerProjectTypeSupply.sub_project_type_detail_id == item_id
+    ).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Survey item not found")
+    return {
+        "success": True,
+        "id": rec.sub_project_type_detail_id,
+        "hasPhoto": bool(rec.photo_data),
+        "photoData": rec.photo_data or "",
+        "photoName": rec.photo_name or f"survey_photo_{rec.sub_project_type_detail_id}.png"
+    }
 
 
 @router.post("/dpr/survey", summary="Create Survey Detail in Master DB")
@@ -2004,13 +2083,17 @@ def create_dpr_survey(
     master_db: Session = Depends(get_db)
 ):
     from app.models.indus_project import IndusCustomerProjectTypeSupply
+    photo_data = payload.get("photoData") or payload.get("photo_data") or None
+    photo_name = (payload.get("photoName") or payload.get("photo_name") or "").strip() or None
     rec = IndusCustomerProjectTypeSupply(
         company_name=payload.get("companyName") or payload.get("company_name") or "Nexus",
         customer_name=payload.get("customerName") or payload.get("customer_name") or "Indus Tower Ltd",
         sub_project_type=(payload.get("subProjectType") or payload.get("sub_project_type") or "Civil").strip(),
         description=(payload.get("description") or "").strip(),
         observation=(payload.get("observation") or "").strip(),
-        remarks=(payload.get("remarks") or "").strip()
+        remarks=(payload.get("remarks") or "").strip(),
+        photo_data=photo_data,
+        photo_name=photo_name
     )
     master_db.add(rec)
     master_db.commit()
@@ -2022,7 +2105,9 @@ def create_dpr_survey(
             "subProjectType": rec.sub_project_type or "",
             "description": rec.description or "",
             "observation": rec.observation or "",
-            "remarks": rec.remarks or ""
+            "remarks": rec.remarks or "",
+            "hasPhoto": bool(rec.photo_data),
+            "photoName": rec.photo_name or ""
         }
     }
 
@@ -2047,6 +2132,14 @@ def update_dpr_survey(
         rec.observation = str(payload["observation"]).strip()
     if "remarks" in payload and payload["remarks"] is not None:
         rec.remarks = str(payload["remarks"]).strip()
+    if "photoData" in payload or "photo_data" in payload:
+        pd = payload.get("photoData") if "photoData" in payload else payload.get("photo_data")
+        if pd:
+            rec.photo_data = str(pd)
+    if "photoName" in payload or "photo_name" in payload:
+        pn = payload.get("photoName") if "photoName" in payload else payload.get("photo_name")
+        if pn:
+            rec.photo_name = str(pn).strip()
     master_db.commit()
     master_db.refresh(rec)
     return {
@@ -2056,7 +2149,9 @@ def update_dpr_survey(
             "subProjectType": rec.sub_project_type or "",
             "description": rec.description or "",
             "observation": rec.observation or "",
-            "remarks": rec.remarks or ""
+            "remarks": rec.remarks or "",
+            "hasPhoto": bool(rec.photo_data),
+            "photoName": rec.photo_name or ""
         }
     }
 

@@ -27,6 +27,7 @@ class IndusCustomerGbpa(Base):
     materials_enabled = Column(Boolean, default=True, nullable=True)
     expenses_enabled = Column(Boolean, default=True, nullable=True)
     infra_enabled = Column(Boolean, default=True, nullable=True)
+    infra_type = Column(String(50), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 

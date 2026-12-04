@@ -23,6 +23,7 @@ class IndusGbpaBase(BaseModel):
     materials_enabled: Optional[Union[bool, str]] = Field(default=True)
     expenses_enabled: Optional[Union[bool, str]] = Field(default=True)
     infra_enabled: Optional[Union[bool, str]] = Field(default=True)
+    infra_type: Optional[str] = None
 
 class IndusGbpaCreate(IndusGbpaBase):
     item_name: str = Field(..., min_length=1, max_length=255, description="Item / Product Name")
@@ -48,6 +49,7 @@ class IndusGbpaUpdate(BaseModel):
     materials_enabled: Optional[Union[bool, str]] = None
     expenses_enabled: Optional[Union[bool, str]] = None
     infra_enabled: Optional[Union[bool, str]] = None
+    infra_type: Optional[str] = None
 
 class IndusGbpaResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -85,6 +87,7 @@ class IndusGbpaResponse(BaseModel):
     materials_enabled: Optional[bool] = True
     expenses_enabled: Optional[bool] = True
     infra_enabled: Optional[bool] = True
+    infra_type: Optional[str] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 

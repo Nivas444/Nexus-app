@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.cache import operational_data_cache
 from app.db.session import get_db, SessionLocal
 from app.models.purchase import Purchase
 from app.services.purchase_service import PurchaseService
@@ -37,24 +38,44 @@ router = APIRouter(prefix="/purchase", tags=["Purchase Module"])
 
 @router.get("/pr", response_model=PurchaseRequestListResponse, summary="List Purchase Requests")
 def list_purchase_requests(db: Session = Depends(get_db)):
-    service = PurchaseService(db)
-    items = service.get_pr_list()
-    return {"success": True, "total": len(items), "items": items}
+    def _load():
+        service = PurchaseService(db)
+        items = [PurchaseRequestResponse.model_validate(i).model_dump() for i in service.get_pr_list()]
+        return {"success": True, "total": len(items), "items": items}
+    return operational_data_cache.get_or_set("purchase:pr:list", _load, ttl=20.0)
 
 @router.post("/pr", response_model=PurchaseRequestResponse, status_code=status.HTTP_201_CREATED, summary="Create PR Item")
 def create_purchase_request(data: PurchaseRequestCreate, db: Session = Depends(get_db)):
     service = PurchaseService(db)
-    return service.create_pr(data)
+    res = service.create_pr(data)
+    operational_data_cache.invalidate_prefix("purchase:pr")
+    return res
 
 @router.put("/pr/{pr_id}", response_model=PurchaseRequestResponse, summary="Update PR Item")
-def update_purchase_request(pr_id: int = Path(..., ge=1), data: PurchaseRequestUpdate = None, db: Session = Depends(get_db)):
+def update_purchase_request(
+    pr_id: int = Path(..., ge=1),
+    data: PurchaseRequestUpdate = None,
+    expected_updated_at: Optional[str] = Query(None, description="Optional optimistic concurrency version timestamp"),
+    db: Session = Depends(get_db),
+):
     service = PurchaseService(db)
-    return service.update_pr(pr_id, data)
+    if expected_updated_at:
+        from app.models.purchase import PurchaseRequest
+        existing = db.query(PurchaseRequest).filter(PurchaseRequest.id == pr_id).first()
+        if existing and existing.updated_at and existing.updated_at.isoformat() != expected_updated_at:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This Purchase Request was modified by another user. Please refresh before saving.",
+            )
+    res = service.update_pr(pr_id, data)
+    operational_data_cache.invalidate_prefix("purchase:pr")
+    return res
 
 @router.post("/pr/select-suppliers", response_model=PurchaseRequestListResponse, summary="Select up to 3 suppliers for PR items")
 def select_suppliers_for_pr(payload: SelectSuppliersRequest, db: Session = Depends(get_db)):
     service = PurchaseService(db)
     items = service.select_suppliers(payload)
+    operational_data_cache.invalidate_prefix("purchase:")
     return {"success": True, "total": len(items), "items": items}
 
 
@@ -64,14 +85,18 @@ def select_suppliers_for_pr(payload: SelectSuppliersRequest, db: Session = Depen
 
 @router.get("/rfq", response_model=PurchaseListResponse, summary="List RFQ Records")
 def list_rfq_records(db: Session = Depends(get_db)):
-    service = PurchaseService(db)
-    items = service.get_rfq_list()
-    return {"success": True, "total": len(items), "items": items}
+    def _load():
+        service = PurchaseService(db)
+        items = [PurchaseResponse.model_validate(i).model_dump() for i in service.get_rfq_list()]
+        return {"success": True, "total": len(items), "items": items}
+    return operational_data_cache.get_or_set("purchase:rfq:list", _load, ttl=20.0)
 
 @router.post("/rfq/terms", response_model=PurchaseResponse, summary="Save Transportation Scope and Payment Terms")
 def save_rfq_terms(payload: PurchaseTermsRequest, db: Session = Depends(get_db)):
     service = PurchaseService(db)
-    return service.save_rfq_terms(payload)
+    res = service.save_rfq_terms(payload)
+    operational_data_cache.invalidate_prefix("purchase:")
+    return res
 
 
 # =============================================================================
@@ -83,9 +108,15 @@ def list_po_records(
     include_documents: bool = Query(False, description="Include large base64 PDF document columns"),
     db: Session = Depends(get_db),
 ):
-    service = PurchaseService(db)
-    items = service.get_po_list(include_documents=include_documents)
-    return {"success": True, "total": len(items), "items": items}
+    if include_documents:
+        service = PurchaseService(db)
+        items = service.get_po_list(include_documents=True)
+        return {"success": True, "total": len(items), "items": items}
+    def _load():
+        service = PurchaseService(db)
+        items = [PurchaseResponse.model_validate(i).model_dump() for i in service.get_po_list(include_documents=False)]
+        return {"success": True, "total": len(items), "items": items}
+    return operational_data_cache.get_or_set("purchase:po:list:nodocs", _load, ttl=20.0)
 
 @router.get("/po/{po_id}", response_model=PurchaseResponse, summary="Get PO Record by ID")
 def get_po_record(po_id: int = Path(..., ge=1), db: Session = Depends(get_db)):
@@ -93,9 +124,23 @@ def get_po_record(po_id: int = Path(..., ge=1), db: Session = Depends(get_db)):
     return service.get_po_by_id(po_id)
 
 @router.put("/po/{po_id}/status", response_model=PurchaseResponse, summary="Update PO Status")
-def update_po_status(po_id: int = Path(..., ge=1), new_status: str = Query(...), db: Session = Depends(get_db)):
+def update_po_status(
+    po_id: int = Path(..., ge=1),
+    new_status: str = Query(...),
+    expected_updated_at: Optional[str] = Query(None, description="Optional optimistic concurrency version timestamp"),
+    db: Session = Depends(get_db),
+):
     service = PurchaseService(db)
-    return service.update_po_status(po_id, new_status)
+    if expected_updated_at:
+        existing = service.get_po_by_id(po_id)
+        if existing.updated_at and existing.updated_at.isoformat() != expected_updated_at:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This Purchase Order was modified by another user. Please refresh before saving.",
+            )
+    res = service.update_po_status(po_id, new_status)
+    operational_data_cache.invalidate_prefix("purchase:po")
+    return res
 
 @router.post("/po/{po_id}/transport-details", response_model=PurchaseResponse, summary="Save Transport Details & GST Categories")
 def save_po_transport_details(po_id: int = Path(..., ge=1), data: PurchaseTransportRequest = None, db: Session = Depends(get_db)):

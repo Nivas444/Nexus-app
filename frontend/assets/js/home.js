@@ -992,6 +992,7 @@ window.loadProjectInfraFromApi = async function() {
 
     const itemCodeByCat = {};
     const infraTypeByCat = {};
+    const infraTypeByCode = {};
     const gbpaNames = [];
     poGbpaItems.forEach(it => {
       const nm = String(it.item_name || it.itemName || '').trim();
@@ -1000,7 +1001,10 @@ window.loadProjectInfraFromApi = async function() {
       if (nm) {
         gbpaNames.push(nm);
         if (cd) itemCodeByCat[nm.toLowerCase()] = cd;
-        if (iType) infraTypeByCat[nm.toLowerCase()] = iType;
+        if (iType) {
+          infraTypeByCat[nm.toLowerCase()] = iType;
+          if (cd) infraTypeByCode[cd.toLowerCase()] = iType;
+        }
       }
     });
 
@@ -1032,11 +1036,13 @@ window.loadProjectInfraFromApi = async function() {
       const dbSaved = dbFilledByCat[catKey] || {};
       const memSaved = filledMap[catKey] || {};
       const saved = { ...dbSaved, ...memSaved };
+      const resolvedCode = itemCodeByCat[catKey] || saved.itemCode || '';
+      const resolvedDocType = (resolvedCode && infraTypeByCode[resolvedCode.toLowerCase()]) || infraTypeByCat[catKey] || saved.docType || '';
       projectInfraData.push({
         id: `pm-infra-${idx + 1}`,
         category: catName,
-        itemCode: itemCodeByCat[catKey] || saved.itemCode || '',
-        docType: infraTypeByCat[catKey] || saved.docType || '',
+        itemCode: resolvedCode,
+        docType: resolvedDocType,
         boqNo: saved.boqNo || '',
         boqDate: saved.boqDate || '',
         infraDescription: saved.infraDescription || '',
@@ -11377,14 +11383,14 @@ function normalizeWorklistSrnItem(item, idx = 0) {
   };
 }
 
-let worklistSrnData = defaultWorklistSrnItems.map((item, idx) => normalizeWorklistSrnItem(item, idx));
+let worklistSrnData = [];
 
 async function loadWorklistSrnFromApi() {
   try {
     const res = await fetch('/api/v1/commercial/srn');
     if (res.ok) {
       const json = await res.json();
-      if (Array.isArray(json.data) && json.data.length > 0) {
+      if (Array.isArray(json.data)) {
         const existingGreenMap = new Map();
         if (Array.isArray(worklistSrnData)) {
           worklistSrnData.forEach(r => {
@@ -11396,6 +11402,7 @@ async function loadWorklistSrnFromApi() {
         }
         worklistSrnData = json.data.map((item, idx) => {
           const norm = normalizeWorklistSrnItem(item, idx);
+          norm.siteName = item.siteName || item.site_name || norm.siteName || '';
           const k = String(norm.id || norm.srnNo || '').trim();
           if (existingGreenMap.has(k) || item.isGreenFont) {
             norm.isGreenFont = true;
@@ -11403,6 +11410,7 @@ async function loadWorklistSrnFromApi() {
           return norm;
         });
         worklistSrnData = sortSrnByStatusOrder(worklistSrnData);
+        window._srnLoadedFromApi = true;
         try {
           localStorage.setItem('worklistSrnData', JSON.stringify(worklistSrnData));
         } catch(e) {}
@@ -11453,16 +11461,17 @@ function normalizeWorklistStnItem(item, idx = 0) {
   };
 }
 
-let worklistStnData = defaultWorklistStnItems.map((item, idx) => normalizeWorklistStnItem(item, idx));
+let worklistStnData = [];
 
 async function loadWorklistStnFromApi() {
   try {
     const res = await fetch('/api/v1/commercial/stn');
     if (res.ok) {
       const json = await res.json();
-      if (Array.isArray(json.data) && json.data.length > 0) {
+      if (Array.isArray(json.data)) {
         worklistStnData = json.data.map((item, idx) => normalizeWorklistStnItem(item, idx));
         worklistStnData = sortStnByStatusOrder(worklistStnData);
+        window._stnLoadedFromApi = true;
         try {
           localStorage.setItem('worklistStnData', JSON.stringify(worklistStnData));
         } catch(e) {}
@@ -11479,54 +11488,10 @@ async function loadWorklistStnFromApi() {
 }
 window.loadWorklistStnFromApi = loadWorklistStnFromApi;
 
+// Always load fresh STN/SRN records from backend DB (clear legacy dummy localStorage rows)
 try {
-  const savedStn = localStorage.getItem('worklistStnData');
-  if (savedStn) {
-    const parsed = JSON.parse(savedStn);
-    if (Array.isArray(parsed) && parsed.length > 0 && parsed[0].stnNo) {
-      const statusMigrationMap = {
-        'To be Taken': 'Dispatch Request Pending',
-        'Dispatch Request Send': 'Dispatch Approval Pending',
-        'Dispatch Pending': 'Dispatch Planned',
-        'Taken': 'Dispatched'
-      };
-      worklistStnData = parsed.map((item, idx) => {
-        const migratedStatus = statusMigrationMap[item.status] || item.status;
-        return normalizeWorklistStnItem({
-          ...item,
-          status: migratedStatus
-        }, idx);
-      });
-      // Deduplicate by stnNo in case previous duplicate rows were stored in localStorage
-      const seenStnNos = new Set();
-      const deduped = [];
-      worklistStnData.forEach(item => {
-        const key = String(item.stnNo || item.id || '').trim();
-        if (key && !seenStnNos.has(key)) {
-          seenStnNos.add(key);
-          deduped.push(item);
-        }
-      });
-      worklistStnData = sortStnByStatusOrder(deduped);
-    }
-  }
-} catch(e) {}
-
-try {
-  const savedSrn = localStorage.getItem('worklistSrnData');
-  if (savedSrn) {
-    const parsed = JSON.parse(savedSrn);
-    const isValidCached = Array.isArray(parsed) && parsed.length >= 6 && parsed.every(p => Boolean(p && (p.srnNo || p.id)));
-    if (isValidCached) {
-      worklistSrnData = sortSrnByStatusOrder(parsed.map((item, idx) => normalizeWorklistSrnItem(item, idx)));
-    } else {
-      worklistSrnData = defaultWorklistSrnItems.map((item, idx) => normalizeWorklistSrnItem(item, idx));
-      localStorage.setItem('worklistSrnData', JSON.stringify(worklistSrnData));
-    }
-  } else {
-    worklistSrnData = defaultWorklistSrnItems.map((item, idx) => normalizeWorklistSrnItem(item, idx));
-    localStorage.setItem('worklistSrnData', JSON.stringify(worklistSrnData));
-  }
+  localStorage.removeItem('worklistStnData');
+  localStorage.removeItem('worklistSrnData');
 } catch(e) {}
 
 let currentDataset = [...poData];
@@ -12420,8 +12385,44 @@ async function switchModule(moduleName) {
 
   if (currentModule === moduleName) return;
 
+  const navStartTs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  const previousModule = currentModule;
+
+  // Preserve previous module's filter/pagination state across navigation
+  if (previousModule && typeof window.NexusCache !== 'undefined') {
+    const serializedFilters = {};
+    if (typeof activeColumnFilters === 'object' && activeColumnFilters) {
+      Object.keys(activeColumnFilters).forEach((k) => {
+        const val = activeColumnFilters[k];
+        serializedFilters[k] = (val instanceof Set) ? Array.from(val) : val;
+      });
+    }
+    window.NexusCache.saveViewState(previousModule, {
+      filters: serializedFilters,
+      page: typeof currentPage === 'number' ? currentPage : 1
+    });
+  }
+
+  // Abort obsolete non-mutating requests from the previous module
+  if (typeof window.NexusRequestManager !== 'undefined') {
+    window.NexusRequestManager.onModuleNavigate(moduleName);
+  }
+
   currentModule = moduleName;
+
+  // Restore previously preserved filters for the target module (if any)
   activeColumnFilters = {};
+  if (typeof window.NexusCache !== 'undefined') {
+    const restored = window.NexusCache.getViewState(moduleName);
+    if (restored && restored.filters && typeof restored.filters === 'object') {
+      Object.keys(restored.filters).forEach((k) => {
+        const arr = restored.filters[k];
+        if (Array.isArray(arr)) {
+          activeColumnFilters[k] = new Set(arr);
+        }
+      });
+    }
+  }
 
   const pmSubmitArea = document.getElementById('pmStatusSubmitArea');
   if (pmSubmitArea) pmSubmitArea.style.display = 'none';
@@ -12528,6 +12529,11 @@ async function switchModule(moduleName) {
 
   updateURL();
   renderApp();
+
+  if (typeof window.NexusPerf !== 'undefined' && typeof window.NexusPerf.mark === 'function') {
+    const navElapsed = ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - navStartTs;
+    window.NexusPerf.mark(`nav_${moduleName}`, navElapsed);
+  }
 
   const moduleTitles = {
     master: 'Master',
@@ -23034,21 +23040,30 @@ window.saveNewExpenseItemName = async function() {
   if (window._addItemNameOpenedFromPoExpense) {
     const activeProjectPo = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
     const ids = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
-    const activePoNo = ids.poNo || (activeProjectPo && (activeProjectPo.poNo || activeProjectPo.po_no)) || '';
-    const activeSiteId = ids.siteId || (activeProjectPo && (activeProjectPo.siteId || activeProjectPo.site_id)) || '';
+    let activePoNo = ids.poNo || (activeProjectPo && (activeProjectPo.poNo || activeProjectPo.po_no || activeProjectPo.poNumber)) || '';
+    let activeSiteId = ids.siteId || (activeProjectPo && (activeProjectPo.siteId || activeProjectPo.site_id)) || '';
+    try {
+      if (!activePoNo) activePoNo = sessionStorage.getItem('nexus_project_po_no') || '';
+      if (!activeSiteId) activeSiteId = sessionStorage.getItem('nexus_project_site_id') || '';
+    } catch (e) {}
     const activeCust = (activeProjectPo && (activeProjectPo.customerName || activeProjectPo.customer)) || 'Indus Tower Ltd';
+    const normItemName = (s) => String(s || '').replace(/''/g, '"').replace(/[\u201C\u201D]/g, '"').replace(/\s+/g, ' ').trim().toLowerCase();
     const matchedOther = (Array.isArray(window._gbpaItemsForProjectExpenseLineItem) ? window._gbpaItemsForProjectExpenseLineItem : [])
-      .find(it => String(it.item_name || it.itemName || '').trim().toLowerCase() === val.toLowerCase());
+      .find(it => normItemName(it.item_name || it.itemName) === normItemName(val));
     if (activePoNo && window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.addPoItem === 'function') {
       try {
         await window.NexusApi.commercial.addPoItem({
           po_no: activePoNo,
           site_id: activeSiteId,
           customer_name: activeCust,
-          item_name: val,
+          item_name: matchedOther ? (matchedOther.item_name || matchedOther.itemName || val) : val,
           item_code: matchedOther ? (matchedOther.item_code || '') : '',
           module: 'expense'
         });
+        if (typeof window.NexusApi.clearCache === 'function') {
+          window.NexusApi.clearCache('/commercial/jms');
+          window.NexusApi.clearCache('/commercial/projects');
+        }
       } catch (err) {
         console.warn('Failed to persist added PO Expense item to DB:', err);
       }
@@ -60852,6 +60867,10 @@ document.addEventListener('DOMContentLoaded', () => {
       try {
         if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpa && activeId) {
           await NexusApi.indusGbpa.update(activeId, updatePayload);
+          if (typeof NexusApi.clearCache === 'function') {
+            NexusApi.clearCache('/commercial');
+          }
+          window._pmInfraFilledByKey = {};
         }
         isGbpaFormEditing = false;
         if (imgIcon) {

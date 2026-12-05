@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import time
@@ -7,9 +8,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.background import BackgroundTask, BackgroundTasks
 
-from app.core.cache import reference_data_cache
+from app.core.cache import operational_data_cache, reference_data_cache
 from app.core.config import settings
+from app.core.realtime import classify_api_mutation, realtime_broker
 from app.api.v1.router import api_router
 
 logger = logging.getLogger("nexus.app")
@@ -56,10 +59,37 @@ async def add_security_and_perf_headers(request: Request, call_next):
     path = request.url.path
     if path.startswith(settings.API_V1_STR):
         response.headers.setdefault("Cache-Control", "no-store")
-        # Automatically invalidate Master reference cache on any mutating request
-        if request.method in ("POST", "PUT", "PATCH", "DELETE") and response.status_code < 400:
+        # Automatically invalidate backend caches & broadcast real-time multi-user event on mutations
+        if request.method in ("POST", "PUT", "PATCH", "DELETE") and 200 <= response.status_code < 300:
             if "/master/" in path:
                 reference_data_cache.invalidate_prefix("master:")
+            meta = classify_api_mutation(request.method, path)
+            if meta:
+                for cp in meta["cache_prefixes"]:
+                    if cp.startswith("master:"):
+                        reference_data_cache.invalidate_prefix(cp)
+                    else:
+                        operational_data_cache.invalidate_prefix(cp)
+                auth_user = getattr(request.state, "authenticated_user", None)
+                actor_id = auth_user.id if auth_user is not None else None
+                publish_task = BackgroundTask(
+                    realtime_broker.publish_event,
+                    event_type=meta["event_type"],
+                    module=meta["module"],
+                    resource=meta["resource"],
+                    endpoint=meta["endpoint"],
+                    entity_id=meta["entity_id"],
+                    actor_user_id=actor_id,
+                    required_permissions=meta["required_permissions"],
+                    cache_prefixes=meta["cache_prefixes"],
+                )
+                if response.background is None:
+                    response.background = publish_task
+                else:
+                    tasks = BackgroundTasks()
+                    tasks.tasks.append(response.background)
+                    tasks.tasks.append(publish_task)
+                    response.background = tasks
     elif not settings.is_production:
         # Disable browser caching for local development static assets (HTML/CSS/JS)
         # so edits appear immediately on refresh without pushing to GitHub

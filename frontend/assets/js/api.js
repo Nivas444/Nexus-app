@@ -39,7 +39,7 @@
   let _wakeUpPromise = null;
   let _isRedirectingToLogin = false;
 
-  // Performance: in-flight GET deduplication & session-long GET response cache (scoped invalidation on writes)
+  // Performance: in-flight GET deduplication & centralized cache delegation
   const _inflightGetRequests = new Map();
   const _clientGetCache = new Map();
   const _fetchGetCache = new Map();
@@ -52,16 +52,22 @@
     marks: {},
     recordRequest(entry) {
       this.requests.push(entry);
-      if (this.requests.length > 200) this.requests.shift();
+      if (this.requests.length > 300) this.requests.shift();
     },
     mark(name, durationMs) {
       this.marks[name] = { durationMs: Number(durationMs.toFixed(1)), at: Date.now() };
     },
     getSummary() {
       const slow = this.requests.filter(r => r.durationMs >= 500).sort((a, b) => b.durationMs - a.durationMs);
+      const stats = (typeof window !== 'undefined' && window.NexusRequestManager)
+        ? window.NexusRequestManager.computeLatencyPercentiles(this.requests)
+        : {
+            totalRequests: this.requests.length,
+            cacheHits: this.requests.filter(r => r.cacheHit).length
+          };
       return {
-        totalRequests: this.requests.length,
-        cacheHits: this.requests.filter(r => r.cacheHit).length,
+        ...stats,
+        cacheStats: (typeof window !== 'undefined' && window.NexusCache) ? window.NexusCache.getStats() : null,
         slowestRequests: slow.slice(0, 10),
         marks: { ...this.marks }
       };
@@ -129,6 +135,9 @@
   }
 
   function clearClientApiCache(prefix) {
+    if (typeof window !== 'undefined' && window.NexusCache) {
+      window.NexusCache.invalidatePrefix(prefix);
+    }
     if (!prefix) {
       _clientGetCache.clear();
       _fetchGetCache.clear();
@@ -144,17 +153,21 @@
   }
 
   function _invalidateCacheForEndpoint(urlOrEndpoint) {
+    if (typeof window !== 'undefined' && window.NexusCacheInvalidation) {
+      window.NexusCacheInvalidation.invalidateForMutation(urlOrEndpoint);
+    }
     const prefix = _extractCachePrefix(urlOrEndpoint);
     if (!prefix || prefix === '/') {
-      clearClientApiCache();
+      _clientGetCache.clear();
+      _fetchGetCache.clear();
       return;
     }
-    clearClientApiCache(prefix);
-    // If mutating a nested commercial/project sub-resource, also clear its parent commercial/projects cache
-    if (prefix.startsWith('/commercial/projects')) {
-      clearClientApiCache('/commercial/projects');
-    } else if (prefix.startsWith('/customer/indus/projects')) {
-      clearClientApiCache('/customer/indus/projects');
+    const target = prefix.toLowerCase();
+    for (const k of _clientGetCache.keys()) {
+      if (k.toLowerCase().includes(target)) _clientGetCache.delete(k);
+    }
+    for (const k of _fetchGetCache.keys()) {
+      if (k.toLowerCase().includes(target)) _fetchGetCache.delete(k);
     }
   }
 
@@ -207,6 +220,13 @@
     _memoryAccessToken = null;
     clearClientApiCache();
     _inflightGetRequests.clear();
+    if (typeof window !== 'undefined') {
+      if (window.NexusCache) window.NexusCache.clearAll(true);
+      if (window.NexusRequestManager) window.NexusRequestManager.clearInflight();
+      if (window.NexusRealtime && typeof window.NexusRealtime.disconnect === 'function') {
+        window.NexusRealtime.disconnect();
+      }
+    }
     try {
       if (window.sessionStorage) {
         window.sessionStorage.removeItem('nexus_user');
@@ -468,19 +488,44 @@
       const bypassFetchCache = Boolean(init && (init.bypassCache || init.cache === 'no-store' || init.cache === 'reload'));
       const fetchCacheKey = `FETCH_GET:${urlStr}`;
 
-      // Scoped invalidation on mutating direct fetch() calls; serve cached JSON GETs instantly without loader
+      // Scoped invalidation on mutating direct fetch() calls; serve cached JSON GETs with SWR
       if (isMutation) {
         _invalidateCacheForEndpoint(urlStr);
       } else if (!bypassFetchCache && _isCacheableGet(urlStr)) {
-        const cachedResp = _fetchGetCache.get(fetchCacheKey);
-        if (cachedResp) {
+        const cacheLookup = (typeof window !== 'undefined' && window.NexusCache)
+          ? window.NexusCache.get(urlStr, { method: 'GET', kind: 'fetch', raw: true })
+          : { status: _fetchGetCache.has(fetchCacheKey) ? 'fresh' : 'miss', data: _fetchGetCache.get(fetchCacheKey) };
+
+        if (cacheLookup.status !== 'miss' && cacheLookup.data) {
+          const cachedResp = cacheLookup.data;
           _perfMetrics.recordRequest({
             method,
             endpoint: urlStr,
             status: cachedResp.status,
             durationMs: 0.1,
-            cacheHit: true
+            cacheHit: true,
+            stale: cacheLookup.status === 'stale'
           });
+          if (cacheLookup.status === 'stale') {
+            // Non-blocking background SWR revalidation
+            const bgKey = `BG_FETCH:${urlStr}`;
+            const reqMgr = (typeof window !== 'undefined') ? window.NexusRequestManager : null;
+            if (!reqMgr || !reqMgr.getInflight(bgKey)) {
+              const bgPromise = (async () => {
+                if (reqMgr) reqMgr.beginBackgroundRefresh('Syncing...');
+                try {
+                  await window.fetch(input, { ...init, bypassCache: true, skipLoader: true });
+                  if (typeof window !== 'undefined') {
+                    window.dispatchEvent(new CustomEvent('nexus:cache-revalidated', { detail: { endpoint: urlStr, kind: 'fetch' } }));
+                  }
+                } catch (_) {
+                } finally {
+                  if (reqMgr) reqMgr.endBackgroundRefresh();
+                }
+              })();
+              if (reqMgr) reqMgr.trackInflight(bgKey, bgPromise);
+            }
+          }
           return new Response(cachedResp.bodyText, {
             status: cachedResp.status,
             statusText: cachedResp.statusText,
@@ -488,6 +533,10 @@
           });
         }
       }
+
+      const fetchReqEpoch = (!isMutation && typeof window !== 'undefined' && window.NexusCache)
+        ? window.NexusCache.getMutationEpoch(urlStr)
+        : undefined;
 
       // Show global spinner on mutations, explicit forceLoader calls, or when table has no visible data yet
       // (hide debounce merges back-to-back initial GETs into a single smooth spinner with no flicker)
@@ -570,19 +619,24 @@
         }
       }
 
-      if (!isMutation && !bypassFetchCache && response && response.ok && _isCacheableGet(urlStr)) {
+      if (!isMutation && response && response.ok && _isCacheableGet(urlStr)) {
         const ct = response.headers ? (response.headers.get('content-type') || '') : '';
         if (ct.includes('application/json')) {
           try {
             const bodyText = await response.clone().text();
             const hdrObj = {};
             response.headers.forEach((v, k) => { hdrObj[k] = v; });
-            _setBoundedCache(_fetchGetCache, fetchCacheKey, {
+            const payload = {
               status: response.status,
               statusText: response.statusText,
               headers: hdrObj,
               bodyText
-            });
+            };
+            if (typeof window !== 'undefined' && window.NexusCache) {
+              window.NexusCache.set(urlStr, payload, { method: 'GET', kind: 'fetch', raw: true, expectedEpoch: fetchReqEpoch });
+            } else {
+              _setBoundedCache(_fetchGetCache, fetchCacheKey, payload);
+            }
           } catch (e) {}
         }
       }
@@ -600,25 +654,63 @@
     const url = `${API_BASE_URL}${endpoint}`;
     const method = (options.method || 'GET').toUpperCase();
     const bypassCache = Boolean(options.bypassCache);
-    const cacheKey = `${method}:${url}`;
+    const reqMgr = (typeof window !== 'undefined') ? window.NexusRequestManager : null;
+    const cacheMgr = (typeof window !== 'undefined') ? window.NexusCache : null;
+    const cacheKey = cacheMgr
+      ? cacheMgr.buildCacheKey(method, endpoint, 'api')
+      : `${method}:${url}`;
 
     // Invalidate only the affected resource's cached GETs on mutating operations
     if (method !== 'GET') {
       _invalidateCacheForEndpoint(endpoint);
     } else if (!bypassCache && _isCacheableGet(endpoint)) {
-      const cached = _clientGetCache.get(cacheKey);
-      if (cached) {
+      let lookup = { status: 'miss', data: null };
+      if (cacheMgr) {
+        lookup = await cacheMgr.getWithPersistentFallback(endpoint, { method: 'GET', kind: 'api' });
+      } else {
+        const legacyCached = _clientGetCache.get(cacheKey);
+        if (legacyCached) {
+          lookup = {
+            status: 'fresh',
+            data: typeof structuredClone === 'function' ? structuredClone(legacyCached.data) : JSON.parse(JSON.stringify(legacyCached.data))
+          };
+        }
+      }
+
+      if (lookup.status !== 'miss' && lookup.data !== null && lookup.data !== undefined) {
         _perfMetrics.recordRequest({
           method,
           endpoint,
           status: 200,
           durationMs: 0.1,
-          cacheHit: true
+          cacheHit: true,
+          stale: lookup.status === 'stale'
         });
-        return typeof structuredClone === 'function' ? structuredClone(cached.data) : JSON.parse(JSON.stringify(cached.data));
+        if (lookup.status === 'stale') {
+          // Stale-While-Revalidate: return cached data immediately and refresh in background
+          const bgKey = `BG_API:${cacheKey}`;
+          if (!reqMgr || !reqMgr.getInflight(bgKey)) {
+            const bgPromise = (async () => {
+              if (reqMgr) reqMgr.beginBackgroundRefresh('Syncing...');
+              try {
+                const freshData = await request(endpoint, { ...options, bypassCache: true, skipLoader: true, _isBackgroundRevalidation: true });
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('nexus:cache-revalidated', { detail: { endpoint, data: freshData, kind: 'api' } }));
+                }
+              } catch (_) {
+              } finally {
+                if (reqMgr) reqMgr.endBackgroundRefresh();
+              }
+            })();
+            if (reqMgr) reqMgr.trackInflight(bgKey, bgPromise);
+          }
+        }
+        return lookup.data;
       }
-      if (_inflightGetRequests.has(cacheKey)) {
-        return _inflightGetRequests.get(cacheKey);
+
+      const existingInflight = reqMgr ? reqMgr.getInflight(cacheKey) : _inflightGetRequests.get(cacheKey);
+      if (existingInflight) {
+        return existingInflight;
       }
     }
 
@@ -637,9 +729,19 @@
       defaultHeaders['Content-Type'] = 'application/json';
     }
 
+    const reqEpoch = (method === 'GET' && cacheMgr) ? cacheMgr.getMutationEpoch(endpoint) : undefined;
+    const navSignal = (
+      method === 'GET' &&
+      reqMgr &&
+      !options.signal &&
+      !options._isBackgroundRevalidation &&
+      !isAuthEndpoint(url)
+    ) ? reqMgr.getNavigationSignal() : undefined;
+
     const config = {
       credentials: 'include',
       ...options,
+      signal: options.signal || navSignal,
       headers: {
         ...defaultHeaders,
         ...(options.headers || {})
@@ -693,14 +795,24 @@
         }
 
         if (method === 'GET' && _isCacheableGet(endpoint) && data !== undefined) {
-          _setBoundedCache(_clientGetCache, cacheKey, {
-            cachedAt: Date.now(),
-            data
-          });
+          if (cacheMgr) {
+            cacheMgr.set(endpoint, data, { method: 'GET', kind: 'api', expectedEpoch: reqEpoch });
+          } else {
+            _setBoundedCache(_clientGetCache, cacheKey, {
+              cachedAt: Date.now(),
+              data
+            });
+          }
         }
 
         return data;
       } catch (error) {
+        if (error && error.name === 'AbortError') {
+          throw error;
+        }
+        if (error && (error.status === 409 || error.isConflict) && typeof window !== 'undefined' && window.NexusCacheInvalidation) {
+          window.NexusCacheInvalidation.handleConcurrencyConflict(error);
+        }
         if (error.name === 'TypeError' && error.message.includes('fetch')) {
           const friendlyMsg = `Cannot connect to FastAPI backend at ${API_BASE_URL}. Please ensure the backend service is running.`;
           console.error(friendlyMsg, error);
@@ -720,7 +832,11 @@
     })();
 
     if (method === 'GET' && _isCacheableGet(endpoint)) {
-      _inflightGetRequests.set(cacheKey, execPromise);
+      if (reqMgr) {
+        reqMgr.trackInflight(cacheKey, execPromise);
+      } else {
+        _inflightGetRequests.set(cacheKey, execPromise);
+      }
     }
 
     return execPromise;

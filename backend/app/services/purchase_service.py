@@ -141,11 +141,27 @@ class PurchaseService:
         if not records:
             records = self.db.query(PurchaseRequest).all()
 
+        suppliers = [v for v in payload.suppliers[:3] if v]
         v1 = payload.suppliers[0] if len(payload.suppliers) > 0 else None
         v2 = payload.suppliers[1] if len(payload.suppliers) > 1 else None
         v3 = payload.suppliers[2] if len(payload.suppliers) > 2 else None
 
+        # Batch-fetch all existing (pr_no, supply_vendor_name) pairs in ONE query (eliminates N*3 N+1 queries)
+        pr_nos = list({pr.pr_no for pr in records if pr.pr_no})
+        existing_pairs = set()
+        if pr_nos and suppliers:
+            existing_rows = (
+                self.db.query(Purchase.pr_no, Purchase.supply_vendor_name)
+                .filter(
+                    Purchase.pr_no.in_(pr_nos),
+                    Purchase.supply_vendor_name.in_(suppliers),
+                )
+                .all()
+            )
+            existing_pairs = {(r[0], r[1]) for r in existing_rows}
+
         updated_records = []
+        new_rfqs = []
         for pr in records:
             pr.supply_vendor_1 = v1
             pr.supply_vendor_2 = v2
@@ -157,26 +173,24 @@ class PurchaseService:
             for idx, vendor in enumerate(payload.suppliers[:3]):
                 if not vendor:
                     continue
-                existing_purchase = self.db.query(Purchase).filter(
-                    and_(
-                        Purchase.pr_no == pr.pr_no,
-                        Purchase.supply_vendor_name == vendor
-                    )
-                ).first()
-                if not existing_purchase:
+                if (pr.pr_no, vendor) not in existing_pairs:
+                    existing_pairs.add((pr.pr_no, vendor))
                     rfq_num = f"RFQ-{pr.pr_no.replace('PR-', '')}-{idx + 1}"
-                    new_rfq = Purchase(
-                        pr_no=pr.pr_no,
-                        rfq_id=pr.pr_no,
-                        rfq_no=rfq_num,
-                        request_by=pr.submit_by,
-                        request_date=pr.request_date or date.today(),
-                        supply_vendor_name=vendor,
-                        po_status="RFQ Pending",
-                        po_amount=0.0
+                    new_rfqs.append(
+                        Purchase(
+                            pr_no=pr.pr_no,
+                            rfq_id=pr.pr_no,
+                            rfq_no=rfq_num,
+                            request_by=pr.submit_by,
+                            request_date=pr.request_date or date.today(),
+                            supply_vendor_name=vendor,
+                            po_status="RFQ Pending",
+                            po_amount=0.0,
+                        )
                     )
-                    self.db.add(new_rfq)
 
+        if new_rfqs:
+            self.db.add_all(new_rfqs)
         self.db.commit()
         return updated_records
 
@@ -184,12 +198,27 @@ class PurchaseService:
     # RFQ METHODS
     # -------------------------------------------------------------------------
     def get_rfq_list(self) -> List[Purchase]:
-        items = self.db.query(Purchase).filter(
-            or_(
-                Purchase.po_status.ilike("%RFQ%"),
-                Purchase.po_status.is_(None)
+        items = (
+            self.db.query(Purchase)
+            .options(
+                defer(Purchase.po_document),
+                defer(Purchase.lr_documents),
+                defer(Purchase.invoice_document),
             )
-        ).order_by(Purchase.id.asc()).all()
+            .filter(
+                or_(
+                    Purchase.po_status.ilike("%RFQ%"),
+                    Purchase.po_status.is_(None),
+                )
+            )
+            .order_by(Purchase.id.asc())
+            .all()
+        )
+        for item in items:
+            self.db.expunge(item)
+            item.__dict__["po_document"] = None
+            item.__dict__["lr_documents"] = None
+            item.__dict__["invoice_document"] = None
         return items
 
     def save_rfq_terms(self, payload: PurchaseTermsRequest) -> Purchase:

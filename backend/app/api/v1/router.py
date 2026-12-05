@@ -22,6 +22,7 @@ from app.api.v1.indus_project import router as indus_project_router
 from app.api.v1.indus_site import router as indus_site_router
 from app.api.v1.products import router as products_router
 from app.api.v1.purchase import router as purchase_router
+from app.api.v1.realtime import router as realtime_router
 from app.api.v1.transport import router as transport_router
 from app.api.v1.vendors import router as vendors_router
 
@@ -29,6 +30,9 @@ api_router = APIRouter()
 
 # Centralized Authentication & RBAC Management Router
 api_router.include_router(auth_router)
+
+# Real-Time Multi-User Synchronization Router (Authenticated SSE + Replay)
+api_router.include_router(realtime_router)
 
 # ---------------------------------------------------------------------------
 # Master Module Routers (Centralized RBAC via app.core.security)

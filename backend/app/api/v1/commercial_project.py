@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, UploadFile, File,
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.core.cache import operational_data_cache
 from app.db.session import get_db, get_project_db, get_accounts_db
 from app.services.commercial_project_service import CommercialProjectService
 from app.services.commercial_invoice_service import CommercialInvoiceService
@@ -38,8 +39,11 @@ def list_commercial_projects(
     """
     Retrieves real Project records from PostgreSQL table `telecom_project` in `Nexus_Project DB`.
     """
-    service = CommercialProjectService(db)
-    return service.get_projects_list()
+    def _load():
+        service = CommercialProjectService(db)
+        return service.get_projects_list()
+
+    return operational_data_cache.get_or_set("commercial:projects:list", _load, ttl=20.0)
 
 
 @router.delete("/projects/{project_id}", summary="Delete Commercial Project")
@@ -642,13 +646,24 @@ def get_current_po_gbpa_items(
         return q.all()
 
     gbpa_rows = _run_gbpa_query(use_customer=True)
-    if not gbpa_rows and customer_name and str(customer_name).strip():
-        gbpa_rows = _run_gbpa_query(use_customer=False)
+    all_gbpa_rows = _run_gbpa_query(use_customer=False) if (customer_name and str(customer_name).strip()) else gbpa_rows
+    if not gbpa_rows:
+        gbpa_rows = all_gbpa_rows
+
+    # Resolve best infra_type per item_code across matching GBPA rows
+    infra_type_by_code = {}
+    for g in all_gbpa_rows:
+        c_low = str(g.item_code or "").strip().lower()
+        it_val = str(g.infra_type or "").strip()
+        if c_low and it_val and c_low not in infra_type_by_code:
+            infra_type_by_code[c_low] = it_val
 
     gbpa_by_code = {}
     for g in gbpa_rows:
         c_low = str(g.item_code or "").strip().lower()
-        if c_low and c_low not in gbpa_by_code:
+        if not c_low:
+            continue
+        if c_low not in gbpa_by_code or (not gbpa_by_code[c_low].infra_type and g.infra_type):
             gbpa_by_code[c_low] = g
 
     seen_names = set()
@@ -666,7 +681,7 @@ def get_current_po_gbpa_items(
             "item_code": g.item_code or "",
             "item_name": name,
             "item_type": g.item_type or "",
-            "infra_type": g.infra_type or "",
+            "infra_type": (g.infra_type or infra_type_by_code.get(c_low) or ""),
             "uom": g.uom or "",
             "rate": float(g.rate) if g.rate is not None else 0.0
         })
@@ -2427,21 +2442,179 @@ def download_dpr_civil_works_pdf(
 # STN & SRN INFRASTRUCTURE MANAGEMENT ENDPOINTS (indus_project_infra in Project DB)
 # --------------------------------------------------------------------------
 
-@router.get("/stn", summary="List STN items from indus_project_infra in Project DB")
+def _sync_gbpa_infra_items_for_doc_type(
+    target_doc_type: str,
+    db: Session,
+    master_db: Session,
+) -> None:
+    """
+    1. Removes legacy seeded dummy rows (PRJ-2026-*) from indus_project_infra.
+    2. Syncs active GBPA items with infra_enabled=True and infra_type == target_doc_type
+       into indus_project_infra with status='BOQ Request Pending' (preserving existing
+       progress/status/BOQ/remarks for already-tracked rows).
+    """
+    from decimal import Decimal
+    from sqlalchemy import func
+    from app.models.commercial_project import IndusProjectInfra, TelecomIndusPo
+    from app.models.indus_gbpa import IndusCustomerGbpa
+
+    target_upper = target_doc_type.strip().upper()
+
+    # Remove legacy hardcoded seed rows (PRJ-2026-001..009)
+    try:
+        db.query(IndusProjectInfra).filter(
+            IndusProjectInfra.po_no.like("PRJ-2026-%")
+        ).delete(synchronize_session=False)
+        db.commit()
+    except Exception:
+        db.rollback()
+
+    gbpa_items = (
+        master_db.query(IndusCustomerGbpa)
+        .filter(
+            IndusCustomerGbpa.infra_enabled.is_(True),
+            func.upper(func.trim(IndusCustomerGbpa.infra_type)) == target_upper,
+            ~func.lower(func.coalesce(IndusCustomerGbpa.status, "Active")).like("%in%"),
+        )
+        .order_by(IndusCustomerGbpa.item_id.asc())
+        .all()
+    )
+    if not gbpa_items:
+        return
+
+    # Deduplicate GBPA items by normalized (item_code or item_name)
+    unique_gbpa = []
+    seen_gbpa_keys = set()
+    for g in gbpa_items:
+        name = str(g.item_name or "").strip()
+        code = str(g.item_code or "").strip()
+        if not name:
+            continue
+        gkey = code.lower() if code else name.lower()
+        if gkey in seen_gbpa_keys:
+            continue
+        seen_gbpa_keys.add(gkey)
+        unique_gbpa.append((name, code, g))
+
+    all_codes = [c.lower() for _, c, _ in unique_gbpa if c]
+    po_lines_by_code = {}
+    if all_codes:
+        po_lines = (
+            db.query(TelecomIndusPo)
+            .filter(func.lower(func.trim(TelecomIndusPo.item_code)).in_(all_codes))
+            .all()
+        )
+        for pl in po_lines:
+            ck = str(pl.item_code or "").strip().lower()
+            po_lines_by_code.setdefault(ck, []).append(pl)
+
+    existing_infra_rows = db.query(IndusProjectInfra).all()
+    existing_by_key = {}
+    existing_by_cat = {}
+    for er in existing_infra_rows:
+        cat_k = str(er.infra_category or "").strip().lower()
+        po_k = str(er.po_no or "").strip().lower()
+        site_k = str(er.site_id or "").strip().lower()
+        existing_by_key[(po_k, site_k, cat_k)] = er
+        existing_by_cat.setdefault(cat_k, []).append(er)
+
+    changed = False
+    for name, code, g in unique_gbpa:
+        cat_k = name.lower()
+        matched_po = po_lines_by_code.get(code.lower(), []) if code else []
+
+        # Ensure any existing rows for this category have document_type synced to GBPA infra_type
+        for er in existing_by_cat.get(cat_k, []):
+            if str(er.document_type or "").strip().upper() != target_upper:
+                er.document_type = target_upper
+                er.infra_type = target_upper
+                changed = True
+
+        if matched_po:
+            for pl in matched_po:
+                key = (
+                    str(pl.po_no or "").strip().lower(),
+                    str(pl.site_id or "").strip().lower(),
+                    cat_k,
+                )
+                if key not in existing_by_key:
+                    new_rec = IndusProjectInfra(
+                        company_name="Nexus",
+                        customer_name=pl.customer_name or g.customer_name or "Indus Tower Ltd",
+                        po_no=pl.po_no,
+                        site_id=pl.site_id,
+                        document_type=target_upper,
+                        infra_category=name,
+                        infra_description=g.item_description or name,
+                        infra_type=target_upper,
+                        uom=g.uom or pl.uom or "Nos",
+                        qty=Decimal(str(pl.po_qty or 0)),
+                        status="BOQ Request Pending",
+                    )
+                    db.add(new_rec)
+                    existing_by_key[key] = new_rec
+                    changed = True
+        else:
+            # Standalone GBPA item not yet on a PO: still show in STN/SRN with BOQ Request Pending
+            if not existing_by_cat.get(cat_k):
+                key = ("", "", cat_k)
+                if key not in existing_by_key:
+                    new_rec = IndusProjectInfra(
+                        company_name="Nexus",
+                        customer_name=g.customer_name or "Indus Tower Ltd",
+                        po_no=None,
+                        site_id=None,
+                        document_type=target_upper,
+                        infra_category=name,
+                        infra_description=g.item_description or name,
+                        infra_type=target_upper,
+                        uom=g.uom or "Nos",
+                        qty=Decimal("0"),
+                        status="BOQ Request Pending",
+                    )
+                    db.add(new_rec)
+                    existing_by_key[key] = new_rec
+                    changed = True
+
+    if changed:
+        db.commit()
+
+
+def _build_project_lookup_maps(db: Session):
+    from app.models.commercial_project import TelecomProject
+    projs = db.query(
+        TelecomProject.po_no,
+        TelecomProject.site_id,
+        TelecomProject.site_name,
+        TelecomProject.project_code,
+    ).all()
+    by_po_site = {}
+    by_po = {}
+    for po_no, site_id, site_name, project_code in projs:
+        pk = str(po_no or "").strip().lower()
+        sk = str(site_id or "").strip().lower()
+        info = {"site_name": site_name or "", "project_code": project_code or ""}
+        if pk and sk:
+            by_po_site[(pk, sk)] = info
+        if pk and pk not in by_po:
+            by_po[pk] = info
+    return by_po_site, by_po
+
+
+@router.get("/stn", summary="List STN items from indus_project_infra synced with GBPA infra_type=STN")
 def list_stn_infra_items(
     po_no: Optional[str] = Query(None),
     site_id: Optional[str] = Query(None),
-    db: Session = Depends(get_project_db)
+    db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
 ):
+    from sqlalchemy import func
     from app.models.commercial_project import IndusProjectInfra
-    from datetime import date
-    from decimal import Decimal
+
+    _sync_gbpa_infra_items_for_doc_type("STN", db, master_db)
 
     q = db.query(IndusProjectInfra).filter(
-        or_(
-            IndusProjectInfra.document_type == "STN",
-            IndusProjectInfra.document_type.is_(None)
-        )
+        func.upper(func.trim(IndusProjectInfra.document_type)) == "STN"
     )
     if po_no and po_no.strip():
         q = q.filter(IndusProjectInfra.po_no == po_no.strip())
@@ -2449,168 +2622,11 @@ def list_stn_infra_items(
         q = q.filter(IndusProjectInfra.site_id == site_id.strip())
 
     rows = q.order_by(IndusProjectInfra.infrastructure_management_id.asc()).all()
-
-    # If empty, auto-seed with standard STN items to initialize table
-    if not rows:
-        seed_data = [
-            {
-                "document_type": "STN",
-                "document_number": "STN-2026-001",
-                "boq_number": None,
-                "boq_date": None,
-                "po_no": "PRJ-2026-001",
-                "site_id": "Guindy Central Hub",
-                "infra_category": "Civil",
-                "qty": Decimal("10.00"),
-                "status": "BOQ Request Pending",
-                "boq_ageing": 8,
-                "documents": None,
-                "remarks": "i-map pending",
-                "received_location": None,
-                "received_by": None
-            },
-            {
-                "document_type": "STN",
-                "document_number": "STN-2026-002",
-                "boq_number": None,
-                "boq_date": None,
-                "po_no": "PRJ-2026-002",
-                "site_id": "Ambattur Industrial Estate",
-                "infra_category": "Electrical",
-                "qty": Decimal("25.00"),
-                "status": "BOQ Pending",
-                "boq_ageing": 38,
-                "documents": None,
-                "remarks": "received",
-                "received_location": None,
-                "received_by": None
-            },
-            {
-                "document_type": "STN",
-                "document_number": "STN-2026-003",
-                "boq_number": "BOQ-2026-103",
-                "boq_date": date(2026, 8, 12),
-                "po_no": "PRJ-2026-003",
-                "site_id": "Madurai East Tower",
-                "infra_category": "Power",
-                "qty": Decimal("8.00"),
-                "status": "Dispatch Request Pending",
-                "boq_ageing": 22,
-                "documents": None,
-                "remarks": "i-map pending",
-                "received_location": None,
-                "received_by": None
-            },
-            {
-                "document_type": "STN",
-                "document_number": "STN-2026-004",
-                "boq_number": "BOQ-2026-104",
-                "boq_date": date(2026, 8, 14),
-                "po_no": "PRJ-2026-004",
-                "site_id": "Coimbatore South Hub",
-                "infra_category": "Tower Infra",
-                "qty": Decimal("12.00"),
-                "status": "Dispatch Approval Pending",
-                "boq_ageing": 48,
-                "documents": None,
-                "remarks": "received",
-                "received_location": "Site",
-                "received_by": "Karthik Raja"
-            },
-            {
-                "document_type": "STN",
-                "document_number": "STN-2026-005",
-                "boq_number": "BOQ-2026-105",
-                "boq_date": date(2026, 8, 16),
-                "po_no": "PRJ-2026-005",
-                "site_id": "Salem Steel Plant Node",
-                "infra_category": "Telecom",
-                "qty": Decimal("18.00"),
-                "status": "Dispatch Planned",
-                "boq_ageing": 12,
-                "documents": None,
-                "remarks": "i-map pending",
-                "received_location": "Site",
-                "received_by": "Suresh Kumar"
-            },
-            {
-                "document_type": "STN",
-                "document_number": "STN-2026-006",
-                "boq_number": "BOQ-2026-106",
-                "boq_date": date(2026, 8, 18),
-                "po_no": "PRJ-2026-006",
-                "site_id": "Trichy Central Junction",
-                "infra_category": "Civil",
-                "qty": Decimal("30.00"),
-                "status": "Dispatched",
-                "boq_ageing": 72,
-                "documents": None,
-                "remarks": "i-map pending",
-                "received_location": "Warehouse",
-                "received_by": None
-            },
-            {
-                "document_type": "STN",
-                "document_number": "STN-2026-007",
-                "boq_number": "BOQ-2026-107",
-                "boq_date": date(2026, 8, 20),
-                "po_no": "PRJ-2026-007",
-                "site_id": "Tirunelveli Solar Park",
-                "infra_category": "Solar",
-                "qty": Decimal("15.00"),
-                "status": "Dispatched",
-                "boq_ageing": 26,
-                "documents": None,
-                "remarks": "received",
-                "received_location": "Site",
-                "received_by": "Ramesh Kumar"
-            },
-            {
-                "document_type": "STN",
-                "document_number": "STN-2026-008",
-                "boq_number": "BOQ-2026-108",
-                "boq_date": date(2026, 8, 22),
-                "po_no": "PRJ-2026-008",
-                "site_id": "Erode Highway Site",
-                "infra_category": "Power",
-                "qty": Decimal("20.00"),
-                "status": "Received",
-                "boq_ageing": 85,
-                "documents": None,
-                "remarks": "i-map pending",
-                "received_location": "Warehouse",
-                "received_by": None
-            }
-        ]
-        created_rows = []
-        for item in seed_data:
-            rec = IndusProjectInfra(
-                company_name="Nexus",
-                document_type=item["document_type"],
-                document_number=item["document_number"],
-                boq_number=item["boq_number"],
-                boq_date=item["boq_date"],
-                po_no=item["po_no"],
-                site_id=item["site_id"],
-                infra_category=item["infra_category"],
-                qty=item["qty"],
-                status=item["status"],
-                boq_ageing=item["boq_ageing"],
-                documents=item.get("documents"),
-                remarks=item.get("remarks"),
-                received_location=item["received_location"],
-                received_by=item["received_by"]
-            )
-            db.add(rec)
-            created_rows.append(rec)
-        db.commit()
-        for r in created_rows:
-            db.refresh(r)
-        rows = created_rows
+    by_po_site, by_po = _build_project_lookup_maps(db)
 
     result = []
     for r in rows:
-        # Rule: when row contains no boq no and boq date and no set status, status is Boq request pending
+        # Rule: when row contains no boq no and boq date and no set status, status is BOQ Request Pending
         has_no_boq = (not r.boq_number or not str(r.boq_number).strip()) and not r.boq_date
         if has_no_boq:
             st = r.status if r.status in ("BOQ Pending", "BOQ Request Pending") else "BOQ Request Pending"
@@ -2623,18 +2639,21 @@ def list_stn_infra_items(
                 db.commit()
             except Exception:
                 pass
+        pk = str(r.po_no or "").strip().lower()
+        sk = str(r.site_id or "").strip().lower()
+        pinfo = by_po_site.get((pk, sk)) or by_po.get(pk) or {}
         result.append({
             "id": r.infrastructure_management_id,
             "stnNo": r.document_number or f"STN-2026-{r.infrastructure_management_id:03d}",
             "boqNo": r.boq_number or "",
             "boqDate": r.boq_date.strftime("%Y-%m-%d") if r.boq_date else "",
-            "projectId": r.po_no or "PRJ-2026-001",
-            "siteName": r.site_id or "Guindy Central Hub",
-            "infraCategory": r.infra_category or "Civil",
+            "projectId": pinfo.get("project_code") or r.po_no or "",
+            "siteName": pinfo.get("site_name") or r.site_id or "",
+            "infraCategory": r.infra_category or "",
             "qty": f"{float(r.qty):.2f}" if r.qty is not None else "0.00",
             "status": st,
-            "ageing": f"{r.boq_ageing or 3} Days",
-            "remarks": r.remarks or "i-map pending",
+            "ageing": f"{r.boq_ageing or 0} Days",
+            "remarks": r.remarks or "",
             "documents": r.documents or None,
             "receivedLocation": r.received_location or "",
             "receivedBy": r.received_by or ""
@@ -2642,173 +2661,54 @@ def list_stn_infra_items(
     return {"success": True, "data": result}
 
 
-@router.get("/srn", summary="List SRN items from indus_project_infra in Project DB")
+@router.get("/srn", summary="List SRN items from indus_project_infra synced with GBPA infra_type=SRN")
 def list_srn_infra_items(
     po_no: Optional[str] = Query(None),
     site_id: Optional[str] = Query(None),
-    db: Session = Depends(get_project_db)
+    db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
 ):
+    from sqlalchemy import func
     from app.models.commercial_project import IndusProjectInfra
-    from datetime import date
-    from decimal import Decimal
 
-    q = db.query(IndusProjectInfra).filter(IndusProjectInfra.document_type == "SRN")
+    _sync_gbpa_infra_items_for_doc_type("SRN", db, master_db)
+
+    q = db.query(IndusProjectInfra).filter(
+        func.upper(func.trim(IndusProjectInfra.document_type)) == "SRN"
+    )
     if po_no and po_no.strip():
         q = q.filter(IndusProjectInfra.po_no == po_no.strip())
     if site_id and site_id.strip():
         q = q.filter(IndusProjectInfra.site_id == site_id.strip())
 
     rows = q.order_by(IndusProjectInfra.infrastructure_management_id.asc()).all()
-
-    if not rows:
-        seed_data = [
-            {
-                "document_type": "SRN",
-                "document_number": "SRN-2026-001",
-                "document_date": date(2026, 8, 1),
-                "boq_number": None,
-                "boq_date": None,
-                "po_no": "PRJ-2026-001",
-                "site_id": None,
-                "infra_category": "Power",
-                "qty": Decimal("5.00"),
-                "status": "BOQ Request Pending",
-                "boq_ageing": 4,
-                "documents": None,
-                "remarks": "i-map pending"
-            },
-            {
-                "document_type": "SRN",
-                "document_number": "SRN-2026-002",
-                "document_date": date(2026, 8, 5),
-                "boq_number": None,
-                "boq_date": None,
-                "po_no": "PRJ-2026-002",
-                "site_id": None,
-                "infra_category": "Electrical",
-                "qty": Decimal("12.00"),
-                "status": "BOQ Pending",
-                "boq_ageing": 7,
-                "documents": None,
-                "remarks": "received"
-            },
-            {
-                "document_type": "SRN",
-                "document_number": "SRN-2026-003",
-                "document_date": date(2026, 8, 10),
-                "boq_number": "BOQ-SRN-103",
-                "boq_date": date(2026, 8, 10),
-                "po_no": "PRJ-2026-003",
-                "site_id": None,
-                "infra_category": "Civil",
-                "qty": Decimal("8.00"),
-                "status": "Document Pending",
-                "boq_ageing": 10,
-                "documents": None,
-                "remarks": "i-map pending"
-            },
-            {
-                "document_type": "SRN",
-                "document_number": "SRN-2026-004",
-                "document_date": date(2026, 8, 14),
-                "boq_number": "BOQ-SRN-104",
-                "boq_date": date(2026, 8, 14),
-                "po_no": "PRJ-2026-004",
-                "site_id": None,
-                "infra_category": "Tower Infra",
-                "qty": Decimal("2.00"),
-                "status": "To Be Complete",
-                "boq_ageing": 15,
-                "documents": None,
-                "remarks": "received"
-            },
-            {
-                "document_type": "SRN",
-                "document_number": "SRN-2026-005",
-                "document_date": date(2026, 8, 16),
-                "boq_number": "BOQ-SRN-105",
-                "boq_date": date(2026, 8, 16),
-                "po_no": "PRJ-2026-005",
-                "site_id": None,
-                "infra_category": "Telecom",
-                "qty": Decimal("15.00"),
-                "status": "Dispatch Request Pending",
-                "boq_ageing": 19,
-                "documents": None,
-                "remarks": "i-map pending"
-            },
-            {
-                "document_type": "SRN",
-                "document_number": "SRN-2026-006",
-                "document_date": date(2026, 8, 18),
-                "boq_number": "BOQ-SRN-106",
-                "boq_date": date(2026, 8, 18),
-                "po_no": "PRJ-2026-006",
-                "site_id": None,
-                "infra_category": "Rectifier",
-                "qty": Decimal("3.00"),
-                "status": "To Be Returned",
-                "boq_ageing": 25,
-                "documents": None,
-                "remarks": "received"
-            },
-            {
-                "document_type": "SRN",
-                "document_number": "SRN-2026-007",
-                "document_date": date(2026, 7, 25),
-                "boq_number": "BOQ-SRN-107",
-                "boq_date": date(2026, 8, 20),
-                "po_no": "PRJ-2026-007",
-                "site_id": None,
-                "infra_category": "Battery Bank",
-                "qty": Decimal("6.00"),
-                "status": "Dispatch Request Pending",
-                "boq_ageing": 35,
-                "documents": None,
-                "remarks": "i-map pending"
-            }
-        ]
-        created_rows = []
-        for item in seed_data:
-            rec = IndusProjectInfra(
-                company_name="Nexus",
-                document_type=item["document_type"],
-                document_number=item["document_number"],
-                document_date=item.get("document_date"),
-                boq_number=item["boq_number"],
-                boq_date=item["boq_date"],
-                po_no=item["po_no"],
-                site_id=item["site_id"],
-                infra_category=item["infra_category"],
-                qty=item["qty"],
-                status=item["status"],
-                boq_ageing=item["boq_ageing"],
-                documents=item.get("documents"),
-                remarks=item.get("remarks")
-            )
-            db.add(rec)
-            created_rows.append(rec)
-        db.commit()
-        for r in created_rows:
-            db.refresh(r)
-        rows = created_rows
+    by_po_site, by_po = _build_project_lookup_maps(db)
 
     result = []
     for r in rows:
+        has_no_boq = (not r.boq_number or not str(r.boq_number).strip()) and not r.boq_date
+        if has_no_boq:
+            st = r.status if r.status in ("BOQ Pending", "BOQ Request Pending") else "BOQ Request Pending"
+        else:
+            st = r.status or "BOQ Request Pending"
+        pk = str(r.po_no or "").strip().lower()
+        sk = str(r.site_id or "").strip().lower()
+        pinfo = by_po_site.get((pk, sk)) or by_po.get(pk) or {}
         result.append({
             "id": r.infrastructure_management_id,
             "srnNo": r.document_number or f"SRN-2026-{r.infrastructure_management_id:03d}",
             "boqNo": r.boq_number or "",
             "boqDate": r.boq_date.strftime("%Y-%m-%d") if r.boq_date else "",
-            "projectId": r.po_no or "PRJ-2026-001",
-            "infraCategory": r.infra_category or "Civil",
+            "projectId": pinfo.get("project_code") or r.po_no or "",
+            "siteName": pinfo.get("site_name") or r.site_id or "",
+            "infraCategory": r.infra_category or "",
             "qty": f"{float(r.qty):.2f}" if r.qty is not None else "0.00",
-            "status": r.status or "BOQ Request Pending",
-            "ageing": f"{r.boq_ageing or 3} Days",
-            "remarks": r.remarks or "i-map pending",
+            "status": st,
+            "ageing": f"{r.boq_ageing or 0} Days",
+            "remarks": r.remarks or "",
             "documents": r.documents or None,
-            "materialDispatchDate": r.document_date.strftime("%Y-%m-%d") if r.document_date else "2026-08-01",
-            "dispatchDate": r.document_date.strftime("%Y-%m-%d") if r.document_date else "2026-08-01"
+            "materialDispatchDate": r.document_date.strftime("%Y-%m-%d") if r.document_date else "",
+            "dispatchDate": r.document_date.strftime("%Y-%m-%d") if r.document_date else ""
         })
     return {"success": True, "data": result}
 

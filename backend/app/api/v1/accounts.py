@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import extract, func
 from sqlalchemy.orm import Session, defer, load_only
 
-from app.core.cache import reference_data_cache
+from app.core.cache import operational_data_cache, reference_data_cache
 from app.core.security import AuthenticatedUser, get_current_user
 from app.db.session import get_accounts_db, get_db, get_project_db
 from app.models.account_bank import AccountBank
@@ -108,17 +108,42 @@ def list_accounts_payments(
     project_db: Session = Depends(get_project_db),
     _auth: AuthenticatedUser = Depends(get_current_user),
 ):
-    rows = (
-        project_db.query(ProjectExpense)
-        .filter(func.lower(func.coalesce(ProjectExpense.status, "")) == "approved")
-        .order_by(
-            ProjectExpense.request_date.desc().nullslast(),
-            ProjectExpense.expense_management_id.desc(),
+    def _load():
+        rows = (
+            project_db.query(ProjectExpense)
+            .options(
+                load_only(
+                    ProjectExpense.expense_management_id,
+                    ProjectExpense.request_date,
+                    ProjectExpense.approved_amount,
+                    ProjectExpense.total_amount,
+                    ProjectExpense.amount,
+                    ProjectExpense.expense_type,
+                    ProjectExpense.expense_head,
+                    ProjectExpense.expense_name,
+                    ProjectExpense.expense_description,
+                    ProjectExpense.request_number,
+                    ProjectExpense.transfer_to,
+                    ProjectExpense.account_name,
+                    ProjectExpense.service_vendor_name,
+                    ProjectExpense.supply_vendor_name,
+                    ProjectExpense.status,
+                    ProjectExpense.po_no,
+                    ProjectExpense.site_id,
+                    ProjectExpense.customer_name,
+                )
+            )
+            .filter(func.lower(ProjectExpense.status) == "approved")
+            .order_by(
+                ProjectExpense.request_date.desc().nullslast(),
+                ProjectExpense.expense_management_id.desc(),
+            )
+            .all()
         )
-        .all()
-    )
-    items = [_format_payment_row(exp) for exp in rows]
-    return {"success": True, "count": len(items), "data": items}
+        items = [_format_payment_row(exp) for exp in rows]
+        return {"success": True, "count": len(items), "data": items}
+
+    return operational_data_cache.get_or_set("accounts:payments:list", _load, ttl=20.0)
 
 
 @router.post("/payments", summary="Create a payment entry from Accounts Worklist Payment page")
@@ -278,16 +303,19 @@ def list_accounts_bank(
     accounts_db: Session = Depends(get_accounts_db),
     _auth: AuthenticatedUser = Depends(get_current_user),
 ):
-    rows = (
-        accounts_db.query(AccountBank)
-        .order_by(
-            AccountBank.voucher_date.desc().nullslast(),
-            AccountBank.bank_id.desc(),
+    def _load():
+        rows = (
+            accounts_db.query(AccountBank)
+            .order_by(
+                AccountBank.voucher_date.desc().nullslast(),
+                AccountBank.bank_id.desc(),
+            )
+            .all()
         )
-        .all()
-    )
-    items = [_format_bank_row(r) for r in rows]
-    return {"success": True, "count": len(items), "data": items}
+        items = [_format_bank_row(r) for r in rows]
+        return {"success": True, "count": len(items), "data": items}
+
+    return operational_data_cache.get_or_set("accounts:bank:list", _load, ttl=20.0)
 
 
 @router.post("/bank", summary="Create a Bank entry in Accounts DB bank table")

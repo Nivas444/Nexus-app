@@ -472,13 +472,25 @@
     });
   
     if (searchInput) {
+      let _filterSearchTimer = null;
       searchInput.addEventListener('input', () => {
-        const query = searchInput.value.toLowerCase().trim();
-        const items = document.querySelectorAll('.excel-filter-dynamic-item');
-        items.forEach(item => {
-          const val = item.getAttribute('data-val').toLowerCase();
-          item.style.display = val.includes(query) ? 'flex' : 'none';
-        });
+        if (_filterSearchTimer) clearTimeout(_filterSearchTimer);
+        _filterSearchTimer = setTimeout(() => {
+          _filterSearchTimer = null;
+          const query = searchInput.value.toLowerCase().trim();
+          const items = document.querySelectorAll('.excel-filter-dynamic-item');
+          const applyVisibility = () => {
+            items.forEach(item => {
+              const val = (item.getAttribute('data-val') || '').toLowerCase();
+              item.style.display = val.includes(query) ? 'flex' : 'none';
+            });
+          };
+          if (typeof window.requestAnimationFrame === 'function') {
+            window.requestAnimationFrame(applyVisibility);
+          } else {
+            applyVisibility();
+          }
+        }, 120);
       });
     }
   

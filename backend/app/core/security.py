@@ -607,7 +607,7 @@ def get_current_user(
 
     auth_user = build_authenticated_user(db_user, jti=jti, auth_source=source)
     if is_read_method:
-        auth_user_cache.set(cache_key, auth_user, ttl=5.0)
+        auth_user_cache.set(cache_key, auth_user, ttl=20.0)
     request.state.authenticated_user = auth_user
     return auth_user
 

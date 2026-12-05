@@ -78,5 +78,6 @@ class TTLCache:
 
 
 # Shared caches
-auth_user_cache = TTLCache(default_ttl=30.0, max_size=512)
-reference_data_cache = TTLCache(default_ttl=60.0, max_size=512)
+auth_user_cache = TTLCache(default_ttl=20.0, max_size=512)
+reference_data_cache = TTLCache(default_ttl=120.0, max_size=512)
+operational_data_cache = TTLCache(default_ttl=20.0, max_size=512)

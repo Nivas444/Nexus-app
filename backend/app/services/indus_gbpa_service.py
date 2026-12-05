@@ -184,6 +184,14 @@ class IndusGbpaService:
         }
 
         created = self.repo.create(item_dict)
+        self._sync_gbpa_infra_to_project_db(
+            item_name=created.item_name,
+            item_code=created.item_code,
+            item_description=created.item_description,
+            uom=created.uom,
+            infra_enabled=bool(created.infra_enabled),
+            infra_type=created.infra_type,
+        )
         return _format_gbpa_response(created)
 
     def update_gbpa(self, item_id: int, payload: IndusGbpaUpdate) -> IndusGbpaResponse:
@@ -262,11 +270,138 @@ class IndusGbpaService:
             update_dict["expenses_enabled"] = _parse_bool(payload.expenses_enabled)
         if payload.infra_enabled is not None:
             update_dict["infra_enabled"] = _parse_bool(payload.infra_enabled)
+        old_item_name = (item.item_name or "").strip()
         if payload.infra_type is not None:
             update_dict["infra_type"] = payload.infra_type.strip() if payload.infra_type else None
+        elif payload.infra_enabled is False:
+            update_dict["infra_type"] = None
 
         updated = self.repo.update(item_id, update_dict)
+        self._sync_gbpa_infra_to_project_db(
+            item_name=updated.item_name,
+            item_code=updated.item_code,
+            item_description=updated.item_description,
+            uom=updated.uom,
+            infra_enabled=bool(updated.infra_enabled),
+            infra_type=updated.infra_type,
+            old_item_name=old_item_name,
+        )
         return _format_gbpa_response(updated)
+
+    def _sync_gbpa_infra_to_project_db(
+        self,
+        item_name: Optional[str],
+        item_code: Optional[str],
+        item_description: Optional[str],
+        uom: Optional[str],
+        infra_enabled: bool,
+        infra_type: Optional[str],
+        old_item_name: Optional[str] = None,
+    ) -> None:
+        """
+        Propagates GBPA infra_type changes (STN / SRN) to Project DB `indus_project_infra`
+        so both Projects -> Infra and Project Login -> STN/SRN stay immediately in sync.
+        """
+        clean_name = str(item_name or "").strip()
+        clean_old = str(old_item_name or "").strip()
+        clean_code = str(item_code or "").strip()
+        clean_type = str(infra_type or "").strip().upper()
+        if clean_type not in ("STN", "SRN"):
+            clean_type = None
+        if not infra_enabled:
+            clean_type = None
+        if not clean_name and not clean_code:
+            return
+
+        try:
+            from decimal import Decimal
+            from sqlalchemy import func, or_
+            from app.db.session import ProjectSessionLocal
+            from app.models.commercial_project import IndusProjectInfra, TelecomIndusPo
+
+            pdb = ProjectSessionLocal()
+            try:
+                # 1. Update document_type / infra_type on existing indus_project_infra rows for this item
+                name_filters = []
+                if clean_name:
+                    name_filters.append(func.lower(func.trim(IndusProjectInfra.infra_category)) == clean_name.lower())
+                if clean_old and clean_old.lower() != clean_name.lower():
+                    name_filters.append(func.lower(func.trim(IndusProjectInfra.infra_category)) == clean_old.lower())
+
+                existing_rows = []
+                if name_filters:
+                    existing_rows = pdb.query(IndusProjectInfra).filter(or_(*name_filters)).all()
+                    for er in existing_rows:
+                        er.document_type = clean_type
+                        er.infra_type = clean_type
+                        if clean_name and er.infra_category != clean_name:
+                            er.infra_category = clean_name
+
+                # 2. If infra_enabled & STN/SRN, ensure rows exist for matching PO lines (or standalone GBPA item)
+                if infra_enabled and clean_type in ("STN", "SRN"):
+                    matched_po_lines = []
+                    if clean_code:
+                        matched_po_lines = (
+                            pdb.query(TelecomIndusPo)
+                            .filter(func.lower(func.trim(TelecomIndusPo.item_code)) == clean_code.lower())
+                            .all()
+                        )
+
+                    existing_keys = {
+                        (
+                            str(er.po_no or "").strip().lower(),
+                            str(er.site_id or "").strip().lower(),
+                            str(er.infra_category or "").strip().lower(),
+                        )
+                        for er in existing_rows
+                    }
+
+                    if matched_po_lines:
+                        for pl in matched_po_lines:
+                            k = (
+                                str(pl.po_no or "").strip().lower(),
+                                str(pl.site_id or "").strip().lower(),
+                                clean_name.lower(),
+                            )
+                            if k not in existing_keys:
+                                existing_keys.add(k)
+                                pdb.add(
+                                    IndusProjectInfra(
+                                        company_name="Nexus",
+                                        customer_name=pl.customer_name or "Indus Tower Ltd",
+                                        po_no=pl.po_no,
+                                        site_id=pl.site_id,
+                                        document_type=clean_type,
+                                        infra_category=clean_name,
+                                        infra_description=item_description or clean_name,
+                                        infra_type=clean_type,
+                                        uom=uom or pl.uom or "Nos",
+                                        qty=Decimal(str(pl.po_qty or 0)),
+                                        status="BOQ Request Pending",
+                                    )
+                                )
+                    elif not existing_rows:
+                        pdb.add(
+                            IndusProjectInfra(
+                                company_name="Nexus",
+                                customer_name="Indus Tower Ltd",
+                                po_no=None,
+                                site_id=None,
+                                document_type=clean_type,
+                                infra_category=clean_name,
+                                infra_description=item_description or clean_name,
+                                infra_type=clean_type,
+                                uom=uom or "Nos",
+                                qty=Decimal("0"),
+                                status="BOQ Request Pending",
+                            )
+                        )
+
+                pdb.commit()
+            finally:
+                pdb.close()
+        except Exception:
+            pass
 
     def delete_gbpa(self, item_id: int) -> Dict[str, Any]:
         success = self.repo.delete(item_id)

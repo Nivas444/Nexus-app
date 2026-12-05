@@ -11921,6 +11921,8 @@ window.loadCurrentViewDataFromApi = async function(forceRefresh = false) {
         tasks.push(loadWorklistStnFromApi());
       } else if (currentWorklistView === 'srn' && typeof loadWorklistSrnFromApi === 'function') {
         tasks.push(loadWorklistSrnFromApi());
+      } else if (currentWorklistView === 'payment' && activeRole === 'Project Manager' && typeof window.loadMasterPaymentDataFromApi === 'function') {
+        tasks.push(window.loadMasterPaymentDataFromApi(true));
       } else if (typeof loadCommercialProjectsFromApi === 'function') {
         tasks.push(loadCommercialProjectsFromApi());
       }
@@ -22141,9 +22143,23 @@ window.syncProjectExpensesToPaymentData = window.loadMasterPaymentDataFromApi = 
         };
 
         const today = new Date();
+        const activeRole = (typeof getAuthenticatedUserRole === 'function') ? getAuthenticatedUserRole() : '';
+        const isPmRole = activeRole === 'Project Manager';
+        const isMasterRole = activeRole === 'Master';
         const grouped = new Map();
 
         res.data.forEach(exp => {
+          const sLower = String(exp.status || '').trim().toLowerCase();
+          const isSubmittedToMaster = (
+            sLower === 'submitted to master' ||
+            sLower === 'master pending' ||
+            sLower === 'master approved' ||
+            sLower === 'completed' ||
+            sLower === 'partially transferred'
+          );
+          if (isPmRole && isSubmittedToMaster) return;
+          if (isMasterRole && !isSubmittedToMaster) return;
+
           const reqKey = exp.requestNumber || `REQ-${exp.expenseId}`;
           if (!grouped.has(reqKey)) {
             grouped.set(reqKey, []);
@@ -22151,21 +22167,40 @@ window.syncProjectExpensesToPaymentData = window.loadMasterPaymentDataFromApi = 
           grouped.get(reqKey).push(exp);
         });
 
+        let savedPmEdits = {};
+        try {
+          savedPmEdits = JSON.parse(localStorage.getItem('nexus_pm_payment_edits') || '{}') || {};
+        } catch (e) { savedPmEdits = {}; }
+
         const newPaymentList = [];
         grouped.forEach((items, reqKey) => {
           const first = items[0];
+          let totalRequested = 0;
           let totalApproved = 0;
           let totalTransferred = 0;
-          let totalPayable = 0;
 
           items.forEach(it => {
-            const appr = (it.raw_approved !== undefined && it.raw_approved !== null) ? Number(it.raw_approved) : (parseFloat(String(it.approved || 0).replace(/,/g, '')) || 0);
+            const isGstItem = !!it.gst;
+            const gstRatePct = isGstItem
+              ? ((it.gstRate !== undefined && it.gstRate !== null && !isNaN(Number(it.gstRate))) ? Number(it.gstRate) : 18)
+              : 0;
+            const reqBasic = (it.raw_amount !== undefined && it.raw_amount !== null) ? Number(it.raw_amount) : (parseFloat(String(it.request || 0).replace(/,/g, '')) || 0);
+            const editEntry = it.expenseId ? savedPmEdits[String(it.expenseId)] : null;
+            const apprBasic = (editEntry && editEntry.qtyApproved !== undefined && editEntry.rateApproved !== undefined && !isNaN(Number(editEntry.qtyApproved)) && !isNaN(Number(editEntry.rateApproved)))
+              ? (Number(editEntry.qtyApproved) * Number(editEntry.rateApproved))
+              : ((it.raw_approved !== undefined && it.raw_approved !== null) ? Number(it.raw_approved) : (parseFloat(String(it.approved || reqBasic || 0).replace(/,/g, '')) || 0));
+            const reqTotal = isGstItem ? (reqBasic * (1 + gstRatePct / 100)) : reqBasic;
+            const apprTotal = isGstItem ? (apprBasic * (1 + gstRatePct / 100)) : apprBasic;
             const trans = (it.raw_transferred !== undefined && it.raw_transferred !== null) ? Number(it.raw_transferred) : (parseFloat(String(it.transferred || 0).replace(/,/g, '')) || 0);
-            const pay = (it.raw_payable !== undefined && it.raw_payable !== null) ? Number(it.raw_payable) : (parseFloat(String(it.payable || 0).replace(/,/g, '')) || 0);
-            totalApproved += appr;
+            totalRequested += reqTotal;
+            totalApproved += apprTotal;
             totalTransferred += trans;
-            totalPayable += pay;
           });
+
+          const totalPayable = Math.max(0, totalApproved - totalTransferred);
+          if (totalPayable <= 0.005) {
+            return;
+          }
 
           const rawTransferTo = first.transferTo || '';
           let transferToDisplay = rawTransferTo;
@@ -22208,6 +22243,7 @@ window.syncProjectExpensesToPaymentData = window.loadMasterPaymentDataFromApi = 
             approvedBy: first.requestBy || "Project Manager",
             expenseHead: "Project",
             transferTo: transferToDisplay,
+            requestedAmount: formatCurrency(totalRequested),
             approvedAmount: formatCurrency(totalApproved),
             transferredAmount: formatCurrency(totalTransferred),
             payableAmount: formatCurrency(totalPayable),
@@ -22455,6 +22491,7 @@ window.submitTransferDetails = window.submitPmTransferDetails = async function()
       approvedBy: "Project Manager",
       expenseHead: "Project",
       transferTo: transferToDisplay || transferTo,
+      requestedAmount: finalAmtFormatted,
       approvedAmount: finalAmtFormatted,
       transferredAmount: "0.00",
       payableAmount: finalAmtFormatted,
@@ -41934,7 +41971,7 @@ function renderWorklistToolbar() {
     let statPaid = 0;
     let statPayable = 0;
     (worklistProjectPaymentItems || []).forEach(it => {
-      const tot = parseFloat(String(it.amountTotal || it.amountBasic || 0).replace(/,/g, '')) || 0;
+      const tot = parseFloat(String(it.amountApproved || it.amountTotal || it.amountBasic || 0).replace(/,/g, '')) || 0;
       const trans = parseFloat(String(it.transferredAmount || it.transferred || 0).replace(/,/g, '')) || 0;
       statTotal += tot;
       statPaid += trans;
@@ -42550,7 +42587,12 @@ function renderWorklistFooter() {
       footer.innerHTML = '';
       return;
     }
-    if (['project_payment', 'purchase_payment', 'employee_payment', 'transport_payment', 'accounts_payment', 'admin_payment', 'statutory_payment'].includes(currentWorklistView)) {
+    if (currentWorklistView === 'project_payment') {
+      footer.style.display = 'none';
+      footer.innerHTML = '';
+      return;
+    }
+    if (['purchase_payment', 'employee_payment', 'transport_payment', 'accounts_payment', 'admin_payment', 'statutory_payment'].includes(currentWorklistView)) {
       footer.style.display = 'flex';
       footer.style.justifyContent = 'center';
       footer.style.alignItems = 'center';
@@ -45379,25 +45421,77 @@ function renderWorklistTableHead() {
   }
 
   if (currentWorklistView === 'project_payment') {
-    thead.innerHTML = `
-      <tr class="project-payment-header-row1">
-        <th rowspan="2" style="width: 70px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff; cursor: pointer;" onclick="toggleProjectPaymentSelectAll()">Select</th>
-        <th rowspan="2" style="width: 140px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Expense Type</th>
-        <th rowspan="2" style="width: 180px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">BOQ Name</th>
-        <th rowspan="2" style="width: 80px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Uom</th>
-        <th rowspan="2" style="width: 80px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Qty</th>
-        <th colspan="3" style="background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Rate</th>
-        <th colspan="3" style="background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Amount</th>
-      </tr>
-      <tr class="project-payment-header-row2">
-        <th style="width: 110px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Requested</th>
-        <th style="width: 110px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Validated</th>
-        <th style="width: 110px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Approved</th>
-        <th style="width: 110px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Basic</th>
-        <th style="width: 110px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">GST</th>
-        <th style="width: 110px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Total</th>
-      </tr>
-    `;
+    const isPmPaymentSubpage = (getAuthenticatedUserRole() === 'Project Manager');
+    const isPmGstEnabled = isPmPaymentSubpage && (worklistProjectPaymentItems || []).some(r => !!r.gst);
+    if (isPmPaymentSubpage && isPmGstEnabled) {
+      thead.innerHTML = `
+        <tr class="project-payment-header-row1">
+          <th rowspan="3" style="width: 70px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff; cursor: pointer;" onclick="toggleProjectPaymentSelectAll()">Select</th>
+          <th rowspan="3" style="width: 140px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Expense Type</th>
+          <th rowspan="3" style="width: 180px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">BOQ Name</th>
+          <th rowspan="3" style="width: 80px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Uom</th>
+          <th colspan="2" style="background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Qty</th>
+          <th colspan="2" style="background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Rate</th>
+          <th colspan="6" style="background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Amount</th>
+        </tr>
+        <tr class="project-payment-header-row2">
+          <th rowspan="2" style="width: 95px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Requested</th>
+          <th rowspan="2" style="width: 95px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Approved</th>
+          <th rowspan="2" style="width: 105px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Requested</th>
+          <th rowspan="2" style="width: 105px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Approved</th>
+          <th colspan="3" style="background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Requested</th>
+          <th colspan="3" style="background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Approved</th>
+        </tr>
+        <tr class="project-payment-header-row3">
+          <th style="width: 100px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Basic</th>
+          <th style="width: 90px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">GST</th>
+          <th style="width: 105px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Total</th>
+          <th style="width: 100px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Basic</th>
+          <th style="width: 90px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">GST</th>
+          <th style="width: 105px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Total</th>
+        </tr>
+      `;
+    } else if (isPmPaymentSubpage) {
+      thead.innerHTML = `
+        <tr class="project-payment-header-row1">
+          <th rowspan="2" style="width: 70px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff; cursor: pointer;" onclick="toggleProjectPaymentSelectAll()">Select</th>
+          <th rowspan="2" style="width: 140px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Expense Type</th>
+          <th rowspan="2" style="width: 180px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">BOQ Name</th>
+          <th rowspan="2" style="width: 80px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Uom</th>
+          <th colspan="2" style="background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Qty</th>
+          <th colspan="2" style="background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Rate</th>
+          <th colspan="2" style="background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Amount</th>
+        </tr>
+        <tr class="project-payment-header-row2">
+          <th style="width: 100px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Requested</th>
+          <th style="width: 100px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Approved</th>
+          <th style="width: 110px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Requested</th>
+          <th style="width: 110px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Approved</th>
+          <th style="width: 115px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Requested</th>
+          <th style="width: 115px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Approved</th>
+        </tr>
+      `;
+    } else {
+      thead.innerHTML = `
+        <tr class="project-payment-header-row1">
+          <th rowspan="2" style="width: 70px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff; cursor: pointer;" onclick="toggleProjectPaymentSelectAll()">Select</th>
+          <th rowspan="2" style="width: 140px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Expense Type</th>
+          <th rowspan="2" style="width: 180px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">BOQ Name</th>
+          <th rowspan="2" style="width: 80px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Uom</th>
+          <th rowspan="2" style="width: 80px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Qty</th>
+          <th colspan="3" style="background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Rate</th>
+          <th colspan="3" style="background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Amount</th>
+        </tr>
+        <tr class="project-payment-header-row2">
+          <th style="width: 110px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Requested</th>
+          <th style="width: 110px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Validated</th>
+          <th style="width: 110px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Approved</th>
+          <th style="width: 110px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Basic</th>
+          <th style="width: 110px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">GST</th>
+          <th style="width: 110px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center !important; vertical-align: middle; border: 1px solid #ffffff;">Total</th>
+        </tr>
+      `;
+    }
   } else if (currentWorklistView === 'purchase_payment') {
     thead.innerHTML = `
       <tr class="project-payment-header-row1">
@@ -45522,6 +45616,7 @@ function renderWorklistTableHead() {
       </tr>
     `;
   } else {
+    const isPmMainPayment = (getAuthenticatedUserRole() === 'Project Manager' && currentWorklistView === 'payment');
     thead.innerHTML = `
       <tr class="master-view-header payment-view-header">
         <th rowspan="2" class="th-select" style="width: 70px; min-width: 70px; max-width: 70px; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px; cursor: pointer;" onclick="togglePaymentSelectAll()">
@@ -45554,7 +45649,7 @@ function renderWorklistTableHead() {
             <button type="button" class="filter-funnel-btn ${activeColumnFilters['transferTo'] ? 'has-active-filter' : ''}" data-filter-col="transferTo" title="Filter Transfer To">&#9660;</button>
           </div>
         </th>
-        <th colspan="3" class="th-amount-group" style="height: 39px; box-sizing: border-box; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: none !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; padding: 10px 8px; box-shadow: inset 0 -1px 0 #ffffff !important; position: sticky !important; top: 0 !important; z-index: 12 !important;">
+        <th colspan="${isPmMainPayment ? 4 : 3}" class="th-amount-group" style="height: 39px; box-sizing: border-box; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: none !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; padding: 10px 8px; box-shadow: inset 0 -1px 0 #ffffff !important; position: sticky !important; top: 0 !important; z-index: 12 !important;">
           <span>Amount</span>
         </th>
         <th rowspan="2" style="text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: none !important; border-left: 1.5px solid #ffffff !important; white-space: nowrap; padding: 10px 6px;">
@@ -45565,7 +45660,8 @@ function renderWorklistTableHead() {
         </th>
       </tr>
       <tr class="tr-sub-headers master-view-header payment-view-header">
-        <th style="position: sticky !important; top: 39px !important; z-index: 11 !important; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: none !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: 1.5px solid #ffffff !important; box-shadow: none !important; padding: 6px 10px;">Approved</th>
+        ${isPmMainPayment ? `<th style="position: sticky !important; top: 39px !important; z-index: 11 !important; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: none !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: 1.5px solid #ffffff !important; box-shadow: none !important; padding: 6px 10px;">Requested</th>` : ''}
+        <th style="position: sticky !important; top: 39px !important; z-index: 11 !important; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: none !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: ${isPmMainPayment ? 'none' : '1.5px solid #ffffff'} !important; box-shadow: none !important; padding: 6px 10px;">Approved</th>
         <th style="position: sticky !important; top: 39px !important; z-index: 11 !important; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: none !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; box-shadow: none !important; padding: 6px 10px;">Transferred</th>
         <th style="position: sticky !important; top: 39px !important; z-index: 11 !important; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: none !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; box-shadow: none !important; padding: 6px 10px;">Payable</th>
       </tr>
@@ -49745,7 +49841,11 @@ function applyFiltersAndRender() {
   } else if (currentModule === 'worklist') {
     const worklistRole = getAuthenticatedUserRole();
     const buildMasterPaymentSubpageSubmitRow = (colspan) => {
-      if (worklistRole === 'Project Manager') return '';
+      if (worklistRole === 'Project Manager') {
+        if (currentWorklistView !== 'project_payment') return '';
+        const hasApprovedPmRow = (filteredDataset || []).some(r => r.approved);
+        if (!hasApprovedPmRow) return '';
+      }
       return `
         <tr id="masterPaymentSubpageSubmitRow">
           <td colspan="${colspan}" style="text-align: center !important; padding: 18px 0; border: none !important; background: transparent !important;">
@@ -49757,34 +49857,109 @@ function applyFiltersAndRender() {
       `;
     };
     if (currentWorklistView === 'project_payment') {
-      tbody.innerHTML = filteredDataset.map((row, idx) => {
-        const isSelected = row.selected;
-        const isApproved = row.approved && isSelected;
-        const rowClass = 'project-payment-row' + (isApproved ? ' row-approved-permanently' : (isSelected ? ' row-selected' : ''));
-        return `
-          <tr class="${rowClass}" data-row-id="${row.id || idx}">
-            <td class="td-select td-center">
-              <div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="toggleProjectPaymentRowSelect('${row.id}')" aria-label="Select row"></div>
-            </td>
-            <td class="td-center" style="font-weight: 500;">${row.expenseType || ''}</td>
-            <td>
-              ${row.boqName ? `<a href="#" class="boq-link" onclick="showToast('BOQ: ${row.boqName}'); return false;">${row.boqName}</a>` : ''}
-            </td>
-            <td class="td-center">${row.uom || ''}</td>
-            <td class="td-center" style="padding: 4px 6px;">
-              <input type="text" class="project-table-edit-input" data-row-id="${row.id}" data-field="qty" value="${row.qty || '1.00'}" placeholder="Qty" onchange="updateProjectPaymentDbField('${row.id}', 'qty', this.value)" style="width: 100%; height: 30px; padding: 3px 8px; font-size: 0.88rem; font-family: inherit; color: #000000; background: #ffffff !important; border: 1px solid #cbd5e1 !important; border-radius: 4px !important; outline: none !important; box-shadow: none !important; box-sizing: border-box; text-align: center; cursor: text;">
-            </td>
-            <td class="td-amount">${row.rateRequested || ''}</td>
-            <td class="td-amount">${row.rateValidated || ''}</td>
-            <td class="td-amount" style="padding: 4px 6px;">
-              <input type="text" class="project-table-edit-input" data-row-id="${row.id}" data-field="rateApproved" value="${row.rateApproved || ''}" placeholder="0.00" onchange="updateProjectPaymentDbField('${row.id}', 'rateApproved', this.value)" style="width: 100%; height: 30px; padding: 3px 8px; font-size: 0.88rem; font-family: inherit; color: #000000; background: #ffffff !important; border: 1px solid #cbd5e1 !important; border-radius: 4px !important; outline: none !important; box-shadow: none !important; box-sizing: border-box; text-align: right; cursor: text;">
-            </td>
-            <td class="td-amount">${row.amountBasic || ''}</td>
-            <td class="td-amount">${row.amountGst || ''}</td>
-            <td class="td-amount">${row.amountTotal || ''}</td>
-          </tr>
-        `;
-      }).join('') + buildMasterPaymentSubpageSubmitRow(11);
+      if (worklistRole === 'Project Manager') {
+        const isPmGstEnabled = (worklistProjectPaymentItems || []).some(r => !!r.gst);
+        if (isPmGstEnabled) {
+          tbody.innerHTML = filteredDataset.map((row, idx) => {
+            const isSelected = !!row.selected;
+            const isApproved = !!row.approved;
+            const showEditBoxes = isProjectPaymentEditing && isSelected;
+            const rowClass = 'project-payment-row' + (isApproved ? ' row-approved-permanently' : (isSelected ? ' row-selected' : ''));
+            return `
+              <tr class="${rowClass}" data-row-id="${row.id || idx}">
+                <td class="td-select td-center">
+                  <div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="toggleProjectPaymentRowSelect('${row.id}')" aria-label="Select row"></div>
+                </td>
+                <td class="td-center" style="font-weight: 500;">${row.expenseType || ''}</td>
+                <td>
+                  ${row.boqName ? `<a href="#" class="boq-link" onclick="showToast('BOQ: ${row.boqName}'); return false;">${row.boqName}</a>` : ''}
+                </td>
+                <td class="td-center">${row.uom || ''}</td>
+                <td class="td-center">${row.qtyRequested || '1.00'}</td>
+                <td class="td-center" style="padding: ${showEditBoxes ? '4px 6px' : '8px 10px'};">
+                  ${showEditBoxes ? `
+                    <input type="text" class="project-table-edit-input" data-row-id="${row.id}" data-field="qtyApproved" value="${row.qtyApproved || row.qtyRequested || '1.00'}" placeholder="Qty" oninput="updateProjectPaymentPmField('${row.id}', 'qtyApproved', this.value)" style="width: 100%; height: 30px; padding: 3px 8px; font-size: 0.88rem; font-family: inherit; color: #000000; background: #ffffff !important; border: 1px solid #cbd5e1 !important; border-radius: 4px !important; outline: none !important; box-shadow: none !important; box-sizing: border-box; text-align: center; cursor: text;">
+                  ` : `${row.qtyApproved || row.qtyRequested || '1.00'}`}
+                </td>
+                <td class="td-amount">${row.rateRequested || ''}</td>
+                <td class="td-amount" style="padding: ${showEditBoxes ? '4px 6px' : '8px 10px'};">
+                  ${showEditBoxes ? `
+                    <input type="text" class="project-table-edit-input" data-row-id="${row.id}" data-field="rateApproved" value="${row.rateApproved || ''}" placeholder="0.00" oninput="updateProjectPaymentPmField('${row.id}', 'rateApproved', this.value)" style="width: 100%; height: 30px; padding: 3px 8px; font-size: 0.88rem; font-family: inherit; color: #000000; background: #ffffff !important; border: 1px solid #cbd5e1 !important; border-radius: 4px !important; outline: none !important; box-shadow: none !important; box-sizing: border-box; text-align: right; cursor: text;">
+                  ` : `${row.rateApproved || ''}`}
+                </td>
+                <td class="td-amount">${row.amountReqBasic || ''}</td>
+                <td class="td-center">${row.gstRateDisplay || '0%'}</td>
+                <td class="td-amount">${row.amountReqTotal || ''}</td>
+                <td class="td-amount">${row.amountApprBasic || ''}</td>
+                <td class="td-center">${row.gstRateDisplay || '0%'}</td>
+                <td class="td-amount">${row.amountApprTotal || ''}</td>
+              </tr>
+            `;
+          }).join('') + buildMasterPaymentSubpageSubmitRow(14);
+        } else {
+          tbody.innerHTML = filteredDataset.map((row, idx) => {
+            const isSelected = !!row.selected;
+            const isApproved = !!row.approved;
+            const showEditBoxes = isProjectPaymentEditing && isSelected;
+            const rowClass = 'project-payment-row' + (isApproved ? ' row-approved-permanently' : (isSelected ? ' row-selected' : ''));
+            return `
+              <tr class="${rowClass}" data-row-id="${row.id || idx}">
+                <td class="td-select td-center">
+                  <div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="toggleProjectPaymentRowSelect('${row.id}')" aria-label="Select row"></div>
+                </td>
+                <td class="td-center" style="font-weight: 500;">${row.expenseType || ''}</td>
+                <td>
+                  ${row.boqName ? `<a href="#" class="boq-link" onclick="showToast('BOQ: ${row.boqName}'); return false;">${row.boqName}</a>` : ''}
+                </td>
+                <td class="td-center">${row.uom || ''}</td>
+                <td class="td-center">${row.qtyRequested || '1.00'}</td>
+                <td class="td-center" style="padding: ${showEditBoxes ? '4px 6px' : '8px 10px'};">
+                  ${showEditBoxes ? `
+                    <input type="text" class="project-table-edit-input" data-row-id="${row.id}" data-field="qtyApproved" value="${row.qtyApproved || row.qtyRequested || '1.00'}" placeholder="Qty" oninput="updateProjectPaymentPmField('${row.id}', 'qtyApproved', this.value)" style="width: 100%; height: 30px; padding: 3px 8px; font-size: 0.88rem; font-family: inherit; color: #000000; background: #ffffff !important; border: 1px solid #cbd5e1 !important; border-radius: 4px !important; outline: none !important; box-shadow: none !important; box-sizing: border-box; text-align: center; cursor: text;">
+                  ` : `${row.qtyApproved || row.qtyRequested || '1.00'}`}
+                </td>
+                <td class="td-amount">${row.rateRequested || ''}</td>
+                <td class="td-amount" style="padding: ${showEditBoxes ? '4px 6px' : '8px 10px'};">
+                  ${showEditBoxes ? `
+                    <input type="text" class="project-table-edit-input" data-row-id="${row.id}" data-field="rateApproved" value="${row.rateApproved || ''}" placeholder="0.00" oninput="updateProjectPaymentPmField('${row.id}', 'rateApproved', this.value)" style="width: 100%; height: 30px; padding: 3px 8px; font-size: 0.88rem; font-family: inherit; color: #000000; background: #ffffff !important; border: 1px solid #cbd5e1 !important; border-radius: 4px !important; outline: none !important; box-shadow: none !important; box-sizing: border-box; text-align: right; cursor: text;">
+                  ` : `${row.rateApproved || ''}`}
+                </td>
+                <td class="td-amount">${row.amountRequested || ''}</td>
+                <td class="td-amount">${row.amountApproved || ''}</td>
+              </tr>
+            `;
+          }).join('') + buildMasterPaymentSubpageSubmitRow(10);
+        }
+      } else {
+        tbody.innerHTML = filteredDataset.map((row, idx) => {
+          const isSelected = row.selected;
+          const isApproved = row.approved && isSelected;
+          const rowClass = 'project-payment-row' + (isApproved ? ' row-approved-permanently' : (isSelected ? ' row-selected' : ''));
+          return `
+            <tr class="${rowClass}" data-row-id="${row.id || idx}">
+              <td class="td-select td-center">
+                <div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="toggleProjectPaymentRowSelect('${row.id}')" aria-label="Select row"></div>
+              </td>
+              <td class="td-center" style="font-weight: 500;">${row.expenseType || ''}</td>
+              <td>
+                ${row.boqName ? `<a href="#" class="boq-link" onclick="showToast('BOQ: ${row.boqName}'); return false;">${row.boqName}</a>` : ''}
+              </td>
+              <td class="td-center">${row.uom || ''}</td>
+              <td class="td-center" style="padding: 4px 6px;">
+                <input type="text" class="project-table-edit-input" data-row-id="${row.id}" data-field="qty" value="${row.qty || '1.00'}" placeholder="Qty" onchange="updateProjectPaymentDbField('${row.id}', 'qty', this.value)" style="width: 100%; height: 30px; padding: 3px 8px; font-size: 0.88rem; font-family: inherit; color: #000000; background: #ffffff !important; border: 1px solid #cbd5e1 !important; border-radius: 4px !important; outline: none !important; box-shadow: none !important; box-sizing: border-box; text-align: center; cursor: text;">
+              </td>
+              <td class="td-amount">${row.rateRequested || ''}</td>
+              <td class="td-amount">${row.rateValidated || ''}</td>
+              <td class="td-amount" style="padding: 4px 6px;">
+                <input type="text" class="project-table-edit-input" data-row-id="${row.id}" data-field="rateApproved" value="${row.rateApproved || ''}" placeholder="0.00" onchange="updateProjectPaymentDbField('${row.id}', 'rateApproved', this.value)" style="width: 100%; height: 30px; padding: 3px 8px; font-size: 0.88rem; font-family: inherit; color: #000000; background: #ffffff !important; border: 1px solid #cbd5e1 !important; border-radius: 4px !important; outline: none !important; box-shadow: none !important; box-sizing: border-box; text-align: right; cursor: text;">
+              </td>
+              <td class="td-amount">${row.amountBasic || ''}</td>
+              <td class="td-amount">${row.amountGst || ''}</td>
+              <td class="td-amount">${row.amountTotal || ''}</td>
+            </tr>
+          `;
+        }).join('') + buildMasterPaymentSubpageSubmitRow(11);
+      }
     } else if (currentWorklistView === 'purchase_payment') {
       const validItems = (filteredDataset || []).filter(item => (item.description && item.description.trim() !== '') || (item.hsnCode && item.hsnCode.trim() !== ''));
       if (validItems.length === 0) {
@@ -49977,7 +50152,12 @@ function applyFiltersAndRender() {
       }
       updateMasterPoSubmitVisibility();
     } else {
-      tbody.innerHTML = filteredDataset.map(row => {
+      const isPmMainPayment = (worklistRole === 'Project Manager' && currentWorklistView === 'payment');
+      const visiblePaymentRows = (filteredDataset || []).filter(row => {
+        const payVal = parseFloat(String(row.payableAmount !== undefined ? row.payableAmount : (row.payable || 0)).replace(/₹/g, '').replace(/,/g, '').trim());
+        return isNaN(payVal) || payVal > 0.005;
+      });
+      tbody.innerHTML = visiblePaymentRows.map(row => {
         const isSelected = row.selected;
         const isProject = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'project') ||
                           !['purchase', 'employee', 'transport', 'accounts', 'admin', 'statutory'].includes((row.expenseHead || '').trim().toLowerCase());
@@ -50014,6 +50194,7 @@ function applyFiltersAndRender() {
             <td style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${row.approvedBy}</td>
             <td>${row.expenseHead}</td>
             <td style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${row.transferTo}</td>
+            ${isPmMainPayment ? `<td class="td-amount cell-requested" style="text-align: right !important; padding-right: 14px; color: #334155 !important; font-weight: 600;">${row.requestedAmount || row.approvedAmount || ''}</td>` : ''}
             <td class="td-amount cell-approved" style="text-align: right !important; padding-right: 14px; color: #0454e4 !important; font-weight: 600;"><span class="text-approved" style="color: #0454e4 !important; font-weight: 600;">${row.approvedAmount || ''}</span></td>
             <td class="td-amount cell-transferred" style="text-align: right !important; padding-right: 14px; color: #008744 !important; font-weight: 600;"><span class="text-transferred" style="color: #008744 !important; font-weight: 600; text-decoration: none !important;">${row.transferredAmount || ''}</span></td>
             <td class="td-amount cell-payable" style="text-align: right !important; padding-right: 14px; color: #ef4444 !important; font-weight: 600;"><span class="text-payable" style="color: #ef4444 !important; font-weight: 600;">${row.payableAmount || ''}</span></td>
@@ -58130,10 +58311,38 @@ window.openWorklistProjectPayment = async function(reqCode, rowId) {
   };
 
   if (payRecord && payRecord.items && Array.isArray(payRecord.items) && payRecord.items.length > 0) {
+    let savedPmEdits = {};
+    try {
+      savedPmEdits = JSON.parse(localStorage.getItem('nexus_pm_payment_edits') || '{}') || {};
+    } catch (e) { savedPmEdits = {}; }
+
     worklistProjectPaymentItems = payRecord.items.map((it, idx) => {
-      const amt = (it.raw_approved !== undefined && it.raw_approved !== null) ? Number(it.raw_approved) : (parseFloat(String(it.approved || it.amount || 0).replace(/,/g, '')) || 0);
+      const reqAmt = (it.raw_amount !== undefined && it.raw_amount !== null) ? Number(it.raw_amount) : (parseFloat(String(it.request || it.amount || 0).replace(/,/g, '')) || 0);
+      const apprAmt = (it.raw_approved !== undefined && it.raw_approved !== null) ? Number(it.raw_approved) : (parseFloat(String(it.approved || reqAmt || 0).replace(/,/g, '')) || 0);
       const isGst = !!it.gst;
-      const itQty = (it.qty !== undefined && it.qty !== null && String(it.qty).trim() !== '') ? String(it.qty) : "1.00";
+      const reqQtyNum = (it.qty !== undefined && it.qty !== null && String(it.qty).trim() !== '' && !isNaN(Number(it.qty))) ? Number(it.qty) : 1.0;
+      const itQty = reqQtyNum.toFixed(2);
+      const reqRateNum = (it.rate !== undefined && it.rate !== null && !isNaN(Number(it.rate))) ? Number(it.rate) : (reqQtyNum > 0 ? (reqAmt / reqQtyNum) : reqAmt);
+
+      const editEntry = it.expenseId ? savedPmEdits[String(it.expenseId)] : null;
+      const apprQtyNum = (editEntry && editEntry.qtyApproved !== undefined && !isNaN(Number(editEntry.qtyApproved)))
+        ? Number(editEntry.qtyApproved)
+        : reqQtyNum;
+      const apprRateNum = (editEntry && editEntry.rateApproved !== undefined && !isNaN(Number(editEntry.rateApproved)))
+        ? Number(editEntry.rateApproved)
+        : (apprQtyNum > 0 ? (apprAmt / apprQtyNum) : reqRateNum);
+      const finalApprBasic = (editEntry && editEntry.qtyApproved !== undefined && editEntry.rateApproved !== undefined)
+        ? (apprQtyNum * apprRateNum)
+        : apprAmt;
+      const gstRateNum = isGst
+        ? ((it.gstRate !== undefined && it.gstRate !== null && !isNaN(Number(it.gstRate))) ? Number(it.gstRate) : 18)
+        : 0;
+      const gstRateDisplay = `${Number.isInteger(gstRateNum) ? gstRateNum : Number(gstRateNum.toFixed(2))}%`;
+      const reqGstAmt = isGst ? (reqAmt * (gstRateNum / 100)) : 0;
+      const reqTotalAmt = reqAmt + reqGstAmt;
+      const apprGstAmt = isGst ? (finalApprBasic * (gstRateNum / 100)) : 0;
+      const apprTotalAmt = finalApprBasic + apprGstAmt;
+
       const isApprovedStatus = String(it.status || '').trim().toLowerCase() === 'approved';
       return {
         id: `wpp-${it.expenseId || idx}`,
@@ -58145,12 +58354,25 @@ window.openWorklistProjectPayment = async function(reqCode, rowId) {
         boqName: it.expenseDescription || it.expenseName || "Project Line Item",
         uom: it.uom || "Nos",
         qty: itQty,
-        rateRequested: it.request || formatCurrency(amt),
-        rateValidated: it.approved || formatCurrency(amt),
-        rateApproved: it.approved || formatCurrency(amt),
-        amountBasic: formatCurrency(amt),
-        amountGst: isGst ? formatCurrency(amt * 0.18) : "0.00",
-        amountTotal: isGst ? formatCurrency(amt * 1.18) : formatCurrency(amt),
+        qtyRequested: itQty,
+        qtyApproved: apprQtyNum.toFixed(2),
+        rateRequested: formatCurrency(reqRateNum),
+        rateValidated: it.approved || formatCurrency(apprAmt),
+        rateApproved: formatCurrency(apprRateNum),
+        gstRate: gstRateNum,
+        gstRateDisplay: gstRateDisplay,
+        amountReqBasic: formatCurrency(reqAmt),
+        amountReqGst: formatCurrency(reqGstAmt),
+        amountReqTotal: formatCurrency(reqTotalAmt),
+        amountApprBasic: formatCurrency(finalApprBasic),
+        amountApprGst: formatCurrency(apprGstAmt),
+        amountApprTotal: formatCurrency(apprTotalAmt),
+        amountRequested: formatCurrency(reqTotalAmt),
+        amountApproved: formatCurrency(apprTotalAmt),
+        amountBasic: formatCurrency(finalApprBasic),
+        amountGst: formatCurrency(apprGstAmt),
+        amountTotal: formatCurrency(apprTotalAmt),
+        transferredAmount: it.transferred || "0.00",
         gst: isGst,
         reqCode: reqCode,
         poNo: it.poNo || "",
@@ -58409,6 +58631,9 @@ window.toggleProjectPaymentRowSelect = function(rowId) {
     if (!item.selected) {
       item.approved = false;
     }
+    if (!worklistProjectPaymentItems.some(i => i.selected)) {
+      isProjectPaymentEditing = false;
+    }
     renderWorklistToolbar();
     applyFiltersAndRender();
   }
@@ -58451,8 +58676,65 @@ window.approveSelectedProjectPaymentRows = async function() {
   showToast(`${selectedRows.length} row(s) approved & highlighted permanently`);
 };
 
+window.updateProjectPaymentPmField = function(rowId, field, value) {
+  const item = (worklistProjectPaymentItems || []).find(i => i.id === rowId);
+  if (!item) return;
+
+  item[field] = String(value);
+
+  const qtyNum = parseFloat(String(item.qtyApproved || '0').replace(/,/g, '').trim()) || 0;
+  const rateNum = parseFloat(String(item.rateApproved || '0').replace(/₹/g, '').replace(/,/g, '').trim()) || 0;
+  const gstRateNum = item.gst
+    ? ((item.gstRate !== undefined && item.gstRate !== null && !isNaN(Number(item.gstRate))) ? Number(item.gstRate) : 18)
+    : 0;
+  const gstRateDisplay = `${Number.isInteger(gstRateNum) ? gstRateNum : Number(gstRateNum.toFixed(2))}%`;
+  const apprBasic = qtyNum * rateNum;
+  const apprGst = item.gst ? (apprBasic * (gstRateNum / 100)) : 0;
+  const apprTotal = apprBasic + apprGst;
+
+  const formatCurr = (v) => {
+    const s = Number(v || 0).toFixed(2);
+    const [intPart, decPart] = s.split('.');
+    let lastThree = intPart.substring(intPart.length - 3);
+    const otherNumbers = intPart.substring(0, intPart.length - 3);
+    if (otherNumbers !== '') {
+      lastThree = ',' + lastThree;
+    }
+    return `${otherNumbers.replace(/\B(?=(\d{2})+(?!\d))/g, ',')}${lastThree}.${decPart}`;
+  };
+
+  item.gstRate = gstRateNum;
+  item.gstRateDisplay = gstRateDisplay;
+  item.amountApprBasic = formatCurr(apprBasic);
+  item.amountApprGst = formatCurr(apprGst);
+  item.amountApprTotal = formatCurr(apprTotal);
+  item.amountApproved = item.amountApprTotal;
+  item.amountBasic = item.amountApprBasic;
+  item.amountGst = item.amountApprGst;
+  item.amountTotal = item.amountApprTotal;
+
+  const tr = document.querySelector(`tr[data-row-id="${rowId}"]`);
+  if (tr) {
+    const tds = tr.querySelectorAll('td');
+    if (tds && tds.length >= 14) {
+      tds[11].textContent = item.amountApprBasic;
+      tds[12].textContent = item.gstRateDisplay;
+      tds[13].textContent = item.amountApprTotal;
+    } else if (tds && tds.length >= 10) {
+      tds[9].textContent = item.amountApproved;
+    }
+  }
+
+  renderWorklistToolbar();
+};
+
 window.toggleProjectPaymentEditMode = async function() {
+  const isPmRole = (getAuthenticatedUserRole() === 'Project Manager');
   if (!isProjectPaymentEditing) {
+    if (isPmRole && !worklistProjectPaymentItems.some(i => i.selected)) {
+      showToast('Please select a row to edit');
+      return;
+    }
     isProjectPaymentEditing = true;
     renderWorklistToolbar();
     applyFiltersAndRender();
@@ -58469,10 +58751,58 @@ window.toggleProjectPaymentEditMode = async function() {
       }
     });
 
+    const formatCurr = (v) => {
+      const s = Number(v || 0).toFixed(2);
+      const [intPart, decPart] = s.split('.');
+      let lastThree = intPart.substring(intPart.length - 3);
+      const otherNumbers = intPart.substring(0, intPart.length - 3);
+      if (otherNumbers !== '') {
+        lastThree = ',' + lastThree;
+      }
+      return `${otherNumbers.replace(/\B(?=(\d{2})+(?!\d))/g, ',')}${lastThree}.${decPart}`;
+    };
+
+    let savedPmEdits = {};
+    try {
+      savedPmEdits = JSON.parse(localStorage.getItem('nexus_pm_payment_edits') || '{}') || {};
+    } catch (e) { savedPmEdits = {}; }
+
     const updatePromises = [];
     for (const item of worklistProjectPaymentItems) {
       const expId = item.expenseId || (item.id && item.id.startsWith('wpp-') ? item.id.replace('wpp-', '') : null);
-      if (expId && window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.saveProjectExpense === 'function') {
+      if (isPmRole) {
+        if (!item.selected) continue;
+        const qtyAppr = parseFloat(String(item.qtyApproved || item.qtyRequested || '1').replace(/,/g, '').trim()) || 0;
+        const rateAppr = parseFloat(String(item.rateApproved || '0').replace(/₹/g, '').replace(/,/g, '').trim()) || 0;
+        const gstRateNum = item.gst
+          ? ((item.gstRate !== undefined && item.gstRate !== null && !isNaN(Number(item.gstRate))) ? Number(item.gstRate) : 18)
+          : 0;
+        const apprBasic = qtyAppr * rateAppr;
+        const apprGst = item.gst ? (apprBasic * (gstRateNum / 100)) : 0;
+        const apprTotal = apprBasic + apprGst;
+        item.qtyApproved = qtyAppr.toFixed(2);
+        item.rateApproved = formatCurr(rateAppr);
+        item.amountApprBasic = formatCurr(apprBasic);
+        item.amountApprGst = formatCurr(apprGst);
+        item.amountApprTotal = formatCurr(apprTotal);
+        item.amountApproved = item.amountApprTotal;
+        item.amountBasic = item.amountApprBasic;
+        item.amountGst = item.amountApprGst;
+        item.amountTotal = item.amountApprTotal;
+
+        if (expId) {
+          savedPmEdits[String(expId)] = { qtyApproved: qtyAppr, rateApproved: rateAppr };
+        }
+        if (expId && window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.saveProjectExpense === 'function') {
+          const parsedId = parseInt(expId, 10);
+          if (!isNaN(parsedId)) {
+            updatePromises.push(window.NexusApi.commercial.saveProjectExpense({
+              expense_management_id: parsedId,
+              approved_amount: apprBasic
+            }));
+          }
+        }
+      } else if (expId && window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.saveProjectExpense === 'function') {
         const qtyVal = parseFloat(item.qty) || 1.0;
         const rawRateApproved = parseFloat(String(item.rateApproved || '0').replace(/₹/g, '').replace(/,/g, '').trim()) || 0.0;
         const rawRateReq = parseFloat(String(item.rateRequested || '0').replace(/₹/g, '').replace(/,/g, '').trim()) || 0.0;
@@ -58488,9 +58818,19 @@ window.toggleProjectPaymentEditMode = async function() {
         }));
       }
     }
+
+    if (isPmRole) {
+      try {
+        localStorage.setItem('nexus_pm_payment_edits', JSON.stringify(savedPmEdits));
+      } catch (e) {}
+    }
+
     if (updatePromises.length > 0) {
       try {
         await Promise.all(updatePromises);
+        if (typeof window.loadMasterPaymentDataFromApi === 'function') {
+          window.loadMasterPaymentDataFromApi(false);
+        }
       } catch (e) {
         console.error('Error saving expenses:', e);
       }
@@ -69156,6 +69496,9 @@ window.toggleProjectPaymentSelectAll = function() {
     item.selected = !allSelected;
     if (!item.selected) item.approved = false;
   });
+  if (!worklistProjectPaymentItems.some(r => r.selected)) {
+    isProjectPaymentEditing = false;
+  }
   renderWorklistToolbar();
   applyFiltersAndRender();
 };
@@ -69189,35 +69532,87 @@ window.closeRemarksModal = function() {
 window.submitRemarksModal = async function() {
   const txt = document.getElementById('inpPaymentRemarksText');
   const remarks = txt ? txt.value.trim() : '';
+  const activeRole = (typeof getAuthenticatedUserRole === 'function') ? getAuthenticatedUserRole() : '';
+  const isPmSubmitToMaster = (activeRole === 'Project Manager' && currentWorklistView === 'project_payment');
 
   if (currentWorklistView === 'project_payment' && Array.isArray(worklistProjectPaymentItems)) {
-    const approvedRows = worklistProjectPaymentItems.filter(i => i.approved || i.selected);
+    const approvedRows = worklistProjectPaymentItems.filter(i => i.approved);
+    if (isPmSubmitToMaster && approvedRows.length === 0) {
+      showToast('Please approve at least one row before submitting.', 'warning');
+      return;
+    }
+
+    const targetStatus = isPmSubmitToMaster ? 'Submitted to Master' : 'Approved';
     const updatePromises = [];
     approvedRows.forEach(item => {
-      if (item.approved) {
-        const expId = item.expenseId || (item.id && item.id.startsWith('wpp-') ? item.id.replace('wpp-', '') : null);
-        if (expId && window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.saveProjectExpense === 'function') {
-          const parsedId = parseInt(expId, 10);
-          if (!isNaN(parsedId)) {
-            updatePromises.push(
-              window.NexusApi.commercial.saveProjectExpense({
-                expense_management_id: parsedId,
-                status: 'Approved'
-              })
-            );
+      const expId = item.expenseId || (item.id && item.id.startsWith('wpp-') ? item.id.replace('wpp-', '') : null);
+      if (expId && window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.saveProjectExpense === 'function') {
+        const parsedId = parseInt(expId, 10);
+        if (!isNaN(parsedId)) {
+          const apprBasicNum = parseFloat(String(item.amountApprBasic || item.amountBasic || item.amountApproved || '0').replace(/₹/g, '').replace(/,/g, '').trim()) || 0;
+          const payload = {
+            expense_management_id: parsedId,
+            status: targetStatus
+          };
+          if (isPmSubmitToMaster && apprBasicNum > 0) {
+            payload.approved_amount = apprBasicNum;
           }
+          updatePromises.push(window.NexusApi.commercial.saveProjectExpense(payload));
         }
       }
     });
+
+    if (remarks && Array.isArray(worklistProjectPaymentNotes)) {
+      worklistProjectPaymentNotes.unshift({
+        id: `note-${Date.now()}`,
+        date: new Date().toLocaleDateString('en-GB'),
+        name: activeRole || 'Project Manager',
+        remarks: remarks,
+        status: targetStatus
+      });
+    }
+
     if (updatePromises.length > 0) {
       try {
         await Promise.all(updatePromises);
-        if (typeof window.loadMasterPaymentDataFromApi === 'function') {
-          window.loadMasterPaymentDataFromApi(false);
-        }
       } catch (e) {
         console.error('Error persisting approved payment rows on submit:', e);
       }
+    }
+
+    if (isPmSubmitToMaster) {
+      const submittedIds = new Set(approvedRows.map(r => r.id));
+      worklistProjectPaymentItems = worklistProjectPaymentItems.filter(r => !submittedIds.has(r.id));
+      isProjectPaymentEditing = false;
+
+      if (typeof window.loadMasterPaymentDataFromApi === 'function') {
+        await window.loadMasterPaymentDataFromApi(false);
+      }
+
+      window.closeRemarksModal();
+      if (worklistProjectPaymentItems.length === 0) {
+        currentWorklistView = 'payment';
+        currentDataset = paymentData.map(item => ({ ...item }));
+        filteredDataset = [...currentDataset];
+        updateURL();
+        renderApp();
+      } else {
+        currentDataset = worklistProjectPaymentItems;
+        filteredDataset = [...worklistProjectPaymentItems];
+        renderWorklistToolbar();
+        applyFiltersAndRender();
+      }
+
+      if (typeof showSvgSuccessPopup === 'function') {
+        showSvgSuccessPopup('Approved payment submitted to Master Worklist!', 'Task Completed');
+      } else if (typeof showToast === 'function') {
+        showToast('Approved payment submitted to Master Worklist!');
+      }
+      return;
+    }
+
+    if (typeof window.loadMasterPaymentDataFromApi === 'function') {
+      window.loadMasterPaymentDataFromApi(false);
     }
   }
 

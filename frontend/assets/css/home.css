@@ -4529,6 +4529,33 @@ input[type="date"].date-picker-control {
   font-size: 0.88rem !important;
 }
 
+.worklist-table-full thead tr.project-payment-header-row2 th[colspan],
+.project-payment-header-row2 th[colspan] {
+  height: 36px !important;
+  border-bottom: none !important;
+  box-shadow: inset 0 -1.5px 0 #ffffff !important;
+}
+
+.worklist-table-full thead tr.project-payment-header-row3 th,
+.project-payment-header-row3 th {
+  position: sticky !important;
+  top: 75px !important;
+  z-index: 10 !important;
+  box-sizing: border-box !important;
+  background-color: #8c9399 !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  text-align: center !important;
+  vertical-align: middle !important;
+  border-top: none !important;
+  border-bottom: 1px solid #8e8e8e !important;
+  border-right: 1.5px solid #ffffff !important;
+  border-left: none !important;
+  box-shadow: none !important;
+  padding: 8px 10px !important;
+  font-size: 0.88rem !important;
+}
+
 .clickable-project-link {
   color: #2563eb !important;
   text-decoration: none !important;

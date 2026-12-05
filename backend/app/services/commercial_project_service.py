@@ -4223,7 +4223,102 @@ class CommercialProjectService:
 
         expenses = query.all()
 
+        # Build Master GST rate lookup by item code (with name/description fallback)
+        gst_by_code = {}
+        gst_by_name = {}
+        po_item_codes = {}
+        try:
+            from app.models.indus_gbpa import IndusCustomerGbpa
+            from app.models.expense import CompanyExpense
+            from app.models.product import CompanyProduct
 
+            for r in self.db.query(
+                IndusCustomerGbpa.item_code,
+                IndusCustomerGbpa.item_name,
+                IndusCustomerGbpa.item_description,
+                IndusCustomerGbpa.gst_rate,
+            ).all():
+                if r.gst_rate is None:
+                    continue
+                rate_val = float(r.gst_rate)
+                if r.item_code and str(r.item_code).strip():
+                    gst_by_code[str(r.item_code).strip().lower()] = rate_val
+                if r.item_name and str(r.item_name).strip():
+                    gst_by_name[str(r.item_name).strip().lower()] = rate_val
+                if r.item_description and str(r.item_description).strip():
+                    gst_by_name[str(r.item_description).strip().lower()] = rate_val
+
+            for r in self.db.query(
+                CompanyExpense.expense_code,
+                CompanyExpense.expense_name,
+                CompanyExpense.expense_description,
+                CompanyExpense.gst_rate,
+            ).all():
+                if r.gst_rate is None:
+                    continue
+                rate_val = float(r.gst_rate)
+                if r.expense_code and str(r.expense_code).strip():
+                    gst_by_code.setdefault(str(r.expense_code).strip().lower(), rate_val)
+                if r.expense_name and str(r.expense_name).strip():
+                    gst_by_name.setdefault(str(r.expense_name).strip().lower(), rate_val)
+                if r.expense_description and str(r.expense_description).strip():
+                    gst_by_name.setdefault(str(r.expense_description).strip().lower(), rate_val)
+
+            for r in self.db.query(
+                CompanyProduct.material_code,
+                CompanyProduct.product_name,
+                CompanyProduct.material_description,
+                CompanyProduct.gst_rate,
+            ).all():
+                if r.gst_rate is None:
+                    continue
+                rate_val = float(r.gst_rate)
+                if r.material_code and str(r.material_code).strip():
+                    gst_by_code.setdefault(str(r.material_code).strip().lower(), rate_val)
+                if r.product_name and str(r.product_name).strip():
+                    gst_by_name.setdefault(str(r.product_name).strip().lower(), rate_val)
+                if r.material_description and str(r.material_description).strip():
+                    gst_by_name.setdefault(str(r.material_description).strip().lower(), rate_val)
+
+            po_nos = list({str(e.po_no).strip() for e in expenses if e.po_no and str(e.po_no).strip()})
+            if po_nos:
+                for pr in self.db.query(
+                    TelecomIndusPo.po_no,
+                    TelecomIndusPo.item_code,
+                    TelecomIndusPo.item_description,
+                ).filter(TelecomIndusPo.po_no.in_(po_nos)).all():
+                    pno = str(pr.po_no or "").strip()
+                    icode = str(pr.item_code or "").strip().lower()
+                    idesc = str(pr.item_description or "").strip().lower()
+                    if pno and icode:
+                        po_item_codes.setdefault(pno, []).append((icode, idesc))
+        except Exception:
+            pass
+
+        def _resolve_gst_rate(exp_obj) -> float:
+            is_gst_on = bool(exp_obj.gst or exp_obj.gst_expense)
+            if not is_gst_on:
+                return 0.0
+            candidates = [
+                str(getattr(exp_obj, "expense_name", "") or "").strip().lower(),
+                str(getattr(exp_obj, "expense_description", "") or "").strip().lower(),
+            ]
+            for c in candidates:
+                if c and c in gst_by_code:
+                    return gst_by_code[c]
+            # Check PO line item_code linked to this expense
+            pno = str(getattr(exp_obj, "po_no", "") or "").strip()
+            if pno and pno in po_item_codes:
+                for icode, idesc in po_item_codes[pno]:
+                    if icode in gst_by_code and (not idesc or any(c and (c in idesc or idesc in c) for c in candidates)):
+                        return gst_by_code[icode]
+                for icode, _ in po_item_codes[pno]:
+                    if icode in gst_by_code:
+                        return gst_by_code[icode]
+            for c in candidates:
+                if c and c in gst_by_name:
+                    return gst_by_name[c]
+            return 18.0
 
         results = []
 
@@ -4240,6 +4335,8 @@ class CommercialProjectService:
             exp_qty = float(exp.qty) if exp.qty is not None else 1.0
 
             exp_rate = float(exp.rate) if exp.rate is not None else (appr_amt / exp_qty if exp_qty else appr_amt)
+
+            resolved_gst_rate = _resolve_gst_rate(exp)
 
 
 
@@ -4303,7 +4400,9 @@ class CommercialProjectService:
 
                 "supplyVendorName": exp.supply_vendor_name or "",
 
-                "gst": bool(exp.gst) if exp.gst is not None else False,
+                "gst": bool(exp.gst or exp.gst_expense),
+
+                "gstRate": resolved_gst_rate,
 
                 "gstNumber": exp.gst_number or "",
 

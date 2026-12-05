@@ -18,11 +18,13 @@
     const chkSelectAll = document.getElementById('chkFilterSelectAll');
   
     if (!dropdown) return;
+    delete dropdown.dataset.filterContext;
   
     if (searchInput) searchInput.value = '';
   
-    const uniqueValues = Array.from(new Set(currentDataset.map(r => String(r[colKey] !== undefined ? r[colKey] : ''))))
+    const uniqueValues = Array.from(new Set(currentDataset.map(r => (r[colKey] !== undefined && r[colKey] !== null) ? String(r[colKey]) : '')))
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    window._excelFilterRawValues = uniqueValues;
   
     const activeSet = activeColumnFilters[colKey];
   
@@ -32,14 +34,14 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
 
-    chkList.innerHTML = uniqueValues.map(val => {
+    chkList.innerHTML = uniqueValues.map((val, idx) => {
       const isChecked = activeSet ? activeSet.has(val) : true;
       const displayLabel = val === '' ? '(Blanks)' : val;
       const safeVal = escAttr(val);
       const safeLabel = escAttr(displayLabel);
       return `
-        <label class="excel-checkbox-item excel-filter-dynamic-item" data-val="${safeVal}">
-          <input type="checkbox" value="${safeVal}" ${isChecked ? 'checked' : ''}>
+        <label class="excel-checkbox-item excel-filter-dynamic-item" data-val="${safeVal}" data-raw-idx="${idx}">
+          <input type="checkbox" value="${safeVal}" data-raw-idx="${idx}" ${isChecked ? 'checked' : ''}>
           <span class="chk-label">${safeLabel}</span>
         </label>
       `;
@@ -853,11 +855,19 @@
 
         if (!currentFilterColumn) return;
   
+        const readChkVal = (chk) => {
+          if (chk.dataset && chk.dataset.rawIdx !== undefined && Array.isArray(window._excelFilterRawValues)) {
+            const raw = window._excelFilterRawValues[Number(chk.dataset.rawIdx)];
+            if (raw !== undefined) return raw;
+          }
+          return chk.value;
+        };
+
         const checkedItems = Array.from(document.querySelectorAll('.excel-filter-dynamic-item input[type="checkbox"]:checked'))
-          .map(chk => chk.value);
+          .map(readChkVal);
   
         const allItems = Array.from(document.querySelectorAll('.excel-filter-dynamic-item input[type="checkbox"]'))
-          .map(chk => chk.value);
+          .map(readChkVal);
   
         if (checkedItems.length === allItems.length) {
           delete activeColumnFilters[currentFilterColumn];

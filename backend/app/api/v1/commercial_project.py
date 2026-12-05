@@ -709,6 +709,16 @@ def add_project_po_item(
             detail="po_no and item_name are required."
         )
 
+    # Resolve site_id from existing PO rows if frontend omitted it so PO No tab always shows the row
+    if not site_id:
+        existing_site_row = (
+            project_db.query(TelecomIndusPo.site_id)
+            .filter(TelecomIndusPo.po_no == po_no, TelecomIndusPo.site_id.isnot(None))
+            .first()
+        )
+        if existing_site_row and existing_site_row[0]:
+            site_id = str(existing_site_row[0]).strip()
+
     # Resolve canonical GBPA item metadata (item_code, uom, rate, hsn_sac)
     gbpa_row = None
     if item_code:
@@ -727,7 +737,7 @@ def add_project_po_item(
     resolved_hsn = (gbpa_row.hsn_sac or "HSN") if gbpa_row else "HSN"
     resolved_hsn_code = (gbpa_row.hsn_sac_code or "") if gbpa_row else ""
 
-    # 1. Upsert into telecom_indus_po with po_qty = 0
+    # 1. Upsert into telecom_indus_po with po_qty = 0 and Master rate
     po_q = project_db.query(TelecomIndusPo).filter(
         TelecomIndusPo.po_no == po_no,
         func.lower(func.trim(TelecomIndusPo.item_code)) == resolved_code.lower()
@@ -750,7 +760,7 @@ def add_project_po_item(
             item_description=resolved_desc,
             uom=resolved_uom,
             po_qty=Decimal("0"),
-            po_rate=None,
+            po_rate=resolved_rate,
             po_amount=None,
             gst_amount=None,
             po_total_amount=None,
@@ -763,6 +773,9 @@ def add_project_po_item(
         project_db.flush()
         existing_po_line = new_po_line
         po_line_created = True
+    elif existing_po_line.po_rate is None and resolved_rate:
+        existing_po_line.po_rate = resolved_rate
+        project_db.flush()
 
     # 2. Insert into respective module table in Project DB
     module_record_id = None

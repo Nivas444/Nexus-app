@@ -3386,7 +3386,7 @@
             <div class="form-row-group">
               <label class="form-label" for="inpProdExpenseHead">Expense Head</label>
               <div class="form-input-wrap">
-                <select class="form-select-control" id="inpProdExpenseHead">
+                <select class="form-select-control" id="inpProdExpenseHead" onchange="handleGbpaExpenseHeadChange(this.value)">
                   <option value="">Select Expense Head</option>
                 </select>
               </div>
@@ -3396,7 +3396,7 @@
             <div class="form-row-group">
               <label class="form-label" for="inpProdExpenseCategory">Expense Category</label>
               <div class="form-input-wrap">
-                <select class="form-select-control" id="inpProdExpenseCategory">
+                <select class="form-select-control" id="inpProdExpenseCategory" onchange="handleGbpaExpenseCategoryChange(this.value)">
                   <option value="">Select Expense Category</option>
                 </select>
               </div>
@@ -3428,7 +3428,7 @@
               <label class="form-label">Status</label>
               <div class="form-input-wrap slider-wrap">
                 <label class="toggle-slide-switch">
-                  <input type="checkbox" id="inpProdExpenseStatusToggle">
+                  <input type="checkbox" id="inpProdExpenseStatusToggle" checked>
                   <span class="toggle-slide-slider"></span>
                 </label>
               </div>
@@ -3469,7 +3469,7 @@
             <div class="form-row-group">
               <label class="form-label" for="inpProdInfraCategory">Infra Category</label>
               <div class="form-input-wrap">
-                <select class="form-select-control" id="inpProdInfraCategory">
+                <select class="form-select-control" id="inpProdInfraCategory" onchange="handleGbpaInfraCategoryChange(this.value)">
                   <option value="">Select Infra Category</option>
                 </select>
               </div>
@@ -17167,6 +17167,12 @@
         Add Expenses
       </div>
       <div style="margin-left: auto; display: flex; align-items: center; gap: 14px;">
+        <style>@keyframes wmPdfSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }</style>
+        <button type="button" id="btnUploadWmExpensePdf" title="Upload PDF" onclick="document.getElementById('inpWmExpensePdfFile').click()"
+          style="display: none; background: transparent; border: none; cursor: pointer; padding: 4px; align-items: center; justify-content: center; transition: transform 0.15s ease;">
+          <img id="imgWmExpensePdfIcon" src="icons/PDF Upload.svg" alt="Upload PDF" width="28" height="28" style="display: block;">
+          <span id="spinWmExpensePdfLoading" style="display: none; width: 22px; height: 22px; border: 3px solid #cbd5e1; border-top-color: #0454e4; border-radius: 50%; animation: wmPdfSpin 0.75s linear infinite;"></span>
+        </button>
         <button type="button" id="btnWmSaveExpenseEntry" title="Save Expense" onclick="saveWmPaymentExpenseEntry()"
           style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.15s ease;">
           <img src="icons/Save.svg" alt="Save" width="28" height="28">
@@ -17233,16 +17239,16 @@
           </div>
         </div>
 
-        <!-- 5. Attach Documents -->
+        <!-- 5. Attach Documents (Centered Toggle; enabling shows PDF upload icon next to Save icon) -->
         <div class="pm-field-row" id="rowWmExpenseAttachDoc" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
           <label style="min-width: 170px; font-weight: 600; color: #334155; font-size: 0.95rem; flex-shrink: 0; text-align: left;">Attach Documents</label>
           <div style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;">
             <input type="file" id="inpWmExpensePdfFile" accept=".pdf,application/pdf" style="display: none;" onchange="handleWmExpensePdfFile(this)">
-            <button type="button" id="btnUploadWmExpensePdf" onclick="document.getElementById('inpWmExpensePdfFile').click()"
-              style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center; justify-content: center;" title="Upload PDF">
-              <img src="icons/PDF Upload.svg" alt="Upload PDF" style="width: 30px; height: 30px; display: block;">
-            </button>
-            <span id="lblWmExpensePdfName" style="font-size: 0.8rem; color: #64748b; margin-top: 2px;"></span>
+            <label class="toggle-slide-switch" style="margin: 0 auto;">
+              <input type="checkbox" id="chkWmExpenseAttachDocToggle" onchange="toggleWmExpenseAttachDoc(this.checked)">
+              <span class="toggle-slide-slider"></span>
+            </label>
+            <span id="lblWmExpensePdfName" style="font-size: 0.8rem; color: #64748b; margin-top: 4px;"></span>
           </div>
         </div>
       </div>
@@ -17763,12 +17769,12 @@
     </div>
   </div>
 
-  <script src="assets/js/api.js?v=20261204_04"></script>
+  <script src="assets/js/api.js?v=20261205_03"></script>
   <script src="assets/js/module-loader.js?v=20261130_01"></script>
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
-  <script src="assets/js/components/excel-filters.js?v=20261204_08"></script>
-  <script src="assets/js/home.js?v=20261205_01"></script>
+  <script src="assets/js/components/excel-filters.js?v=20261205_03"></script>
+  <script src="assets/js/home.js?v=20261205_05"></script>
 </body>
 
 </html>

@@ -6029,10 +6029,184 @@ function generateStnDualPieChartsSvg(ageingCategories, ageingTotal, imapCategori
   `;
 }
 
+function getPmAgeingDashboardData(pageName) {
+  const statusKey = String(pageName || currentWorklistView || '').trim().toUpperCase();
+  let list = [];
+  if (typeof filteredDataset !== 'undefined' && Array.isArray(filteredDataset) && filteredDataset.length > 0 && ['YTS', 'WIP', 'HOLD', 'NR'].includes(String(currentWorklistView || '').trim().toUpperCase())) {
+    list = filteredDataset;
+  } else if (typeof currentDataset !== 'undefined' && Array.isArray(currentDataset) && currentDataset.length > 0 && ['YTS', 'WIP', 'HOLD', 'NR'].includes(String(currentWorklistView || '').trim().toUpperCase())) {
+    list = currentDataset;
+  } else if (typeof pmStatusDataStore !== 'undefined' && Array.isArray(pmStatusDataStore)) {
+    list = pmStatusDataStore.filter(r => String(r.status || r.projectStatus || '').trim().toUpperCase() === statusKey);
+  }
+
+  let c0_30 = 0;
+  let c31_60 = 0;
+  let c61_90 = 0;
+  let cOver90 = 0;
+  const nowMs = Date.now();
+
+  list.forEach(r => {
+    let days = NaN;
+    if (r.ageing !== undefined && r.ageing !== null && String(r.ageing).trim() !== '') {
+      if (typeof r.ageing === 'number') {
+        days = r.ageing;
+      } else {
+        const cleaned = String(r.ageing).replace(/[^0-9.-]+/g, '').trim();
+        days = parseFloat(cleaned);
+      }
+    }
+    if (isNaN(days) && r.created_at) {
+      const dt = new Date(r.created_at);
+      if (!isNaN(dt.getTime())) {
+        days = Math.max(0, Math.floor((nowMs - dt.getTime()) / (1000 * 60 * 60 * 24)));
+      }
+    }
+    if (isNaN(days)) days = 0;
+
+    if (days <= 30) {
+      c0_30++;
+    } else if (days <= 60) {
+      c31_60++;
+    } else if (days <= 90) {
+      c61_90++;
+    } else {
+      cOver90++;
+    }
+  });
+
+  // Exact platform dashboard colors: Green (#008744), Blue (#0057e7), Orange (#ffa700), Red (#ef4444)
+  const categories = [
+    { label: '0-30 Days', color: '#008744', count: c0_30 },
+    { label: '31-60 Days', color: '#0057e7', count: c31_60 },
+    { label: '61-90 Days', color: '#ffa700', count: c61_90 },
+    { label: '>90 Days', color: '#ef4444', count: cOver90 }
+  ];
+  const totalCount = c0_30 + c31_60 + c61_90 + cOver90;
+  return { categories, totalCount };
+}
+
+function generatePmAgeingPieChartSvg(categories, totalCount, pageName) {
+  const width = 720;
+  const height = 420;
+  const cx = 475;
+  const cy = 215;
+  const R = 152;
+  const r = 72;
+  const rMid = (R + r) / 2;
+
+  const slicePaths = [];
+  const textElements = [];
+  const legendElements = [];
+
+  // Legend positioned on the LEFT, vertically centered relative to the pie chart
+  const legendX = 36;
+  const itemH = 58;
+  const totalLegH = categories.length * itemH;
+  const startLegY = cy - totalLegH / 2 + 8;
+
+  categories.forEach((it, idx) => {
+    const legY = startLegY + idx * itemH;
+    const pct = totalCount > 0 ? (it.count / totalCount) * 100 : 0;
+    const safeLabel = String(it.label).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    legendElements.push(`
+      <g class="chart-legend-item" style="cursor: default;">
+        <rect x="${legendX}" y="${legY + 2}" width="15" height="15" rx="3" fill="${it.color}" />
+        <text x="${legendX + 24}" y="${legY + 14}" font-size="14" font-weight="700" fill="#1e293b">${safeLabel}</text>
+        <text x="${legendX + 24}" y="${legY + 34}" font-size="13" font-weight="600" fill="#334155">${it.count} <tspan font-weight="500" fill="#64748b">(${pct.toFixed(1)}%)</tspan></text>
+      </g>
+    `);
+  });
+
+  if (totalCount <= 0) {
+    slicePaths.push(`<circle cx="${cx}" cy="${cy}" r="${rMid}" fill="none" stroke="#e2e8f0" stroke-width="${R - r}" />`);
+  } else {
+    const nonZero = categories.filter(c => c.count > 0);
+    if (nonZero.length === 1) {
+      const it = nonZero[0];
+      const pathD = `M ${cx} ${cy - R} A ${R} ${R} 0 1 0 ${cx} ${cy + R} A ${R} ${R} 0 1 0 ${cx} ${cy - R} M ${cx} ${cy - r} A ${r} ${r} 0 1 1 ${cx} ${cy + r} A ${r} ${r} 0 1 1 ${cx} ${cy - r} Z`;
+      slicePaths.push(`
+        <path d="${pathD}" fill="${it.color}" stroke="none" style="cursor: pointer; transition: opacity 0.2s;" onmouseover="this.style.opacity='0.88'" onmouseout="this.style.opacity='1'">
+          <title>${it.label}: ${it.count} (100%)</title>
+        </path>
+      `);
+      textElements.push(`
+        <text x="${cx}" y="${cy - rMid + 4}" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="700" style="text-shadow: 0 1px 3px rgba(0,0,0,0.55); pointer-events: none;">100%</text>
+      `);
+    } else {
+      let startAngle = -Math.PI / 2;
+      nonZero.forEach((it) => {
+        const sliceAngle = (it.count / totalCount) * 2 * Math.PI;
+        const endAngle = startAngle + sliceAngle;
+        const pct = (it.count / totalCount) * 100;
+
+        const x1_out = cx + R * Math.cos(startAngle);
+        const y1_out = cy + R * Math.sin(startAngle);
+        const x2_out = cx + R * Math.cos(endAngle);
+        const y2_out = cy + R * Math.sin(endAngle);
+        const x1_in = cx + r * Math.cos(startAngle);
+        const y1_in = cy + r * Math.sin(startAngle);
+        const x2_in = cx + r * Math.cos(endAngle);
+        const y2_in = cy + r * Math.sin(endAngle);
+
+        const largeArc = sliceAngle > Math.PI ? 1 : 0;
+        const pathD = `M ${x1_out.toFixed(2)} ${y1_out.toFixed(2)} A ${R} ${R} 0 ${largeArc} 1 ${x2_out.toFixed(2)} ${y2_out.toFixed(2)} L ${x2_in.toFixed(2)} ${y2_in.toFixed(2)} A ${r} ${r} 0 ${largeArc} 0 ${x1_in.toFixed(2)} ${y1_in.toFixed(2)} Z`;
+
+        slicePaths.push(`
+          <path d="${pathD}" fill="${it.color}" stroke="#ffffff" stroke-width="1.5" style="cursor: pointer; transition: opacity 0.2s;" onmouseover="this.style.opacity='0.88'" onmouseout="this.style.opacity='1'">
+            <title>${it.label}: ${it.count} (${pct.toFixed(1)}%)</title>
+          </path>
+        `);
+
+        if (pct >= 6.0) {
+          const midAngle = startAngle + sliceAngle / 2;
+          const tx = cx + rMid * Math.cos(midAngle);
+          const ty = cy + rMid * Math.sin(midAngle);
+          textElements.push(`
+            <text x="${tx.toFixed(1)}" y="${(ty + 4).toFixed(1)}" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700" style="text-shadow: 0 1px 3px rgba(0,0,0,0.55); pointer-events: none;">${pct.toFixed(1)}%</text>
+          `);
+        }
+
+        startAngle = endAngle;
+      });
+    }
+  }
+
+  const centerCircle = `
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="#ffffff" stroke="none" />
+    <text x="${cx}" y="${cy - 8}" text-anchor="middle" font-size="11" font-weight="600" fill="#64748b" letter-spacing="0.5">TOTAL SITES</text>
+    <text x="${cx}" y="${cy + 16}" text-anchor="middle" font-size="18" font-weight="800" fill="#0057e7">${totalCount}</text>
+  `;
+
+  return `
+    <svg id="svgCommercialDashboardChart" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; display: block; max-width: 100%; background: #ffffff;">
+      <text x="${cx}" y="34" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a" letter-spacing="0.3">Ageing Summary</text>
+      ${legendElements.join('')}
+      ${slicePaths.join('')}
+      ${centerCircle}
+      ${textElements.join('')}
+    </svg>
+  `;
+}
+
 function renderCommercialDashboardChart(pageName) {
   const pName = pageName || window._currentCommercialDashboardPage || 'Commercial';
   const wrapEl = document.getElementById('commercialDashboardSvgWrap');
   const panel = document.getElementById('commercialDashboardModal');
+
+  const pNorm = String(pName).trim().toUpperCase();
+  const isPmAgeingView = ['YTS', 'WIP', 'HOLD', 'NR'].includes(pNorm);
+  if (isPmAgeingView) {
+    if (panel) {
+      panel.style.width = '760px';
+      panel.style.maxWidth = '96vw';
+    }
+    const { categories, totalCount } = getPmAgeingDashboardData(pNorm);
+    if (wrapEl) {
+      wrapEl.innerHTML = generatePmAgeingPieChartSvg(categories, totalCount, pNorm);
+    }
+    return;
+  }
 
   const isStnOrSrn = String(pName).toLowerCase().includes('stn') || String(pName).toLowerCase().includes('srn');
 
@@ -17497,7 +17671,7 @@ window.renderPoCapexTable = function() {
     const fontWeight = isAdded ? 'font-weight: 600;' : '';
     const lineNoDisplay = isAdded ? '' : (item.lineNo || '');
     const qtyDisplay = isAdded ? '0' : (typeof item.qty === 'number' ? item.qty.toFixed(2) : item.qty);
-    const rateDisplay = isAdded ? '' : ((typeof formatIndianCurrency === 'function') ? formatIndianCurrency(item.rate) : Number(item.rate).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+    const rateDisplay = (typeof formatIndianCurrency === 'function') ? formatIndianCurrency(item.rate || 0) : Number(item.rate || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const amtDisplay = isAdded ? '' : ((typeof formatIndianCurrency === 'function') ? formatIndianCurrency(item.amount) : Number(item.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
     return `
     <tr style="border-bottom: 1px solid #e2e8f0;">
@@ -17605,7 +17779,7 @@ window.openPoCapexModal = async function(titleText) {
       const res = await NexusApi.commercial.jms.getPoDetails(poNo, siteId);
       if (res && Array.isArray(res.lineItems) && res.lineItems.length > 0) {
         poCapexItemsData = res.lineItems.map(item => {
-          const isAdded = Boolean(item.isAddedItem) || (!item.lineNo && Number(item.poQty) === 0 && Number(item.rate) === 0 && Number(item.amount) === 0);
+          const isAdded = Boolean(item.isAddedItem) || (!item.lineNo && Number(item.poQty) === 0 && Number(item.amount) === 0);
           const rVal = parseFloat(item.rate) || 0;
           const qVal = (item.poQty !== undefined && item.poQty !== null) ? parseFloat(item.poQty) : (parseFloat(item.qty) || 1);
           const amtVal = rVal * qVal;
@@ -17615,7 +17789,7 @@ window.openPoCapexModal = async function(titleText) {
             description: item.itemName || item.itemDescription || '',
             uom: item.uom || 'Nos',
             qty: isAdded ? 0 : qVal,
-            rate: isAdded ? null : rVal,
+            rate: rVal,
             amount: isAdded ? null : amtVal,
             gst: 0,
             total: isAdded ? 0 : amtVal,
@@ -17952,6 +18126,17 @@ window.submitPmMaterialsCompletion = function() {
       }
     }
     window.syncPmApprovedMaterialsToMin(modalRow, itemsToSync);
+
+    // Remove submitted rows from the Materials modal table so they no longer appear there
+    const movedIds = new Set(itemsToSync.map(it => String(it.id)));
+    const remaining = items.filter(it => !movedIds.has(String(it.id)));
+    window.currentPmMaterialItems = remaining;
+    if (typeof pmMaterialsDetailStore !== 'undefined' && pmMaterialsDetailStore && modalRow.id !== undefined) {
+      pmMaterialsDetailStore[modalRow.id] = remaining;
+    }
+    if (typeof renderPmMaterialDetailTable === 'function') {
+      renderPmMaterialDetailTable();
+    }
   }
 
   closePmMaterialsDetailModal();
@@ -21201,7 +21386,7 @@ window.renderPoExpenseSavedTable = function() {
   }).join('');
 };
 
-window.syncProjectExpensesToMaster = async function(rows, categoryLabel) {
+window.syncProjectExpensesToMaster = async function(rows, categoryLabel, beneficiaryInfo = null) {
   const list = Array.isArray(rows) ? rows : [];
   if (list.length === 0) return { synced: 0, skipped: 0 };
 
@@ -21209,6 +21394,20 @@ window.syncProjectExpensesToMaster = async function(rows, categoryLabel) {
   const projPoTypeRaw = (activeProject && (activeProject.poType || activeProject.po_type || activeProject.type)) || '';
   const expenseHead = String(projPoTypeRaw).trim().toLowerCase() === 'capex' ? 'Capex' : 'Opex';
   const catName = String(categoryLabel || 'Operational Expenses').trim();
+
+  // Build beneficiary details string if provided
+  let benSummary = '';
+  let benRaiser = '';
+  if (beneficiaryInfo && typeof beneficiaryInfo === 'object') {
+    const parts = [];
+    if (beneficiaryInfo.beneficiaryType) parts.push(`Beneficiary: ${beneficiaryInfo.beneficiaryType}`);
+    if (beneficiaryInfo.transferType) parts.push(`Transfer: ${beneficiaryInfo.transferType}`);
+    if (beneficiaryInfo.accountName) parts.push(`Account: ${beneficiaryInfo.accountName}`);
+    if (beneficiaryInfo.accountNumber) parts.push(`A/C No: ${beneficiaryInfo.accountNumber}`);
+    if (beneficiaryInfo.ifscCode) parts.push(`IFSC: ${beneficiaryInfo.ifscCode}`);
+    benSummary = parts.join(' | ');
+    benRaiser = beneficiaryInfo.accountName || beneficiaryInfo.beneficiaryType || '';
+  }
 
   let synced = 0;
   let skipped = 0;
@@ -21218,12 +21417,15 @@ window.syncProjectExpensesToMaster = async function(rows, categoryLabel) {
     const gstVal = (row.gstRate !== undefined && row.gstRate !== null && row.gstRate !== '')
       ? Number(row.gstRate)
       : (typeof window._getMasterExpenseGstPercent === 'function' ? window._getMasterExpenseGstPercent(rawDesc) : 18);
+    const baseSub = String(row.remarks || rawDesc).trim();
+    const fullDesc = benSummary ? `${baseSub} (${benSummary})` : baseSub;
     const payload = {
       expense_name: rawDesc,
       expense_category: catName,
-      expense_sub_category: String(row.remarks || rawDesc).trim(),
-      expense_description: String(row.remarks || rawDesc).trim(),
+      expense_sub_category: fullDesc,
+      expense_description: fullDesc,
       expense_head: expenseHead,
+      raiser: benRaiser || undefined,
       uom: String(row.uom || 'Nos').trim(),
       gst_rate: isNaN(gstVal) ? 18 : gstVal,
       depreciation: false,
@@ -21256,33 +21458,94 @@ window.syncProjectExpensesToMaster = async function(rows, categoryLabel) {
   return { synced, skipped };
 };
 
-window.submitPoExpenseModal = async function() {
+window._pmExpenseBeneficiaryContext = null;
+
+window.openPmExpenseBeneficiaryModal = function(context) {
+  window._pmExpenseBeneficiaryContext = context;
+
+  const expModal = document.getElementById('wmPaymentExpensesModal');
+  if (expModal && context.source === 'wm_expense') {
+    expModal.classList.add('card-dimmed-blurred');
+  }
+  const poModal = document.getElementById('poExpenseItemsModal');
+  if (poModal && context.source === 'po_expense') {
+    poModal.classList.add('card-dimmed-blurred');
+  }
+
+  const expBackdrop = document.getElementById('wmPaymentExpensesBackdrop');
+  if (expBackdrop) expBackdrop.style.display = 'block';
+
+  const modal = document.getElementById('wmGrnTransportPaymentModal');
+  if (modal) {
+    const titleBadge = modal.querySelector('.side-form-title-badge');
+    if (titleBadge) titleBadge.textContent = 'Select Beneficiary';
+    const submitBtn = document.getElementById('btnWmTransportPaymentSubmit');
+    if (submitBtn) submitBtn.title = 'Submit Beneficiary & Move to Master Expense';
+  }
+
+  const optOtherEmp = document.getElementById('optWmBeneficiaryOtherEmployee');
+  if (optOtherEmp) {
+    optOtherEmp.value = 'Other Employee';
+    optOtherEmp.textContent = 'Other Employee';
+  }
+
+  const selBeneficiary = document.getElementById('selWmBeneficiaryType');
+  if (selBeneficiary) selBeneficiary.value = 'Self';
+  const selTransfer = document.getElementById('selWmTransferType');
+  if (selTransfer) selTransfer.value = 'NET Banking';
+
+  const showIds = ['rowWmPaymentBeneficiaryType', 'rowWmPaymentTransferType'];
+  const hideIds = ['rowWmPaymentFuelCard', 'rowWmPaymentFastag', 'rowWmPaymentWhatsappNo', 'rowWmPaymentAdvancePayment', 'rowWmPaymentFreightCharges'];
+  showIds.forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'flex'; });
+  hideIds.forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
+
+  if (typeof handleWmBeneficiaryTypeChange === 'function') {
+    handleWmBeneficiaryTypeChange('Self');
+  }
+
+  if (modal) {
+    modal.classList.remove('card-dimmed-blurred');
+    modal.style.display = 'block';
+    modal.style.position = 'fixed';
+    modal.style.top = '50%';
+    modal.style.left = '50%';
+    modal.style.transform = 'translate(-50%, -50%)';
+    modal.style.margin = '0';
+    modal.style.zIndex = '100002';
+    modal.style.animation = 'none';
+  }
+  const overlay = document.getElementById('sideFormOverlay');
+  if (overlay) overlay.style.display = 'flex';
+};
+
+window.submitPoExpenseModal = function() {
   const poItems = (typeof wmExpensesDataStore !== 'undefined' && Array.isArray(wmExpensesDataStore))
     ? wmExpensesDataStore.filter(r => {
         const c = (typeof normalizeExpenseCategory === 'function') ? normalizeExpenseCategory(r.category) : (r.category || '');
-        return c === 'PO Expenses';
+        return String(c).toLowerCase().includes('po expense');
       })
     : [];
   const rowsToSync = poItems.length > 0
     ? poItems
     : (Array.isArray(window.poExpenseSavedItems) ? window.poExpenseSavedItems : []);
 
-  if (rowsToSync.length > 0 && typeof window.syncProjectExpensesToMaster === 'function') {
-    await window.syncProjectExpensesToMaster(rowsToSync, 'PO Expenses');
+  if (rowsToSync.length === 0) {
+    showToast('Please add at least one PO Expense row before submitting.');
+    return;
   }
 
-  if (typeof showSvgSuccessPopup === 'function') {
-    showSvgSuccessPopup('PO Expense submitted and moved to Master Expense!', 'Task Completed', () => {
-      closePoExpenseItemsModal();
-    });
-  } else {
-    showToast('PO Expense submitted and moved to Master Expense!');
-    closePoExpenseItemsModal();
-  }
+  window.openPmExpenseBeneficiaryModal({
+    source: 'po_expense',
+    category: 'PO Expenses',
+    rows: [...rowsToSync]
+  });
 };
 
 window.openAddItemNameModalFromPoExpense = async function() {
   window._addItemNameOpenedFromPoExpense = true;
+  const expBackdrop = document.getElementById('wmPaymentExpensesBackdrop');
+  if (expBackdrop) expBackdrop.style.display = 'none';
+
   const poModal = document.getElementById('poExpenseItemsModal');
   if (poModal) {
     poModal.style.display = 'block';
@@ -21290,20 +21553,22 @@ window.openAddItemNameModalFromPoExpense = async function() {
     poModal.style.setProperty('filter', 'blur(8px) brightness(0.5)', 'important');
     poModal.style.setProperty('pointer-events', 'none', 'important');
   }
-  const expBackdrop = document.getElementById('wmPaymentExpensesBackdrop');
-  if (expBackdrop) expBackdrop.style.display = 'block';
 
   if (typeof window.openAddItemNameModal === 'function') {
     await window.openAddItemNameModal();
   }
   const addModal = document.getElementById('pmAddItemNameModal');
   if (addModal) {
+    addModal.classList.remove('card-dimmed-blurred');
     addModal.style.setProperty('position', 'fixed', 'important');
     addModal.style.setProperty('top', '50%', 'important');
     addModal.style.setProperty('left', '50%', 'important');
     addModal.style.setProperty('transform', 'translate(-50%, -50%)', 'important');
-    addModal.style.setProperty('z-index', '100001', 'important');
+    addModal.style.setProperty('z-index', '1050', 'important');
     addModal.style.setProperty('margin', '0', 'important');
+    addModal.style.setProperty('filter', 'none', 'important');
+    addModal.style.setProperty('opacity', '1', 'important');
+    addModal.style.setProperty('pointer-events', 'auto', 'important');
   }
 };
 
@@ -23683,6 +23948,12 @@ function renderProjectsTableHead() {
   if (currentProjectsView === 'project_infra') {
     thead.innerHTML = `
       <tr class="master-view-header projects-view-header">
+        <th style="width: 14ch; min-width: 14ch; max-width: 14ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
+          <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: center; gap: 6px;">
+            <span>Document Type</span>
+            <button type="button" class="filter-funnel-btn ${activeColumnFilters['docType'] ? 'has-active-filter' : ''}" data-filter-col="docType" title="Filter Document Type">&#9660;</button>
+          </div>
+        </th>
         <th style="width: 30ch; min-width: 30ch; max-width: 30ch; text-align: left !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding-left: 12px;">
           <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: flex-start; gap: 6px;">
             <span>Category</span>
@@ -23693,12 +23964,6 @@ function renderProjectsTableHead() {
           <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: flex-start; gap: 6px;">
             <span>Infra Description</span>
             <button type="button" class="filter-funnel-btn ${activeColumnFilters['infraDescription'] ? 'has-active-filter' : ''}" data-filter-col="infraDescription" title="Filter Infra Description">&#9660;</button>
-          </div>
-        </th>
-        <th style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
-          <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: center; gap: 6px;">
-            <span>Doc Type</span>
-            <button type="button" class="filter-funnel-btn ${activeColumnFilters['docType'] ? 'has-active-filter' : ''}" data-filter-col="docType" title="Filter Doc Type">&#9660;</button>
           </div>
         </th>
         <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
@@ -28833,6 +29098,25 @@ window.handleWmMinTransportTypeChange = function(type) {
 
   const rowWhatsapp = document.getElementById('rowWmMinWhatsappNo');
   if (rowWhatsapp) rowWhatsapp.style.display = isRental ? 'flex' : 'none';
+
+  const rowAmount = document.getElementById('rowWmMinAmount');
+  if (rowAmount) rowAmount.style.display = isRental ? 'flex' : 'none';
+
+  const rowAdvToggle = document.getElementById('rowWmMinAdvanceToggle');
+  if (rowAdvToggle) rowAdvToggle.style.display = isRental ? 'flex' : 'none';
+
+  const tglAdv = document.getElementById('tglWmMinAdvancePayment');
+  const rowAdvInput = document.getElementById('rowWmMinAdvancePaymentInput');
+  if (!isRental) {
+    const inpAmt = document.getElementById('inpWmMinAmount');
+    if (inpAmt) inpAmt.value = '';
+    if (tglAdv) tglAdv.checked = false;
+    if (rowAdvInput) rowAdvInput.style.display = 'none';
+    const inpAdv = document.getElementById('inpWmMinAdvancePayment');
+    if (inpAdv) inpAdv.value = '';
+  } else if (rowAdvInput) {
+    rowAdvInput.style.display = (tglAdv && tglAdv.checked) ? 'flex' : 'none';
+  }
 };
 
 window.saveWmTransportDetails = function() {
@@ -29229,43 +29513,46 @@ window.populateExpenseDescriptionOptions = async function(category, selectElemen
     ];
     selectElement.innerHTML = operationalOptions.map(opt => `<option value="${opt}">${opt}</option>`).join('');
   } else if (cat.includes('po expense') || cat.includes('po_expense')) {
-    // Populate Expense Description options from GBPA Expense page for the clicked Item Name/Code where Status is Active
+    // Clear immediately so static/operational options (e.g. Equipment Rental) never flash while loading
+    selectElement.innerHTML = `<option value="">Loading...</option>`;
+    // Populate Expense Description options from GBPA Expense page for the clicked Item Name/Code
+    const normStr = (s) => String(s || '')
+      .replace(/''/g, '"')
+      .replace(/[\u201C\u201D]/g, '"')
+      .replace(/[\u2018\u2019]/g, "'")
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+
     const targetItemRaw = String(window.selectedPoExpenseItemName || '').trim();
-    const targetItem = targetItemRaw.toLowerCase();
-    const targetItemCode = (window._poExpenseItemCodeByName && targetItem) ? (window._poExpenseItemCodeByName[targetItem] || '') : '';
+    const targetItemNorm = normStr(targetItemRaw);
+    const targetItemCode = (window._poExpenseItemCodeByName && targetItemRaw)
+      ? (window._poExpenseItemCodeByName[targetItemRaw.toLowerCase()] || window._poExpenseItemCodeByName[targetItemNorm] || '')
+      : '';
+    const targetCodeLow = String(targetItemCode || '').trim().toLowerCase();
+
     let gbpaExpenses = [];
     if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaExpenses && typeof NexusApi.indusGbpaExpenses.getAll === 'function') {
       try {
-        const activeProj = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
-        const activeCust = (activeProj && (activeProj.customerName || activeProj.customer)) || '';
-        const baseParams = { status: 'Active', page: 1, page_size: 500 };
-        if (targetItemRaw) baseParams.item_name = targetItemRaw;
-        if (targetItemCode) baseParams.item_code = targetItemCode;
-        if (activeCust) {
-          const respCust = await NexusApi.indusGbpaExpenses.getAll({ ...baseParams, customer_name: activeCust });
-          gbpaExpenses = (respCust && Array.isArray(respCust.items)) ? respCust.items : [];
-        }
-        if (gbpaExpenses.length === 0) {
-          const respAll = await NexusApi.indusGbpaExpenses.getAll(baseParams);
-          gbpaExpenses = (respAll && Array.isArray(respAll.items)) ? respAll.items : [];
-        }
+        const respAll = await NexusApi.indusGbpaExpenses.getAll({ page: 1, page_size: 500 });
+        gbpaExpenses = (respAll && Array.isArray(respAll.items)) ? respAll.items : (Array.isArray(respAll) ? respAll : []);
       } catch (e) {
         console.warn('Failed to load GBPA expenses for PO Expense description dropdown:', e);
       }
     }
 
     const isActiveStatus = (st) => !String(st || 'Active').trim().toLowerCase().includes('in');
-    const targetCodeLow = targetItemCode.toLowerCase();
-    const matched = gbpaExpenses.filter(e => {
-      if (!isActiveStatus(e.status)) return false;
-      if (!targetItem && !targetCodeLow) return true;
-      const eName = String(e.item_name || e.itemName || '').trim().toLowerCase();
-      const eCode = String(e.item_code || e.itemCode || '').trim().toLowerCase();
-      return (targetItem && eName === targetItem) || (targetCodeLow && eCode === targetCodeLow);
+    const matchedAll = gbpaExpenses.filter(e => {
+      if (!targetItemNorm && !targetCodeLow) return true;
+      const eNameNorm = normStr(e.item_name || e.itemName || '');
+      const eCodeLow = String(e.item_code || e.itemCode || '').trim().toLowerCase();
+      return (targetCodeLow && eCodeLow && eCodeLow === targetCodeLow) || (targetItemNorm && eNameNorm === targetItemNorm);
     });
+    const matchedActive = matchedAll.filter(e => isActiveStatus(e.status));
+    const finalMatched = matchedActive.length > 0 ? matchedActive : matchedAll;
 
     const uniqueDescs = Array.from(new Set(
-      matched.map(e => String(e.expense_description || e.expenseDescription || '').trim()).filter(Boolean)
+      finalMatched.map(e => String(e.expense_description || e.expenseDescription || '').trim()).filter(Boolean)
     ));
 
     if (uniqueDescs.length > 0) {
@@ -29274,7 +29561,7 @@ window.populateExpenseDescriptionOptions = async function(category, selectElemen
         return `<option value="${safe}">${safe}</option>`;
       }).join('');
     } else {
-      selectElement.innerHTML = `<option value="">No active expense descriptions found for this item</option>`;
+      selectElement.innerHTML = `<option value="">No expense descriptions found for this item</option>`;
     }
   } else {
     const defaultOptions = [
@@ -29344,6 +29631,12 @@ window.openWmPaymentAddExpensesModal = async function(itemName, customTitle) {
     : (itemName || 'Operational Expenses');
   window.currentActiveExpenseCategory = normalizedCat;
 
+  // Prevent flashing static Operational options (e.g. Equipment Rental) when opening PO Expense
+  const preDescEl = document.getElementById('selWmExpenseDescription');
+  if (preDescEl && normalizedCat.toLowerCase().includes('po expense')) {
+    preDescEl.innerHTML = `<option value="">Loading...</option>`;
+  }
+
   // Reset top form inputs for fresh entry into this category
   window.editingWmExpenseId = null;
   if (document.getElementById('inpWmExpenseQty')) document.getElementById('inpWmExpenseQty').value = '';
@@ -29352,7 +29645,12 @@ window.openWmPaymentAddExpensesModal = async function(itemName, customTitle) {
   if (document.getElementById('inpWmExpenseRemarks')) document.getElementById('inpWmExpenseRemarks').value = '';
   if (document.getElementById('lblWmExpensePdfName')) document.getElementById('lblWmExpensePdfName').textContent = '';
   if (document.getElementById('inpWmExpensePdfFile')) document.getElementById('inpWmExpensePdfFile').value = '';
+  const attachToggle = document.getElementById('chkWmExpenseAttachDocToggle');
+  if (attachToggle) attachToggle.checked = false;
+  if (typeof window.toggleWmExpenseAttachDoc === 'function') window.toggleWmExpenseAttachDoc(false);
   window.selectedWmExpensePdfName = '';
+  window.selectedWmExpensePdfData = null;
+  window._wmExpensePdfUploading = false;
 
   const isServiceVendorPayment = normalizedCat === 'Service Vendor Payment';
   const rowDesc = document.getElementById('rowWmExpenseDescription');
@@ -29428,6 +29726,13 @@ window.editWmExpenseRecord = function(id) {
   if (row.pdf && document.getElementById('lblWmExpensePdfName')) {
     document.getElementById('lblWmExpensePdfName').textContent = row.pdf;
     window.selectedWmExpensePdfName = row.pdf;
+    const attachToggle = document.getElementById('chkWmExpenseAttachDocToggle');
+    if (attachToggle) attachToggle.checked = true;
+    if (typeof window.toggleWmExpenseAttachDoc === 'function') window.toggleWmExpenseAttachDoc(true);
+  } else {
+    const attachToggle = document.getElementById('chkWmExpenseAttachDocToggle');
+    if (attachToggle) attachToggle.checked = false;
+    if (typeof window.toggleWmExpenseAttachDoc === 'function') window.toggleWmExpenseAttachDoc(false);
   }
   showToast('Loaded ' + row.description + ' for editing');
 };
@@ -29482,18 +29787,79 @@ window.closeWmPaymentExpensesModal = function() {
   }
 };
 
-window.handleWmExpensePdfFile = function(input) {
-  if (input && input.files && input.files[0]) {
-    const file = input.files[0];
-    window.selectedWmExpensePdfName = file.name;
-    const lbl = document.getElementById('lblWmExpensePdfName');
-    if (lbl) {
-      lbl.textContent = file.name;
-      lbl.style.color = '#0454e4';
-      lbl.style.fontWeight = '500';
-    }
-    showToast('PDF selected: ' + file.name);
+window.toggleWmExpenseAttachDoc = function(isEnabled) {
+  const btnPdf = document.getElementById('btnUploadWmExpensePdf');
+  const imgPdf = document.getElementById('imgWmExpensePdfIcon');
+  const spinPdf = document.getElementById('spinWmExpensePdfLoading');
+  const btnSave = document.getElementById('btnWmSaveExpenseEntry');
+  if (btnPdf) {
+    btnPdf.style.display = isEnabled ? 'inline-flex' : 'none';
   }
+  if (!isEnabled) {
+    if (imgPdf) imgPdf.style.display = 'block';
+    if (spinPdf) spinPdf.style.display = 'none';
+    if (btnSave) {
+      btnSave.disabled = false;
+      btnSave.style.opacity = '1';
+      btnSave.style.pointerEvents = 'auto';
+    }
+    window._wmExpensePdfUploading = false;
+    window.selectedWmExpensePdfName = '';
+    window.selectedWmExpensePdfData = null;
+    const inp = document.getElementById('inpWmExpensePdfFile');
+    if (inp) inp.value = '';
+    const lbl = document.getElementById('lblWmExpensePdfName');
+    if (lbl) lbl.textContent = '';
+  }
+};
+
+window.handleWmExpensePdfFile = function(input) {
+  if (!(input && input.files && input.files[0])) return;
+  const file = input.files[0];
+  const imgPdf = document.getElementById('imgWmExpensePdfIcon');
+  const spinPdf = document.getElementById('spinWmExpensePdfLoading');
+  const btnSave = document.getElementById('btnWmSaveExpenseEntry');
+  const lbl = document.getElementById('lblWmExpensePdfName');
+
+  // Show loading spinner in PDF icon and pause Save until uploaded
+  window._wmExpensePdfUploading = true;
+  if (imgPdf) imgPdf.style.display = 'none';
+  if (spinPdf) spinPdf.style.display = 'inline-block';
+  if (btnSave) {
+    btnSave.disabled = true;
+    btnSave.style.opacity = '0.45';
+    btnSave.style.pointerEvents = 'none';
+  }
+  if (lbl) {
+    lbl.textContent = `Uploading ${file.name}...`;
+    lbl.style.color = '#64748b';
+    lbl.style.fontWeight = '400';
+  }
+
+  const reader = new FileReader();
+  const finishUpload = (dataUrl) => {
+    setTimeout(() => {
+      window._wmExpensePdfUploading = false;
+      window.selectedWmExpensePdfName = file.name;
+      window.selectedWmExpensePdfData = dataUrl || null;
+      if (spinPdf) spinPdf.style.display = 'none';
+      if (imgPdf) imgPdf.style.display = 'block';
+      if (btnSave) {
+        btnSave.disabled = false;
+        btnSave.style.opacity = '1';
+        btnSave.style.pointerEvents = 'auto';
+      }
+      if (lbl) {
+        lbl.textContent = file.name;
+        lbl.style.color = '#0454e4';
+        lbl.style.fontWeight = '500';
+      }
+      showToast('PDF uploaded: ' + file.name + '. Click Save to save expense.');
+    }, 350);
+  };
+  reader.onload = () => finishUpload(reader.result);
+  reader.onerror = () => finishUpload(null);
+  reader.readAsDataURL(file);
 };
 
 window.renderWmExpensesTable = function() {
@@ -29767,28 +30133,41 @@ window.saveWmPaymentExpenseEntry = function() {
   const fileInp = document.getElementById('inpWmExpensePdfFile');
   if (fileLbl) fileLbl.textContent = '';
   if (fileInp) fileInp.value = '';
+  const attachToggleReset = document.getElementById('chkWmExpenseAttachDocToggle');
+  if (attachToggleReset) attachToggleReset.checked = false;
+  if (typeof window.toggleWmExpenseAttachDoc === 'function') window.toggleWmExpenseAttachDoc(false);
   window.selectedWmExpensePdfName = '';
+  window.selectedWmExpensePdfData = null;
 
   if (window._wmExpenseOpenedFromPoExpense) {
     closeWmPaymentExpensesModal();
   }
 };
 
-window.submitWmPaymentExpensesModal = async function() {
+window.submitWmPaymentExpensesModal = function() {
   const activeCategory = (typeof normalizeExpenseCategory === 'function')
     ? normalizeExpenseCategory(window.currentActiveExpenseCategory || 'Operational Expenses')
     : (window.currentActiveExpenseCategory || 'Operational Expenses');
 
-  if (typeof wmExpensesDataStore !== 'undefined' && Array.isArray(wmExpensesDataStore) && typeof window.syncProjectExpensesToMaster === 'function') {
-    const catRows = wmExpensesDataStore.filter(r => {
-      const rCat = (typeof normalizeExpenseCategory === 'function')
-        ? normalizeExpenseCategory(r.category || 'Operational Expenses')
-        : (r.category || 'Operational Expenses');
-      return rCat === activeCategory;
-    });
-    if (catRows.length > 0) {
-      await window.syncProjectExpensesToMaster(catRows, activeCategory);
+  if (window.pmExpenseSourceModalOpen) {
+    const catRows = (typeof wmExpensesDataStore !== 'undefined' && Array.isArray(wmExpensesDataStore))
+      ? wmExpensesDataStore.filter(r => {
+          const rCat = (typeof normalizeExpenseCategory === 'function')
+            ? normalizeExpenseCategory(r.category || 'Operational Expenses')
+            : (r.category || 'Operational Expenses');
+          return rCat === activeCategory;
+        })
+      : [];
+    if (catRows.length === 0) {
+      showToast(`Please add at least one row in ${activeCategory} before submitting.`);
+      return;
     }
+    window.openPmExpenseBeneficiaryModal({
+      source: 'wm_expense',
+      category: activeCategory,
+      rows: [...catRows]
+    });
+    return;
   }
 
   const modal = document.getElementById('wmPaymentExpensesModal');
@@ -29796,56 +30175,6 @@ window.submitWmPaymentExpensesModal = async function() {
 
   const expBackdrop = document.getElementById('wmPaymentExpensesBackdrop');
   if (expBackdrop) expBackdrop.style.display = 'none';
-
-  if (window.pmExpenseSourceModalOpen) {
-    window.pmExpenseSourceModalOpen = false;
-    window.editingWmExpenseId = null;
-    if (typeof renderExpenseDetailsInlineTable === 'function') {
-      renderExpenseDetailsInlineTable();
-    }
-    showToast('Expense details submitted and moved to Master Expense!');
-    const parentModal = document.getElementById('pmExpenseDetailsModal');
-    if (parentModal) {
-      parentModal.style.display = 'block';
-      parentModal.classList.remove('card-dimmed-blurred');
-      parentModal.style.removeProperty('filter');
-      parentModal.style.removeProperty('pointer-events');
-    }
-    const tableModal = document.getElementById('pmAddExpenseTableModal');
-    if (tableModal) {
-      tableModal.classList.remove('card-dimmed-blurred');
-      tableModal.style.removeProperty('filter');
-      tableModal.style.removeProperty('pointer-events');
-    }
-    const cardsRow = document.querySelector('.side-form-cards-row');
-    if (cardsRow) {
-      cardsRow.classList.remove('has-dimmed-card');
-    }
-    const overlay = document.getElementById('sideFormOverlay');
-    if (overlay) overlay.style.display = 'flex';
-
-    if (typeof currentProjectsView !== 'undefined' && currentProjectsView === 'project_expenses') {
-      const activeProject = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
-      let poNo = activeProject ? (activeProject.poNo || activeProject.po_no || activeProject.poNumber) : null;
-      let siteId = activeProject ? (activeProject.siteId || activeProject.site_id) : null;
-      try {
-        if (!poNo) poNo = sessionStorage.getItem('nexus_project_po_no');
-        if (!siteId) siteId = sessionStorage.getItem('nexus_project_site_id');
-      } catch(e) {}
-      if (window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.getProjectExpenses === 'function') {
-        window.NexusApi.commercial.getProjectExpenses(poNo, siteId).then(res => {
-          if (res && res.data) {
-            window.pmCurrentProjectExpenses = res.data;
-            currentDataset = [...res.data];
-            window._needsRefreshPmExpenses = false;
-            if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
-            if (typeof renderProjectsToolbar === 'function') renderProjectsToolbar();
-          }
-        });
-      }
-    }
-    return;
-  }
 
   // Then only transport payment tab should appear
   openWmGrnTransportPaymentModal();
@@ -30032,7 +30361,35 @@ window.openWmGrnTransportPaymentModal = function() {
 
 function closeWmGrnTransportPaymentModal() {
   const modal = document.getElementById('wmGrnTransportPaymentModal');
-  if (modal) modal.style.display = 'none';
+  if (modal) {
+    modal.style.display = 'none';
+    const titleBadge = modal.querySelector('.side-form-title-badge');
+    if (titleBadge) titleBadge.textContent = 'Transport Payment';
+    const submitBtn = document.getElementById('btnWmTransportPaymentSubmit');
+    if (submitBtn) submitBtn.title = 'Submit Transport Payment';
+  }
+  if (window._pmExpenseBeneficiaryContext) {
+    const src = window._pmExpenseBeneficiaryContext.source;
+    window._pmExpenseBeneficiaryContext = null;
+    if (src === 'po_expense') {
+      const expBackdrop = document.getElementById('wmPaymentExpensesBackdrop');
+      if (expBackdrop) expBackdrop.style.display = 'none';
+      const poModal = document.getElementById('poExpenseItemsModal');
+      if (poModal) {
+        poModal.classList.remove('card-dimmed-blurred');
+        poModal.style.removeProperty('filter');
+        poModal.style.removeProperty('pointer-events');
+        poModal.style.display = 'block';
+      }
+    } else if (src === 'wm_expense') {
+      const expModal = document.getElementById('wmPaymentExpensesModal');
+      if (expModal) {
+        expModal.classList.remove('card-dimmed-blurred');
+        expModal.style.display = 'block';
+      }
+    }
+    return;
+  }
   const prevModal = document.getElementById('wmGrnSupplierModal');
   if (prevModal) prevModal.classList.remove('card-dimmed-blurred');
   const minModal = document.getElementById('wmMinSiteModal');
@@ -30189,7 +30546,141 @@ function handleWmBeneficiaryTypeChange(type) {
 }
 window.handleWmBeneficiaryTypeChange = handleWmBeneficiaryTypeChange;
 
-window.submitWmTransportPayment = function() {
+window.submitWmTransportPayment = async function() {
+  if (window._pmExpenseBeneficiaryContext) {
+    const ctx = window._pmExpenseBeneficiaryContext;
+    const benType = document.getElementById('selWmBeneficiaryType')?.value || 'Self';
+    const transferType = document.getElementById('selWmTransferType')?.value || 'NET Banking';
+    let accountName = '';
+    let accountNumber = '';
+    let ifscCode = '';
+    if (benType === 'Other Employee' || benType === 'Transport Vendor') {
+      accountName = document.getElementById('selWmPaymentAccountName')?.value || '';
+    } else if (benType === 'New Account') {
+      accountName = (document.getElementById('inpWmPaymentNewAccountName')?.value || '').trim();
+      accountNumber = (document.getElementById('inpWmPaymentAccountNumber')?.value || '').trim();
+      ifscCode = (document.getElementById('inpWmPaymentIfscCode')?.value || '').trim();
+      if (!accountName || !accountNumber || !ifscCode) {
+        showToast('Please enter Account Name, Account Number, and IFSC Code.');
+        return;
+      }
+    }
+
+    const beneficiaryInfo = {
+      beneficiaryType: benType,
+      transferType: transferType,
+      accountName: accountName,
+      accountNumber: accountNumber,
+      ifscCode: ifscCode
+    };
+
+    if (typeof window.syncProjectExpensesToMaster === 'function') {
+      await window.syncProjectExpensesToMaster(ctx.rows, ctx.category, beneficiaryInfo);
+    }
+
+    // Remove the moved rows from the source tab's table store
+    const movedIds = new Set((ctx.rows || []).map(r => String(r.id)));
+    if (typeof wmExpensesDataStore !== 'undefined' && Array.isArray(wmExpensesDataStore)) {
+      for (let i = wmExpensesDataStore.length - 1; i >= 0; i--) {
+        const r = wmExpensesDataStore[i];
+        const rCat = (typeof normalizeExpenseCategory === 'function')
+          ? normalizeExpenseCategory(r.category || 'Operational Expenses')
+          : (r.category || 'Operational Expenses');
+        const matchesCat = ctx.source === 'po_expense'
+          ? String(rCat).toLowerCase().includes('po expense')
+          : rCat === ctx.category;
+        if (movedIds.has(String(r.id)) || matchesCat) {
+          wmExpensesDataStore.splice(i, 1);
+        }
+      }
+    }
+    if (ctx.source === 'po_expense') {
+      window.poExpenseSavedItems = [];
+      if (typeof window.renderPoExpenseSavedTable === 'function') {
+        window.renderPoExpenseSavedTable();
+      }
+    } else {
+      if (typeof window.renderWmExpensesTable === 'function') {
+        window.renderWmExpensesTable();
+      }
+      if (typeof renderExpenseDetailsInlineTable === 'function') {
+        renderExpenseDetailsInlineTable();
+      }
+    }
+
+    // Clear beneficiary modal state & close cleanly
+    window._pmExpenseBeneficiaryContext = null;
+    const benModal = document.getElementById('wmGrnTransportPaymentModal');
+    if (benModal) {
+      benModal.style.display = 'none';
+      const titleBadge = benModal.querySelector('.side-form-title-badge');
+      if (titleBadge) titleBadge.textContent = 'Transport Payment';
+      const submitBtn = document.getElementById('btnWmTransportPaymentSubmit');
+      if (submitBtn) submitBtn.title = 'Submit Transport Payment';
+    }
+    const expBackdrop = document.getElementById('wmPaymentExpensesBackdrop');
+    if (expBackdrop) expBackdrop.style.display = 'none';
+
+    if (ctx.source === 'po_expense') {
+      const poModal = document.getElementById('poExpenseItemsModal');
+      if (poModal) {
+        poModal.classList.remove('card-dimmed-blurred');
+        poModal.style.removeProperty('filter');
+        poModal.style.removeProperty('pointer-events');
+      }
+      showToast('PO Expense submitted with beneficiary details and moved to Master Expense!');
+      if (typeof closePoExpenseItemsModal === 'function') closePoExpenseItemsModal();
+    } else {
+      const expModal = document.getElementById('wmPaymentExpensesModal');
+      if (expModal) {
+        expModal.classList.remove('card-dimmed-blurred');
+        expModal.style.display = 'none';
+      }
+      window.pmExpenseSourceModalOpen = false;
+      window.editingWmExpenseId = null;
+      const parentModal = document.getElementById('pmExpenseDetailsModal');
+      if (parentModal) {
+        parentModal.style.display = 'block';
+        parentModal.classList.remove('card-dimmed-blurred');
+        parentModal.style.removeProperty('filter');
+        parentModal.style.removeProperty('pointer-events');
+      }
+      const tableModal = document.getElementById('pmAddExpenseTableModal');
+      if (tableModal) {
+        tableModal.classList.remove('card-dimmed-blurred');
+        tableModal.style.removeProperty('filter');
+        tableModal.style.removeProperty('pointer-events');
+      }
+      const cardsRow = document.querySelector('.side-form-cards-row');
+      if (cardsRow) cardsRow.classList.remove('has-dimmed-card');
+      const overlay = document.getElementById('sideFormOverlay');
+      if (overlay) overlay.style.display = 'flex';
+      showToast(`${ctx.category} submitted with beneficiary details and moved to Master Expense!`);
+    }
+
+    if (typeof currentProjectsView !== 'undefined' && currentProjectsView === 'project_expenses') {
+      const activeProject = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
+      let poNo = activeProject ? (activeProject.poNo || activeProject.po_no || activeProject.poNumber) : null;
+      let siteId = activeProject ? (activeProject.siteId || activeProject.site_id) : null;
+      try {
+        if (!poNo) poNo = sessionStorage.getItem('nexus_project_po_no');
+        if (!siteId) siteId = sessionStorage.getItem('nexus_project_site_id');
+      } catch(e) {}
+      if (window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.getProjectExpenses === 'function') {
+        window.NexusApi.commercial.getProjectExpenses(poNo, siteId).then(res => {
+          if (res && res.data) {
+            window.pmCurrentProjectExpenses = res.data;
+            currentDataset = [...res.data];
+            window._needsRefreshPmExpenses = false;
+            if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+            if (typeof renderProjectsToolbar === 'function') renderProjectsToolbar();
+          }
+        });
+      }
+    }
+    return;
+  }
+
   if (['mtn', 'stn', 'srn'].includes(currentWorklistView) || (typeof activeWmTransferView !== 'undefined' && activeWmTransferView)) {
     const rowId = (typeof activeWmTransferRowId !== 'undefined') ? activeWmTransferRowId : null;
     const storeMap = {
@@ -39976,8 +40467,12 @@ window.submitPmAddInfraSearch = async function() {
 
   const activeProj = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
   const ids = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
-  const activePoNo = ids.poNo || (activeProj && (activeProj.poNo || activeProj.po_no)) || '';
-  const activeSiteId = ids.siteId || (activeProj && (activeProj.siteId || activeProj.site_id)) || '';
+  let activePoNo = ids.poNo || (activeProj && (activeProj.poNo || activeProj.po_no)) || '';
+  let activeSiteId = ids.siteId || (activeProj && (activeProj.siteId || activeProj.site_id)) || '';
+  try {
+    if (!activePoNo) activePoNo = sessionStorage.getItem('nexus_project_po_no') || '';
+    if (!activeSiteId) activeSiteId = sessionStorage.getItem('nexus_project_site_id') || '';
+  } catch (e) {}
   const activeCust = (activeProj && (activeProj.customerName || activeProj.customer)) || 'Indus Tower Ltd';
   const matchedOtherInf = (Array.isArray(window._pmInfraAddSearchGbpaCache) ? window._pmInfraAddSearchGbpaCache : [])
     .find(it => String(it.item_name || it.itemName || '').trim().toLowerCase() === selected.toLowerCase());
@@ -40967,7 +41462,10 @@ function renderWorklistToolbar() {
           <button type="button" class="toolbar-icon-btn btn-man-action" id="btnPmWorklistMembers" data-tooltip="Members Details" title="Members Details" aria-label="Members Details" style="cursor: pointer; display: ${hasSelected ? 'inline-flex' : 'none'}; align-items: center; justify-content: center; background: transparent; border: none; padding: 2px;" onclick="openPmMembersModal()">
             <img src="icons/man.svg" alt="Members" class="toolbar-icon-img" width="28" height="28" style="background: transparent; border: none;">
           </button>
-          <button type="button" class="toolbar-icon-btn btn-csv-action" id="btnPmWorklistCsvDownload" data-tooltip="Download CSV" aria-label="Download CSV" style="cursor: pointer;" onclick="exportPmWorklistToCsv()">
+          <button type="button" class="toolbar-icon-btn" id="btnPmWorklistDashboard" data-tooltip="Dashboard" title="Dashboard" aria-label="Dashboard" style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center;" onclick="event.stopPropagation(); openCommercialDashboard('${viewUpper}')">
+            <img src="icons/Dash board.svg" alt="Dashboard" class="toolbar-icon-img" width="28" height="28">
+          </button>
+          <button type="button" class="toolbar-icon-btn" id="btnPmWorklistCsvDownload" data-tooltip="Download CSV" title="Download Excel / CSV" aria-label="Download CSV" style="cursor: pointer;" onclick="event.stopPropagation(); exportPmWorklistToCsv()">
             <img src="icons/CSV download.svg" alt="Download CSV" class="toolbar-icon-img" width="28" height="28">
           </button>
           <button type="button" class="toolbar-icon-btn btn-doc-upload-action" id="btnPmWorklistBulkUpload" data-tooltip="Bulk Upload" aria-label="Bulk Upload" style="cursor: pointer;" onclick="openBulkUploadModal('${viewUpper}')">
@@ -44038,7 +44536,14 @@ function renderWorklistTableHead() {
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['projectId'] ? 'has-active-filter' : ''}" data-filter-col="projectId" title="Filter Project ID">&#9660;</button>
             </div>
           </th>
-          <!-- 5. Infra Category: 15ch, left content, center header, filterable -->
+          <!-- 5. Site Name: 25ch, left content, center header, filterable -->
+          <th style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Site Name</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['siteName'] ? 'has-active-filter' : ''}" data-filter-col="siteName" title="Filter Site Name">&#9660;</button>
+            </div>
+          </th>
+          <!-- 6. Infra Category: 15ch, left content, center header, filterable -->
           <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Infra Category</span>
@@ -47310,7 +47815,7 @@ function applyFiltersAndRender() {
       if (filteredDataset.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="${isStn ? 12 : 9}" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No ${isStn ? 'STN' : 'SRN'} records match the filter criteria.</td>
+            <td colspan="${isStn ? 12 : 10}" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No ${isStn ? 'STN' : 'SRN'} records match the filter criteria.</td>
           </tr>
         `;
         updateWorklistSubmitVisibility();
@@ -47347,12 +47852,10 @@ function applyFiltersAndRender() {
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight};">
               ${row.projectId || ''}
             </td>
-            ${isStn ? `
-            <!-- 5. Site Name: 25ch & left (STN only) -->
+            <!-- 5. Site Name: 25ch & left (STN and SRN) -->
             <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.siteName || '').replace(/"/g, '&quot;')}">
               ${row.siteName || ''}
             </td>
-            ` : ''}
             <!-- Infra Category: 15ch & left -->
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight};">
               ${row.infraCategory || ''}
@@ -49617,11 +50120,11 @@ function applyFiltersAndRender() {
           : '';
         return `
         <tr class="projects-data-row" data-row-id="${row.id}">
+          <td style="width: 14ch; min-width: 14ch; max-width: 14ch; text-align: center !important; padding: 10px 14px;">${row.docType || ''}</td>
           <td style="width: 30ch; min-width: 30ch; max-width: 30ch; text-align: left !important; padding: 10px 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${safeCat}">
             <a href="#" class="req-link td-link-blue" onclick="openPmInfraViewEditModal('${safeId}'); return false;" style="color: #0454e4; text-decoration: underline; text-underline-offset: 3px; font-weight: 600; cursor: pointer;">${safeCat}</a>
           </td>
           <td style="width: 35ch; min-width: 35ch; max-width: 35ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">${safeDesc}</td>
-          <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; padding: 10px 14px;">${row.docType || ''}</td>
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.boqNo || ''}</td>
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.boqDate || ''}</td>
           <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; padding: 10px 14px;">${row.qy || ''}</td>
@@ -60194,23 +60697,69 @@ async function populateGbpaMaterialDropdowns(selectedHead = '', selectedCat = ''
 }
 window.populateGbpaMaterialDropdowns = populateGbpaMaterialDropdowns;
 
+function handleGbpaExpenseCategoryChange(selectedCat, selectedDesc = '', selectedHead = '') {
+  const expenses = (typeof masterExpensesData !== 'undefined' && Array.isArray(masterExpensesData)) ? masterExpensesData : (window.masterExpensesData || []);
+  const normCat = String(selectedCat || '').trim().toLowerCase();
+  const headEl = document.getElementById('inpProdExpenseHead');
+  const normHead = String(selectedHead || (headEl ? headEl.value : '') || '').trim().toLowerCase();
+  const matching = normCat
+    ? expenses.filter(e => {
+        const eCat = String(e.expense_category || e.expenseCategory || '').trim().toLowerCase();
+        if (eCat !== normCat) return false;
+        if (normHead) {
+          const eHead = String(e.expense_head || e.expenseHead || '').trim().toLowerCase();
+          if (eHead && eHead !== normHead) return false;
+        }
+        return true;
+      })
+    : [];
+  const descs = matching.map(e => e.expense_name || e.expenseName || e.expense_description || e.expenseDescription);
+  _populateSelectUnique(document.getElementById('inpProdExpenseDescription'), descs, 'Select Expense Description', selectedDesc);
+}
+window.handleGbpaExpenseCategoryChange = handleGbpaExpenseCategoryChange;
+
+function handleGbpaExpenseHeadChange(selectedHead, selectedCat = '', selectedDesc = '') {
+  const expenses = (typeof masterExpensesData !== 'undefined' && Array.isArray(masterExpensesData)) ? masterExpensesData : (window.masterExpensesData || []);
+  const normHead = String(selectedHead || '').trim().toLowerCase();
+  const matching = normHead
+    ? expenses.filter(e => String(e.expense_head || e.expenseHead || '').trim().toLowerCase() === normHead)
+    : [];
+  const cats = matching.map(e => e.expense_category || e.expenseCategory);
+  const catEl = document.getElementById('inpProdExpenseCategory');
+  _populateSelectUnique(catEl, cats, 'Select Expense Category', selectedCat);
+  const effectiveCat = selectedCat || (catEl ? catEl.value : '');
+  handleGbpaExpenseCategoryChange(effectiveCat, selectedDesc, selectedHead);
+}
+window.handleGbpaExpenseHeadChange = handleGbpaExpenseHeadChange;
+
 async function populateGbpaExpenseDropdowns(selectedHead = '', selectedType = '', selectedDesc = '') {
   let expenses = (typeof masterExpensesData !== 'undefined' && Array.isArray(masterExpensesData)) ? masterExpensesData : (window.masterExpensesData || []);
   if ((!expenses || expenses.length === 0) && typeof NexusApi !== 'undefined' && NexusApi.expenses) {
     try {
       const resp = await NexusApi.expenses.getAll({ limit: 500 });
       expenses = Array.isArray(resp) ? resp : (resp?.items || []);
+      if (typeof masterExpensesData !== 'undefined') masterExpensesData = expenses;
       window.masterExpensesData = expenses;
     } catch (e) { console.warn('Failed to load master expenses for GBPA Expense dropdowns:', e); }
   }
   const heads = expenses.map(e => e.expense_head || e.expenseHead);
-  const types = expenses.map(e => e.expense_category || e.expenseCategory);
-  const descs = expenses.map(e => e.expense_name || e.expenseName || e.expense_description || e.expenseDescription);
-  _populateSelectUnique(document.getElementById('inpProdExpenseHead'), heads, 'Select Expense Head', selectedHead);
-  _populateSelectUnique(document.getElementById('inpProdExpenseCategory'), types, 'Select Expense Category', selectedType);
-  _populateSelectUnique(document.getElementById('inpProdExpenseDescription'), descs, 'Select Expense Description', selectedDesc);
+  const headEl = document.getElementById('inpProdExpenseHead');
+  _populateSelectUnique(headEl, heads, 'Select Expense Head', selectedHead);
+  const effectiveHead = selectedHead || (headEl ? headEl.value : '');
+  handleGbpaExpenseHeadChange(effectiveHead, selectedType, selectedDesc);
 }
 window.populateGbpaExpenseDropdowns = populateGbpaExpenseDropdowns;
+
+function handleGbpaInfraCategoryChange(selectedCat, selectedDesc = '') {
+  const infras = (typeof indusInfraData !== 'undefined' && Array.isArray(indusInfraData)) ? indusInfraData : (window.indusInfraData || []);
+  const normCat = String(selectedCat || '').trim().toLowerCase();
+  const matching = normCat
+    ? infras.filter(i => String(i.infra_category || i.infraCategory || '').trim().toLowerCase() === normCat)
+    : [];
+  const descs = matching.map(i => i.infra_description || i.infraDescription);
+  _populateSelectUnique(document.getElementById('inpProdInfraDescription'), descs, 'Select Infra Description', selectedDesc);
+}
+window.handleGbpaInfraCategoryChange = handleGbpaInfraCategoryChange;
 
 async function populateGbpaInfraDropdowns(selectedCat = '', selectedDesc = '') {
   let infras = (typeof indusInfraData !== 'undefined' && Array.isArray(indusInfraData)) ? indusInfraData : (window.indusInfraData || []);
@@ -60218,13 +60767,15 @@ async function populateGbpaInfraDropdowns(selectedCat = '', selectedDesc = '') {
     try {
       const resp = await NexusApi.indusInfra.getAll({ customer_name: 'Indus Tower Ltd', page: 1, page_size: 500 });
       infras = Array.isArray(resp) ? resp : (resp?.items || []);
+      if (typeof indusInfraData !== 'undefined') indusInfraData = infras;
       window.indusInfraData = infras;
     } catch (e) { console.warn('Failed to load Indus infra for GBPA Infra dropdowns:', e); }
   }
   const cats = infras.map(i => i.infra_category || i.infraCategory);
-  const descs = infras.map(i => i.infra_description || i.infraDescription);
-  _populateSelectUnique(document.getElementById('inpProdInfraCategory'), cats, 'Select Infra Category', selectedCat);
-  _populateSelectUnique(document.getElementById('inpProdInfraDescription'), descs, 'Select Infra Description', selectedDesc);
+  const catEl = document.getElementById('inpProdInfraCategory');
+  _populateSelectUnique(catEl, cats, 'Select Infra Category', selectedCat);
+  const effectiveCat = selectedCat || (catEl ? catEl.value : '');
+  handleGbpaInfraCategoryChange(effectiveCat, selectedDesc);
 }
 window.populateGbpaInfraDropdowns = populateGbpaInfraDropdowns;
 
@@ -60312,8 +60863,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (lblTitle) lblTitle.innerText = productName;
         await fetchIndusGbpa(true);
         if (typeof showSvgSuccessPopup === 'function') {
-          showSvgSuccessPopup('GBPA record updated successfully!', 'Task Completed');
+          showSvgSuccessPopup('GBPA record updated successfully!', 'Task Completed', () => {
+            if (typeof closeSideForm === 'function') closeSideForm();
+          });
         } else {
+          if (typeof closeSideForm === 'function') closeSideForm();
           showToast('GBPA record updated successfully!');
         }
       } catch (err) {

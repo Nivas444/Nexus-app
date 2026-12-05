@@ -58,8 +58,47 @@ class JmsService:
         line_items: List[JmsLineItem] = []
         total_jms_amount = Decimal("0.00")
 
+        # Pre-load Master GBPA rates by item_code for any Project Added items
+        master_rate_by_code = {}
+        if self.master_db is not None and po_lines:
+            added_codes = {
+                str(r.item_code or "").strip().lower()
+                for r in po_lines
+                if (
+                    str(r.po_amendment_type or "").strip().lower() == "project added"
+                    or ((r.line_number is None or str(r.line_number).strip() == "") and r.po_amount is None)
+                )
+                and r.item_code
+            }
+            if added_codes:
+                try:
+                    from app.models.indus_gbpa import IndusCustomerGbpa
+                    gbpa_rates = (
+                        self.master_db.query(IndusCustomerGbpa.item_code, IndusCustomerGbpa.rate)
+                        .filter(func.lower(func.trim(IndusCustomerGbpa.item_code)).in_(list(added_codes)))
+                        .all()
+                    )
+                    for gc, gr in gbpa_rates:
+                        if gc and gr is not None:
+                            key = str(gc).strip().lower()
+                            if key not in master_rate_by_code or float(gr) > 0:
+                                master_rate_by_code[key] = Decimal(str(gr))
+                except Exception:
+                    pass
+
         for r in po_lines:
-            po_rate = Decimal(str(r.po_rate or 0))
+            is_added_item = (
+                str(r.po_amendment_type or "").strip().lower() == "project added"
+                or (
+                    (r.line_number is None or str(r.line_number).strip() == "")
+                    and r.po_amount is None
+                )
+            )
+            code_key = str(r.item_code or "").strip().lower()
+            if is_added_item and code_key in master_rate_by_code:
+                po_rate = master_rate_by_code[code_key]
+            else:
+                po_rate = Decimal(str(r.po_rate or 0))
             po_qty = Decimal(str(r.po_qty or 0))
             
             # Default jms_qty to po_qty if not set
@@ -84,22 +123,13 @@ class JmsService:
 
             total_jms_amount += jms_amount
 
-            is_added_item = (
-                str(r.po_amendment_type or "").strip().lower() == "project added"
-                or (
-                    (r.line_number is None or str(r.line_number).strip() == "")
-                    and r.po_rate is None
-                    and r.po_amount is None
-                )
-            )
-
             line_items.append(JmsLineItem(
                 id=r.project_po_line_item_id,
                 lineNo="" if is_added_item else str(r.line_number or ""),
                 itemCode=r.item_code or "",
                 itemName=r.item_description or r.item_code or "",
                 uom=r.uom or "Nos",
-                rate=0.0 if is_added_item else float(po_rate),
+                rate=float(po_rate),
                 poQty=float(po_qty),
                 jmsQty=float(jms_qty),
                 amount=0.0 if is_added_item else float(jms_amount),

@@ -544,7 +544,28 @@
           redirectToLogin();
         }
       } else if (response.status === 403 && !isAuthEndpoint(urlStr)) {
-        if (typeof window.showToast === 'function') {
+        // Retry once if 403 was caused by a stale/missing CSRF cookie or expired in-memory Bearer token
+        let shouldRetryRefresh = !getAccessToken();
+        if (!shouldRetryRefresh) {
+          try {
+            const errTxt = (await response.clone().text()).toLowerCase();
+            if (errTxt.includes('csrf')) shouldRetryRefresh = true;
+          } catch (_) {}
+        }
+        if (shouldRetryRefresh) {
+          const refreshed = await tryRefreshSession();
+          if (refreshed) {
+            const retryHeaders = new Headers(headers);
+            const newToken = getAccessToken();
+            if (newToken) retryHeaders.set('Authorization', `Bearer ${newToken}`);
+            const newCsrf = getCookie('nexus_csrf_token');
+            if (newCsrf && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+              retryHeaders.set('X-CSRF-Token', newCsrf);
+            }
+            response = await _nativeFetch(input, { ...mergedInit, headers: retryHeaders });
+          }
+        }
+        if (response.status === 403 && typeof window.showToast === 'function') {
           window.showToast('Access forbidden: you do not have permission for this action.', 'error');
         }
       }

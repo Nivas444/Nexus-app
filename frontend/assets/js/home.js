@@ -54605,6 +54605,8 @@ function openSideForm() {
         if (nsToggle) nsToggle.checked = false;
         const stToggle = document.getElementById('inpGbpaStatusToggle');
         if (stToggle) stToggle.checked = true;
+        const infraToggle = document.getElementById('inpGbpaInfraToggle');
+        if (infraToggle) infraToggle.checked = false;
         const infraTypeSel = document.getElementById('inpGbpaInfraType');
         if (infraTypeSel) infraTypeSel.value = '';
         if (typeof window.toggleGbpaInfraTypeRow === 'function') window.toggleGbpaInfraTypeRow();
@@ -60081,7 +60083,8 @@ window.toggleGbpaInfraTypeRow = function() {
   const chk = document.getElementById('inpGbpaInfraToggle');
   const row = document.getElementById('rowGbpaInfraType');
   if (row) {
-    row.style.display = (chk && chk.checked) ? 'flex' : 'none';
+    const isOn = Boolean(chk && chk.checked);
+    row.style.setProperty('display', isOn ? 'flex' : 'none', 'important');
   }
 };
 

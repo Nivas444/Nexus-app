@@ -136,7 +136,7 @@ def _sanitize_payload(payload: Optional[Dict[str, Any]]) -> Optional[str]:
     return encoded
 
 
-@dataclass
+@dataclass(eq=False)
 class _Subscriber:
     queue: asyncio.Queue
     user_id: int

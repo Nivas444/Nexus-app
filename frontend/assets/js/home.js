@@ -6113,13 +6113,12 @@ function generatePmAgeingPieChartSvg(categories, totalCount, pageName) {
 
   categories.forEach((it, idx) => {
     const legY = startLegY + idx * itemH;
-    const pct = totalCount > 0 ? (it.count / totalCount) * 100 : 0;
     const safeLabel = String(it.label).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     legendElements.push(`
       <g class="chart-legend-item" style="cursor: default;">
         <rect x="${legendX}" y="${legY + 2}" width="15" height="15" rx="3" fill="${it.color}" />
         <text x="${legendX + 24}" y="${legY + 14}" font-size="14" font-weight="700" fill="#1e293b">${safeLabel}</text>
-        <text x="${legendX + 24}" y="${legY + 34}" font-size="13" font-weight="600" fill="#334155">${it.count} <tspan font-weight="500" fill="#64748b">(${pct.toFixed(1)}%)</tspan></text>
+        <text x="${legendX + 24}" y="${legY + 34}" font-size="13" font-weight="600" fill="#334155">${it.count}</text>
       </g>
     `);
   });

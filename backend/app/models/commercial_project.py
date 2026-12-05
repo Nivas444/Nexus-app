@@ -411,6 +411,7 @@ class ProjectAttendance(Base):
     in `Nexus_Project DB`.
     """
     __tablename__ = "attendance"
+    __table_args__ = {"schema": "nexus_project"}
 
     attendance_id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
     site_id = Column(String(100), nullable=True, index=True)

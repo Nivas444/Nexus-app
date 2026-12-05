@@ -48,6 +48,8 @@ async def realtime_event_stream(
         sub = realtime_broker.subscribe(current_user, modules=module_set)
         seen_ids: Set[int] = set()
         try:
+            # 2 KB padding comment forces upstream reverse proxies (Render / Vercel) to flush SSE immediately
+            yield ":" + (" " * 2048) + "\n\n"
             # Initial connected event with latest cursor
             latest_id = await asyncio.to_thread(realtime_broker.get_latest_event_id)
             hello = json.dumps({"status": "connected", "latest_id": latest_id})
@@ -93,6 +95,7 @@ async def realtime_event_stream(
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Content-Encoding": "identity",
             "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
         },

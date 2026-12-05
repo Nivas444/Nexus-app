@@ -9,6 +9,7 @@ class Sales(Base):
     Represents tax invoice and sales records.
     """
     __tablename__ = "sales"
+    __table_args__ = {"schema": "nexus_accounts"}
 
     sales_id = Column(BigInteger, primary_key=True, autoincrement=True)
     company_name = Column(String(255), nullable=True)
@@ -50,6 +51,7 @@ class ReceiptIndus(Base):
     Represents customer receipts and receivable details from the Invoice# workflow.
     """
     __tablename__ = "receipt_indus"
+    __table_args__ = {"schema": "nexus_accounts"}
 
     receipt_id = Column(BigInteger, primary_key=True, autoincrement=True)
     company_name = Column(String(255), nullable=True)

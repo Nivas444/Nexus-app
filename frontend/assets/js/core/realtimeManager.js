@@ -24,6 +24,7 @@
   let _shouldRun = false;
   let _abortController = null;
   let _reconnectTimer = null;
+  let _pollFallbackTimer = null;
   let _reconnectAttempts = 0;
   let _lastEventId = 0;
   let _disconnectedAt = 0;
@@ -215,7 +216,18 @@
       const reader = res.body.getReader();
       const decoder = new TextDecoder('utf-8');
       let buffer = '';
+      let receivedHandshake = false;
 
+      // Safety fallback: if an intermediate proxy buffers SSE > 6s without flushing `connected`,
+      // switch seamlessly to lightweight /realtime/events cursor polling so multi-user sync never stalls.
+      const handshakeTimer = setTimeout(() => {
+        if (!receivedHandshake && _shouldRun) {
+          try { if (_abortController) _abortController.abort(); } catch (_) {}
+          _startPollFallback();
+        }
+      }, 6000);
+
+      try {
       while (_shouldRun) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -236,9 +248,13 @@
             else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
           }
           if (dataLines.length > 0) {
+            if (evtType === 'connected') receivedHandshake = true;
             _handleIncomingEvent(evtType, dataLines.join('\n'), evtId);
           }
         }
+      }
+      } finally {
+        clearTimeout(handshakeTimer);
       }
     } catch (err) {
       if (err && err.name === 'AbortError') return;
@@ -251,8 +267,51 @@
     }
   }
 
+  function _startPollFallback() {
+    if (!_shouldRun || _pollFallbackTimer) return;
+    _connected = true;
+    const tick = async () => {
+      if (!_shouldRun) return;
+      try {
+        const base = _getApiBase();
+        const url = _lastEventId > 0
+          ? `${base}/realtime/events?since_id=${encodeURIComponent(_lastEventId)}`
+          : `${base}/realtime/events`;
+        const headers = { 'Accept': 'application/json' };
+        const token = _getAccessToken();
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        const res = await window.fetch(url, {
+          method: 'GET',
+          credentials: 'include',
+          headers,
+          skipLoader: true,
+          bypassCache: true
+        });
+        if (res.status === 401 || res.status === 403) {
+          disconnect();
+          return;
+        }
+        if (res.ok) {
+          const json = await res.json();
+          if (json && typeof json.latest_id === 'number' && json.latest_id > _lastEventId && (!json.events || json.events.length === 0)) {
+            _lastEventId = json.latest_id;
+          }
+          if (json && Array.isArray(json.events)) {
+            for (const ev of json.events) {
+              _handleIncomingEvent('mutation', JSON.stringify(ev), ev.id);
+            }
+          }
+        }
+      } catch (_) {}
+      if (_shouldRun) {
+        _pollFallbackTimer = setTimeout(tick, 3000);
+      }
+    };
+    _pollFallbackTimer = setTimeout(tick, 1000);
+  }
+
   function _scheduleReconnect() {
-    if (!_shouldRun) return;
+    if (!_shouldRun || _pollFallbackTimer) return;
     if (_reconnectTimer) clearTimeout(_reconnectTimer);
     const delay = Math.min(MAX_RECONNECT_MS, BASE_RECONNECT_MS * Math.pow(2, Math.min(_reconnectAttempts, 4)));
     _reconnectAttempts += 1;
@@ -275,6 +334,10 @@
     if (_reconnectTimer) {
       clearTimeout(_reconnectTimer);
       _reconnectTimer = null;
+    }
+    if (_pollFallbackTimer) {
+      clearTimeout(_pollFallbackTimer);
+      _pollFallbackTimer = null;
     }
     if (_liveRefreshTimer) {
       clearTimeout(_liveRefreshTimer);

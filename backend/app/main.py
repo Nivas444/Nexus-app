@@ -26,8 +26,20 @@ app = FastAPI(
     description="FastAPI Backend for Nexus ERP (Centralized JWT & RBAC Security)",
 )
 
-# GZip response compression for JSON/text payloads >= 500 bytes (70-90% smaller responses)
-app.add_middleware(GZipMiddleware, minimum_size=500)
+# Selective GZip compression: compress JSON/text >= 500 bytes, but NEVER buffer SSE streams
+class SelectiveGZipMiddleware:
+    def __init__(self, app, minimum_size: int = 500):
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http" and str(scope.get("path") or "").endswith("/realtime/stream"):
+            await self.app(scope, receive, send)
+            return
+        await self.gzip(scope, receive, send)
+
+
+app.add_middleware(SelectiveGZipMiddleware, minimum_size=500)
 
 # Strict CORS Middleware (explicit approved origins only; never wildcard with credentials)
 app.add_middleware(

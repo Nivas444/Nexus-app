@@ -4705,11 +4705,12 @@ select.project-notes-edit-input {
   box-shadow: 0 0 0 1px #000000 !important;
 }
 
-/* Permanent light green highlight for approved project payment rows */
+/* Permanent highlight using selected company theme color from Master -> View Company Name */
+.worklist-table-full tbody tr.row-approved-permanently,
+.worklist-table-full tbody tr.row-approved-permanently td,
 .worklist-table-full tbody tr.project-payment-row.row-approved-permanently,
 .worklist-table-full tbody tr.project-payment-row.row-approved-permanently td {
-  background-color: #dcfce7 !important;
-  /* Very light green permanent highlight */
+  background-color: var(--primary-green-light, #e0f2f1) !important;
 }
 
 /* Payment History BOQ Name cell content left alignment override */
@@ -5621,22 +5622,22 @@ body.standalone-mode .worklist-main-full {
    PROJECT MANAGER PROJECT DETAILS MODAL & CONTROLS
    ========================================================================== */
 .side-form-container:has(.pm-project-details-card) {
-  max-width: 1320px !important;
+  max-width: 1060px !important;
 }
 
 .pm-project-details-card {
-  width: 1260px !important;
-  max-width: 96vw !important;
+  width: 1020px !important;
+  max-width: 94vw !important;
   background: #ffffff !important;
   border-radius: 12px !important;
-  padding: 0 0 24px 0 !important;
+  padding: 0 0 20px 0 !important;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18) !important;
   box-sizing: border-box !important;
   overflow: hidden !important;
 }
 
 .pm-project-details-body {
-  padding: 20px 32px 8px 32px !important;
+  padding: 18px 28px 8px 28px !important;
   box-sizing: border-box !important;
 }
 

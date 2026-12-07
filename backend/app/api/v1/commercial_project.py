@@ -2545,10 +2545,10 @@ def _sync_gbpa_infra_items_for_doc_type(
                         site_id=pl.site_id,
                         document_type=target_upper,
                         infra_category=name,
-                        infra_description=g.item_description or name,
+                        infra_description=None if target_upper in ("STN", "SRN") else (g.item_description or name),
                         infra_type=target_upper,
-                        uom=g.uom or pl.uom or "Nos",
-                        qty=Decimal(str(pl.po_qty or 0)),
+                        uom=None if target_upper in ("STN", "SRN") else (g.uom or pl.uom or "Nos"),
+                        qty=None if target_upper in ("STN", "SRN") else Decimal(str(pl.po_qty or 0)),
                         status="BOQ Request Pending",
                     )
                     db.add(new_rec)
@@ -2566,10 +2566,10 @@ def _sync_gbpa_infra_items_for_doc_type(
                         site_id=None,
                         document_type=target_upper,
                         infra_category=name,
-                        infra_description=g.item_description or name,
+                        infra_description=None if target_upper in ("STN", "SRN") else (g.item_description or name),
                         infra_type=target_upper,
-                        uom=g.uom or "Nos",
-                        qty=Decimal("0"),
+                        uom=None if target_upper in ("STN", "SRN") else (g.uom or "Nos"),
+                        qty=None if target_upper in ("STN", "SRN") else Decimal("0"),
                         status="BOQ Request Pending",
                     )
                     db.add(new_rec)
@@ -2644,15 +2644,17 @@ def list_stn_infra_items(
         pinfo = by_po_site.get((pk, sk)) or by_po.get(pk) or {}
         result.append({
             "id": r.infrastructure_management_id,
-            "stnNo": r.document_number or f"STN-2026-{r.infrastructure_management_id:03d}",
+            "stnNo": r.document_number or "",
             "boqNo": r.boq_number or "",
             "boqDate": r.boq_date.strftime("%Y-%m-%d") if r.boq_date else "",
             "projectId": pinfo.get("project_code") or r.po_no or "",
             "siteName": pinfo.get("site_name") or r.site_id or "",
             "infraCategory": r.infra_category or "",
-            "qty": f"{float(r.qty):.2f}" if r.qty is not None else "0.00",
+            "infraDescription": r.infra_description or "",
+            "installationType": r.installation_type or "",
+            "qty": f"{float(r.qty):.2f}" if r.qty is not None else "",
             "status": st,
-            "ageing": f"{r.boq_ageing or 0} Days",
+            "ageing": f"{r.boq_ageing} Days" if r.boq_ageing is not None else "",
             "remarks": r.remarks or "",
             "documents": r.documents or None,
             "receivedLocation": r.received_location or "",
@@ -2696,15 +2698,16 @@ def list_srn_infra_items(
         pinfo = by_po_site.get((pk, sk)) or by_po.get(pk) or {}
         result.append({
             "id": r.infrastructure_management_id,
-            "srnNo": r.document_number or f"SRN-2026-{r.infrastructure_management_id:03d}",
+            "srnNo": r.document_number or "",
             "boqNo": r.boq_number or "",
             "boqDate": r.boq_date.strftime("%Y-%m-%d") if r.boq_date else "",
             "projectId": pinfo.get("project_code") or r.po_no or "",
             "siteName": pinfo.get("site_name") or r.site_id or "",
             "infraCategory": r.infra_category or "",
-            "qty": f"{float(r.qty):.2f}" if r.qty is not None else "0.00",
+            "infraDescription": r.infra_description or "",
+            "qty": f"{float(r.qty):.2f}" if r.qty is not None else "",
             "status": st,
-            "ageing": f"{r.boq_ageing or 0} Days",
+            "ageing": f"{r.boq_ageing} Days" if r.boq_ageing is not None else "",
             "remarks": r.remarks or "",
             "documents": r.documents or None,
             "materialDispatchDate": r.document_date.strftime("%Y-%m-%d") if r.document_date else "",
@@ -2725,6 +2728,14 @@ def update_srn_boq_details(
     srn_no = payload.get("srnNo") or payload.get("srn_no")
     boq_no = payload.get("boqNo") or payload.get("boq_no") or payload.get("boq_number")
     boq_date_str = payload.get("boqDate") or payload.get("boq_date")
+    infra_desc = payload.get("infraDescription") or payload.get("infra_description")
+    qty_raw = payload.get("qty")
+    qty_val = None
+    if qty_raw is not None and str(qty_raw).strip() != "":
+        try:
+            qty_val = float(str(qty_raw).replace(",", "").strip())
+        except Exception:
+            qty_val = None
 
     if not boq_no:
         raise HTTPException(status_code=400, detail="BOQ No is required")
@@ -2751,16 +2762,22 @@ def update_srn_boq_details(
         record = IndusProjectInfra(
             company_name="Nexus",
             document_type="SRN",
-            document_number=str(srn_no or "SRN-2026-001").strip(),
+            document_number=str(srn_no).strip() if srn_no else None,
             boq_number=str(boq_no).strip(),
             boq_date=boq_date,
-            status="Dispatch Request Pending"
+            infra_description=str(infra_desc).strip() if infra_desc else None,
+            qty=qty_val,
+            status="Document Pending"
         )
         db.add(record)
     else:
         record.boq_number = str(boq_no).strip()
         record.boq_date = boq_date
-        record.status = "Dispatch Request Pending"
+        if infra_desc is not None and str(infra_desc).strip() != "":
+            record.infra_description = str(infra_desc).strip()
+        if qty_val is not None:
+            record.qty = qty_val
+        record.status = "Document Pending"
 
     db.commit()
     db.refresh(record)
@@ -2769,9 +2786,11 @@ def update_srn_boq_details(
         "success": True,
         "data": {
             "id": record.infrastructure_management_id,
-            "srnNo": record.document_number,
+            "srnNo": record.document_number or "",
             "boqNo": record.boq_number,
             "boqDate": record.boq_date.strftime("%Y-%m-%d") if record.boq_date else "",
+            "infraDescription": record.infra_description or "",
+            "qty": f"{float(record.qty):.2f}" if record.qty is not None else "",
             "status": record.status
         }
     }
@@ -2836,6 +2855,15 @@ def update_stn_boq_details(
     stn_no = payload.get("stnNo") or payload.get("stn_no")
     boq_no = payload.get("boqNo") or payload.get("boq_no") or payload.get("boq_number")
     boq_date_str = payload.get("boqDate") or payload.get("boq_date")
+    infra_desc = payload.get("infraDescription") or payload.get("infra_description")
+    install_type = payload.get("installationType") or payload.get("installation_type")
+    qty_raw = payload.get("qty")
+    qty_val = None
+    if qty_raw is not None and str(qty_raw).strip() != "":
+        try:
+            qty_val = float(str(qty_raw).replace(",", "").strip())
+        except Exception:
+            qty_val = None
 
     if not boq_no:
         raise HTTPException(status_code=400, detail="BOQ No is required")
@@ -2862,15 +2890,24 @@ def update_stn_boq_details(
         record = IndusProjectInfra(
             company_name="Nexus",
             document_type="STN",
-            document_number=str(stn_no or "STN-2026-001").strip(),
+            document_number=str(stn_no).strip() if stn_no else None,
             boq_number=str(boq_no).strip(),
             boq_date=boq_date,
+            infra_description=str(infra_desc).strip() if infra_desc else None,
+            installation_type=str(install_type).strip() if install_type else None,
+            qty=qty_val,
             status="Dispatch Request Pending"
         )
         db.add(record)
     else:
         record.boq_number = str(boq_no).strip()
         record.boq_date = boq_date
+        if infra_desc is not None and str(infra_desc).strip() != "":
+            record.infra_description = str(infra_desc).strip()
+        if install_type is not None and str(install_type).strip() != "":
+            record.installation_type = str(install_type).strip()
+        if qty_val is not None:
+            record.qty = qty_val
         record.status = "Dispatch Request Pending"
 
     db.commit()
@@ -2880,9 +2917,12 @@ def update_stn_boq_details(
         "success": True,
         "data": {
             "id": record.infrastructure_management_id,
-            "stnNo": record.document_number,
+            "stnNo": record.document_number or "",
             "boqNo": record.boq_number,
             "boqDate": record.boq_date.strftime("%Y-%m-%d") if record.boq_date else "",
+            "infraDescription": record.infra_description or "",
+            "installationType": record.installation_type or "",
+            "qty": f"{float(record.qty):.2f}" if record.qty is not None else "",
             "status": record.status
         }
     }

@@ -11367,16 +11367,20 @@ function normalizeWorklistSrnItem(item, idx = 0) {
     st = hasNoBoq ? 'BOQ Request Pending' : 'Dispatch Request Pending';
   }
   const rowId = (item.id !== undefined && item.id !== null && String(item.id).trim() !== '') ? String(item.id) : (item.srnNo ? String(item.srnNo) : `srn-${idx + 1}`);
+  const hasQtyVal = item.qty !== undefined && item.qty !== null && String(item.qty).trim() !== '';
   return {
     ...item,
     id: rowId,
     status: st,
+    srnNo: item.srnNo || '',
     boqNo: item.boqNo || '',
     boqDate: item.boqDate || '',
+    infraDescription: item.infraDescription || item.infra_description || '',
     dispatchDate: item.dispatchDate || item.materialDispatchDate || item.material_dispatch_date || item.documentDate || '',
     materialDispatchDate: item.materialDispatchDate || item.dispatchDate || item.material_dispatch_date || item.documentDate || '',
-    qty: normalizeWorklistQtyVal(item.qty),
-    remarks: normalizeWorklistRemarksVal(item.remarks, idx),
+    qty: hasQtyVal ? normalizeWorklistQtyVal(item.qty) : '',
+    remarks: (item.remarks !== undefined && item.remarks !== null && String(item.remarks).trim() !== '') ? String(item.remarks).trim() : '',
+    ageing: item.ageing || '',
     isGreenFont: !!(item.isGreenFont || item.fontColor === 'green'),
     selected: !!item.selected
   };
@@ -11408,13 +11412,12 @@ async function loadWorklistSrnFromApi() {
           }
           return norm;
         });
-        worklistSrnData = sortSrnByStatusOrder(worklistSrnData);
         window._srnLoadedFromApi = true;
         try {
           localStorage.setItem('worklistSrnData', JSON.stringify(worklistSrnData));
         } catch(e) {}
         if (typeof currentWorklistView !== 'undefined' && currentWorklistView === 'srn') {
-          currentDataset = sortSrnByStatusOrder(worklistSrnData.map(r => ({ ...r })));
+          currentDataset = worklistSrnData.map(r => ({ ...r }));
           filteredDataset = [...currentDataset];
           if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
         }
@@ -11446,17 +11449,28 @@ function normalizeWorklistStnItem(item, idx = 0) {
   } else if (st === 'Dispatch Pending') {
     st = 'Dispatch Planned';
   }
+  const hasQtyVal = item.qty !== undefined && item.qty !== null && String(item.qty).trim() !== '';
+  const stLow = String(st || '').trim().toLowerCase();
+  const hasSavedShipTo = stLow === 'dispatch request pending' && !!(item.receivedLocation || item.received_location);
+  const hasSavedTakenMember = stLow === 'taken' && !!(item.receivedBy || item.received_by);
+  const isPerm = !!item.isPermanentHighlighted || hasSavedShipTo || hasSavedTakenMember;
   return {
     ...item,
     status: st,
+    stnNo: item.stnNo || '',
     boqNo: item.boqNo || '',
     boqDate: item.boqDate || '',
+    infraDescription: item.infraDescription || item.infra_description || '',
+    installationType: item.installationType || item.installation_type || '',
     receivedLocation: item.receivedLocation || item.received_location || '',
     receivedBy: item.receivedBy || item.received_by || '',
     dispatchDate: item.dispatchDate || item.materialDispatchDate || item.material_dispatch_date || item.documentDate || '',
     materialDispatchDate: item.materialDispatchDate || item.dispatchDate || item.material_dispatch_date || item.documentDate || '',
-    qty: normalizeWorklistQtyVal(item.qty),
-    remarks: normalizeWorklistRemarksVal(item.remarks, idx)
+    qty: hasQtyVal ? normalizeWorklistQtyVal(item.qty) : '',
+    remarks: (item.remarks !== undefined && item.remarks !== null && String(item.remarks).trim() !== '') ? String(item.remarks).trim() : '',
+    ageing: item.ageing || '',
+    isPermanentHighlighted: isPerm,
+    isGreenFont: !!item.isGreenFont || isPerm
   };
 }
 
@@ -11469,13 +11483,12 @@ async function loadWorklistStnFromApi() {
       const json = await res.json();
       if (Array.isArray(json.data)) {
         worklistStnData = json.data.map((item, idx) => normalizeWorklistStnItem(item, idx));
-        worklistStnData = sortStnByStatusOrder(worklistStnData);
         window._stnLoadedFromApi = true;
         try {
           localStorage.setItem('worklistStnData', JSON.stringify(worklistStnData));
         } catch(e) {}
         if (typeof currentWorklistView !== 'undefined' && currentWorklistView === 'stn') {
-          currentDataset = sortStnByStatusOrder(worklistStnData.map(r => ({ ...r })));
+          currentDataset = worklistStnData.map(r => ({ ...r }));
           filteredDataset = [...currentDataset];
           if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
         }
@@ -15665,6 +15678,38 @@ window.copyPmHeaderValue = function(fieldKey, label) {
   }
 };
 
+window._poGbpaTogglesCache = window._poGbpaTogglesCache || {};
+
+window.resolvePoGbpaToggles = async function(poNo, customerName) {
+  const cleanPo = String(poNo || '').trim();
+  const cleanCust = String(customerName || '').trim();
+  if (!cleanPo) {
+    return { hasMaterial: false, hasInfra: false, resolved: false };
+  }
+  const cacheKey = `${cleanPo.toLowerCase()}::${cleanCust.toLowerCase()}`;
+  if (window._poGbpaTogglesCache[cacheKey]) {
+    return window._poGbpaTogglesCache[cacheKey];
+  }
+  let hasMaterial = false;
+  let hasInfra = false;
+  if (typeof NexusApi !== 'undefined' && NexusApi.commercial && typeof NexusApi.commercial.getCurrentPoGbpaItems === 'function') {
+    try {
+      const [matResp, infraResp] = await Promise.all([
+        NexusApi.commercial.getCurrentPoGbpaItems({ po_no: cleanPo, toggle: 'materials', customer_name: cleanCust }),
+        NexusApi.commercial.getCurrentPoGbpaItems({ po_no: cleanPo, toggle: 'infra', customer_name: cleanCust })
+      ]);
+      hasMaterial = !!(matResp && Array.isArray(matResp.data) && matResp.data.length > 0);
+      hasInfra = !!(infraResp && Array.isArray(infraResp.data) && infraResp.data.length > 0);
+      const result = { hasMaterial, hasInfra, resolved: true };
+      window._poGbpaTogglesCache[cacheKey] = result;
+      return result;
+    } catch (e) {
+      console.warn('Failed to resolve PO GBPA toggles:', e);
+    }
+  }
+  return { hasMaterial: false, hasInfra: false, resolved: false };
+};
+
 window.savePmProjectDetails = async function() {
   const isNewBuild = activePmModalRow ? ((activePmModalRow.projectType || '').trim().toLowerCase() === 'new build') : true;
 
@@ -15679,17 +15724,23 @@ window.savePmProjectDetails = async function() {
   };
 
   const isSiteSurvey = getToggleVal('chkPmSiteSurvey', 'chkPmNonNbSiteSurvey');
-  const isTsp = getToggleVal('chkPmTspMaterials', 'chkPmNonNbTspMaterials');
   const isQuality = getToggleVal('chkPmQualityAudit', 'chkPmNonNbQualityAudit');
   const isCivil = getToggleVal('chkPmCivilWorks', 'chkPmNonNbCivilWorks');
   const isPtw = getToggleVal('chkPmPtw', 'chkPmNonNbPtw');
-  const isSrn = getToggleVal('chkPmSrn', 'chkPmNonNbSrn');
-  const isStn = getToggleVal('chkPmStn', 'chkPmNonNbStn');
   const isElectrical = getToggleVal('chkPmElectricalWorks', 'chkPmNonNbElectricalWorks');
   const isAddApprove = getToggleVal('chkPmAdditionalApproval', 'chkPmNonNbAdditionalApproval');
-  const isCam = getToggleVal('chkPmCam', 'chkPmNonNbCam');
   const isPoleMounts = getToggleVal('chkPmPoleMounts', 'chkPmNonNbPoleMounts');
   const isService = getToggleVal('chkPmServiceContract', 'chkPmNonNbServiceContract');
+
+  // Derive Material & Infra (YTS/WIP) toggles from PO No tab item codes in GBPA
+  const activePoNo = activePmModalRow ? (activePmModalRow.poNo || activePmModalRow.po_no || '') : '';
+  const activeCustName = activePmModalRow ? (activePmModalRow.customerName || activePmModalRow.customer || '') : '';
+  const gbpaFlags = await window.resolvePoGbpaToggles(activePoNo, activeCustName);
+  const isTsp = !!gbpaFlags.hasMaterial;
+  const hasGbpaInfra = !!gbpaFlags.hasInfra;
+  const isStn = hasGbpaInfra;
+  const isSrn = hasGbpaInfra;
+  const isCam = hasGbpaInfra;
 
   const towerTypeVal = document.getElementById('pmTowerTypeSelect')?.value || '';
   const towerHeightVal = document.getElementById('pmTowerHeightSelect')?.value || '';
@@ -15697,8 +15748,7 @@ window.savePmProjectDetails = async function() {
   const windSpeedVal = document.getElementById('pmWindSpeedSelect')?.value || '';
   const planningBoqVal = document.getElementById('pmPlanningBoqBox')?.value || '';
 
-  const isStnOrCam = isStn || isSrn || isCam;
-  const targetStatus = isStnOrCam ? 'YTS' : 'WIP';
+  const targetStatus = hasGbpaInfra ? 'YTS' : 'WIP';
 
   const updatedSettings = {
     siteSurvey: isSiteSurvey,
@@ -22197,9 +22247,6 @@ window.syncProjectExpensesToPaymentData = window.loadMasterPaymentDataFromApi = 
           });
 
           const totalPayable = Math.max(0, totalApproved - totalTransferred);
-          if (totalPayable <= 0.005) {
-            return;
-          }
 
           const rawTransferTo = first.transferTo || '';
           let transferToDisplay = rawTransferTo;
@@ -22250,6 +22297,8 @@ window.syncProjectExpensesToPaymentData = window.loadMasterPaymentDataFromApi = 
             selected: false,
             poNo: first.poNo || "",
             siteId: first.siteId || "",
+            siteName: first.siteName || "",
+            subProjectType: first.subProjectType || "",
             accountName: first.accountName || "",
             serviceVendorName: first.serviceVendorName || "",
             supplyVendorName: first.supplyVendorName || "",
@@ -24100,12 +24149,6 @@ function renderProjectsTableHead() {
             <button type="button" class="filter-funnel-btn ${activeColumnFilters['requestBy'] ? 'has-active-filter' : ''}" data-filter-col="requestBy" title="Filter Request By">&#9660;</button>
           </div>
         </th>
-        <th rowspan="2" style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; padding: 10px 8px;">
-          <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: center; gap: 6px;">
-            <span>Expense Type</span>
-            <button type="button" class="filter-funnel-btn ${activeColumnFilters['expenseType'] ? 'has-active-filter' : ''}" data-filter-col="expenseType" title="Filter Expense Type">&#9660;</button>
-          </div>
-        </th>
         <th colspan="4" class="th-sv-group" style="text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: none !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; padding: 10px 8px; box-shadow: inset 0 -1px 0 #ffffff !important;">
           <span>Amount</span>
         </th>
@@ -24115,7 +24158,7 @@ function renderProjectsTableHead() {
             <button type="button" class="filter-funnel-btn ${activeColumnFilters['transferTo'] ? 'has-active-filter' : ''}" data-filter-col="transferTo" title="Filter Transfer To">&#9660;</button>
           </div>
         </th>
-        <th rowspan="2" style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: none !important; border-left: none !important; padding: 10px 8px;">
+        <th rowspan="2" style="width: 26ch; min-width: 22ch; max-width: 28ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: none !important; border-left: none !important; padding: 10px 8px;">
           <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: center; gap: 6px;">
             <span>Status</span>
             <button type="button" class="filter-funnel-btn ${activeColumnFilters['status'] ? 'has-active-filter' : ''}" data-filter-col="status" title="Filter Status">&#9660;</button>
@@ -24270,9 +24313,36 @@ function renderProjectsFooter() {
 
   const isPmWorklistFlow = (typeof isPmYtsWipHoldNrFlow === 'function') ? isPmYtsWipHoldNrFlow() : false;
 
+  // Resolve PO No -> GBPA Material & Infra toggles for this site
+  const footerPoNo = (activeRow && (activeRow.poNo || activeRow.po_no || activeRow.poNumber)) || (sessionStorage.getItem('nexus_project_po_no') || '');
+  const footerCustName = (activeRow && (activeRow.customerName || activeRow.customer)) || '';
+  const footerCacheKey = `${String(footerPoNo).trim().toLowerCase()}::${String(footerCustName).trim().toLowerCase()}`;
+  const cachedGbpaFlags = (footerPoNo && window._poGbpaTogglesCache) ? window._poGbpaTogglesCache[footerCacheKey] : null;
+  if (footerPoNo && !cachedGbpaFlags && typeof window.resolvePoGbpaToggles === 'function') {
+    window._poGbpaTogglesPending = window._poGbpaTogglesPending || {};
+    if (!window._poGbpaTogglesPending[footerCacheKey]) {
+      window._poGbpaTogglesPending[footerCacheKey] = true;
+      window.resolvePoGbpaToggles(footerPoNo, footerCustName).then(() => {
+        delete window._poGbpaTogglesPending[footerCacheKey];
+        if (currentModule === 'projects' && typeof renderProjectsFooter === 'function') {
+          renderProjectsFooter();
+        }
+      }).catch(() => {
+        delete window._poGbpaTogglesPending[footerCacheKey];
+      });
+    }
+  }
+
+  const hasMaterialTab = cachedGbpaFlags
+    ? !!cachedGbpaFlags.hasMaterial
+    : !!featSettings.tspMaterials;
+  const hasInfraTab = cachedGbpaFlags
+    ? !!cachedGbpaFlags.hasInfra
+    : !!(featSettings.stn || featSettings.srn || featSettings.cam || isPmWorklistFlow);
+
   // If currently on a disabled subpage view, fallback gracefully
   if (currentProjectsView === 'project_material') {
-    if (!isPmWorklistFlow && !featSettings.tspMaterials) {
+    if (cachedGbpaFlags && !cachedGbpaFlags.hasMaterial) {
       currentProjectsView = 'details';
     }
   }
@@ -24290,10 +24360,10 @@ function renderProjectsFooter() {
   let detailTabs = [
     { key: 'expenses', label: 'Expenses' }
   ];
-  if (featSettings.tspMaterials || isPmWorklistFlow || currentProjectsView === 'project_material') {
+  if (hasMaterialTab || currentProjectsView === 'project_material') {
     detailTabs.push({ key: 'material', label: 'Material' });
   }
-  if (featSettings.stn || featSettings.srn || featSettings.cam || isPmWorklistFlow || currentProjectsView === 'project_infra') {
+  if (hasInfraTab || currentProjectsView === 'project_infra') {
     detailTabs.push({ key: 'infra', label: 'Infra' });
   }
   detailTabs.push({ key: 'dpr', label: 'DPR' });
@@ -38463,8 +38533,11 @@ function isSelectableStnStatus(statusOrRow, maybeRow) {
     status = statusOrRow;
     row = maybeRow || null;
   }
+  if (row && row.isPermanentHighlighted) {
+    return false;
+  }
   const s = String(status || '').trim().toLowerCase();
-  if (['boq request pending', 'boq pending', 'dispatch request pending', 'dispatch planned'].includes(s)) {
+  if (['boq request pending', 'boq pending', 'dispatch request pending', 'dispatch planned', 'taken'].includes(s)) {
     return true;
   }
   if (s === 'dispatched') {
@@ -38558,8 +38631,7 @@ function updateWorklistSubmitVisibility() {
   if (isStn) {
     const centeredRow = document.getElementById('rowWorklistStnSubmitAction');
     if (centeredRow) {
-      const hasSubmittableSelected = currentDataset && currentDataset.some(r => r.selected && ['boq pending', 'dispatch request pending', 'dispatch planned'].includes(String(r.status || '').trim().toLowerCase()));
-      centeredRow.style.display = hasSubmittableSelected ? 'table-row' : 'none';
+      centeredRow.style.display = 'none';
     }
   } else if (isSrn) {
     const centeredRow = document.getElementById('rowWorklistSrnSubmitAction');
@@ -38571,26 +38643,142 @@ function updateWorklistSubmitVisibility() {
 }
 window.updateWorklistSubmitVisibility = updateWorklistSubmitVisibility;
 
-window.openAddStnBoqModal = function(rows) {
-  window._pendingBoqStnRows = rows;
+window.handleWorklistStnTickAction = function() {
+  const selectedRows = (currentDataset || []).filter(r => r.selected && !r.isPermanentHighlighted);
+  if (selectedRows.length === 0) {
+    showToast('Please select at least one row.');
+    return;
+  }
+  const boqRows = selectedRows.filter(r => {
+    const s = String(r.status || '').trim().toLowerCase();
+    return s === 'boq request pending' || s === 'boq pending';
+  });
+  if (boqRows.length > 0) {
+    openAddStnBoqModal(boqRows);
+    return;
+  }
+  const dispatchReqRows = selectedRows.filter(r => String(r.status || '').trim().toLowerCase() === 'dispatch request pending');
+  if (dispatchReqRows.length > 0) {
+    openAddStnDispatchModal(dispatchReqRows);
+    return;
+  }
+  showToast('Please select rows with BOQ Request Pending or Dispatch Request Pending status.');
+};
+
+window.handleWorklistSrnTickAction = function() {
+  const selectedRows = (currentDataset || []).filter(r => r.selected);
+  if (selectedRows.length === 0) {
+    showToast('Please select at least one row.');
+    return;
+  }
+  const boqRows = selectedRows.filter(r => {
+    const s = String(r.status || '').trim().toLowerCase();
+    return s === 'boq request pending' || s === 'boq pending';
+  });
+  if (boqRows.length > 0) {
+    window._pendingBoqSrnRows = boqRows;
+    openAddStnBoqModal(boqRows);
+    return;
+  }
+  showToast('Please select rows with BOQ Request Pending status.');
+};
+
+window.openAddStnBoqModal = async function(rows) {
+  const isSrn = currentWorklistView === 'srn';
+  if (isSrn) {
+    window._pendingBoqSrnRows = rows;
+  } else {
+    window._pendingBoqStnRows = rows;
+  }
   const overlay = document.getElementById('sideFormOverlay');
   const modal = document.getElementById('modalAddStnBoq');
   if (!modal || !overlay) return;
 
   const txtNo = document.getElementById('txtStnBoqNo');
   const txtDate = document.getElementById('txtStnBoqDate');
+  const selInfraDesc = document.getElementById('selStnBoqInfraDesc');
+  const selInstallType = document.getElementById('selStnBoqInstallType');
+  const txtQty = document.getElementById('txtStnBoqQty');
+  const grpInfraDesc = document.getElementById('grpStnBoqInfraDesc');
+  const grpInstallType = document.getElementById('grpStnBoqInstallType');
+  const grpQty = document.getElementById('grpStnBoqQty');
   const firstRow = rows && rows[0] ? rows[0] : null;
 
   if (txtNo) txtNo.value = (firstRow && firstRow.boqNo) ? firstRow.boqNo : '';
   if (txtDate) txtDate.value = (firstRow && firstRow.boqDate) ? firstRow.boqDate : '';
 
+  // Both STN & SRN show Infra Description and Qty; only STN shows Installation Type
+  if (grpInfraDesc) grpInfraDesc.style.display = 'flex';
+  if (grpInstallType) grpInstallType.style.display = isSrn ? 'none' : 'flex';
+  if (grpQty) grpQty.style.display = 'flex';
+
+  // Open modal immediately (0ms) before loading dropdown options asynchronously
   const cards = overlay.querySelectorAll('.side-form-card, .side-contact-popup');
   cards.forEach(card => {
     if (card.id !== 'modalAddStnBoq') card.style.display = 'none';
   });
-
   modal.style.display = 'block';
   overlay.style.display = 'flex';
+
+  if (!isSrn && selInstallType) {
+    selInstallType.value = (firstRow && firstRow.installationType) ? firstRow.installationType : '';
+  }
+  if (txtQty) {
+    txtQty.value = (firstRow && firstRow.qty !== undefined && firstRow.qty !== null && String(firstRow.qty).trim() !== '') ? String(firstRow.qty) : '';
+  }
+  if (selInfraDesc) {
+    const itemName = firstRow ? String(firstRow.infraCategory || '').trim() : '';
+    const cacheKey = itemName.toLowerCase() || '__all__';
+    window._gbpaInfraDescCache = window._gbpaInfraDescCache || {};
+
+    const renderDescOptions = (descs) => {
+      if (descs.length > 0) {
+        selInfraDesc.innerHTML = '<option value="">Select Infra Description</option>' + descs.map(d => {
+          const safe = d.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          return `<option value="${safe}">${safe}</option>`;
+        }).join('');
+      } else {
+        selInfraDesc.innerHTML = '<option value="">No Infra Descriptions found</option>';
+      }
+      if (firstRow && firstRow.infraDescription) {
+        selInfraDesc.value = firstRow.infraDescription;
+      }
+    };
+
+    if (Array.isArray(window._gbpaInfraDescCache[cacheKey])) {
+      renderDescOptions(window._gbpaInfraDescCache[cacheKey]);
+    } else {
+      selInfraDesc.innerHTML = '<option value="">Loading Infra Descriptions...</option>';
+      if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaInfra && typeof NexusApi.indusGbpaInfra.getAll === 'function') {
+        try {
+          let resp = null;
+          if (itemName) {
+            resp = await NexusApi.indusGbpaInfra.getAll({ item_name: itemName, status: 'Active', page: 1, page_size: 500 });
+          }
+          let items = (resp && Array.isArray(resp.items)) ? resp.items : [];
+          if (items.length === 0) {
+            const respAll = await NexusApi.indusGbpaInfra.getAll({ status: 'Active', page: 1, page_size: 500 });
+            const allItems = (respAll && Array.isArray(respAll.items)) ? respAll.items : [];
+            const itemLow = itemName.toLowerCase();
+            items = itemLow
+              ? allItems.filter(it => String(it.item_name || it.itemName || '').trim().toLowerCase() === itemLow)
+              : allItems;
+            if (items.length === 0) items = allItems;
+          }
+          const descs = Array.from(new Set(
+            items.map(it => String(it.infra_description || it.infraDescription || '').trim()).filter(Boolean)
+          ));
+          window._gbpaInfraDescCache[cacheKey] = descs;
+          renderDescOptions(descs);
+        } catch (e) {
+          console.warn('Failed to load GBPA infra descriptions for Add BOQ:', e);
+          renderDescOptions([]);
+        }
+      } else {
+        renderDescOptions([]);
+      }
+    }
+  }
 };
 
 window.closeAddStnBoqModal = function() {
@@ -38604,8 +38792,17 @@ window.closeAddStnBoqModal = function() {
 window.submitAddStnBoqForm = async function() {
   const txtNo = document.getElementById('txtStnBoqNo');
   const txtDate = document.getElementById('txtStnBoqDate');
+  const selInfraDesc = document.getElementById('selStnBoqInfraDesc');
+  const selInstallType = document.getElementById('selStnBoqInstallType');
+  const txtQty = document.getElementById('txtStnBoqQty');
+
+  const isSrn = currentWorklistView === 'srn';
   const boqNo = txtNo ? txtNo.value.trim() : '';
   const boqDate = txtDate ? txtDate.value.trim() : '';
+  const infraDesc = selInfraDesc ? selInfraDesc.value.trim() : '';
+  const installType = (!isSrn && selInstallType) ? selInstallType.value.trim() : '';
+  const qtyStr = txtQty ? txtQty.value.trim() : '';
+  const qtyNum = qtyStr !== '' ? parseFloat(qtyStr) : NaN;
 
   if (!boqNo) {
     showToast('Please enter BOQ No.');
@@ -38617,30 +38814,53 @@ window.submitAddStnBoqForm = async function() {
     if (txtDate) txtDate.focus();
     return;
   }
+  if (!infraDesc) {
+    showToast('Please select Infra Description.');
+    if (selInfraDesc) selInfraDesc.focus();
+    return;
+  }
+  if (!isSrn && !installType) {
+    showToast('Please select Installation Type.');
+    if (selInstallType) selInstallType.focus();
+    return;
+  }
+  if (isNaN(qtyNum) || qtyNum <= 0) {
+    showToast('Please enter a valid Qty.');
+    if (txtQty) txtQty.focus();
+    return;
+  }
 
-  const isSrn = currentWorklistView === 'srn';
   const targetRows = isSrn
     ? (window._pendingBoqSrnRows || (currentDataset || []).filter(r => r.selected && (r.status === 'BOQ Pending' || r.status === 'BOQ Request Pending')))
     : (window._pendingBoqStnRows || (currentDataset || []).filter(r => r.selected && (r.status === 'BOQ Pending' || r.status === 'BOQ Request Pending')));
 
   if (!targetRows || targetRows.length === 0) {
-    showToast('No BOQ Pending rows selected.');
+    showToast('No BOQ Request Pending rows selected.');
     closeAddStnBoqModal();
     return;
   }
 
+  const nextStatus = isSrn ? 'Document Pending' : 'Dispatch Request Pending';
+
   for (const row of targetRows) {
     row.boqNo = boqNo;
     row.boqDate = boqDate;
-    row.status = 'Dispatch Request Pending';
+    row.infraDescription = infraDesc;
+    if (!isSrn) {
+      row.installationType = installType;
+    }
+    row.qty = qtyNum.toFixed(2);
+    row.status = nextStatus;
     row.selected = false;
 
     if (isSrn) {
-      const storeRow = worklistSrnData.find(sr => String(sr.id) === String(row.id) || String(sr.srnNo) === String(row.srnNo));
+      const storeRow = worklistSrnData.find(sr => String(sr.id) === String(row.id));
       if (storeRow) {
         storeRow.boqNo = boqNo;
         storeRow.boqDate = boqDate;
-        storeRow.status = 'Dispatch Request Pending';
+        storeRow.infraDescription = infraDesc;
+        storeRow.qty = qtyNum.toFixed(2);
+        storeRow.status = nextStatus;
         storeRow.selected = false;
       }
       try {
@@ -38651,7 +38871,9 @@ window.submitAddStnBoqForm = async function() {
             id: row.id,
             srnNo: row.srnNo,
             boqNo: boqNo,
-            boqDate: boqDate
+            boqDate: boqDate,
+            infraDescription: infraDesc,
+            qty: qtyNum
           })
         });
         if (res.ok) {
@@ -38665,11 +38887,14 @@ window.submitAddStnBoqForm = async function() {
         console.warn('API error saving SRN BOQ:', e);
       }
     } else {
-      const storeRow = worklistStnData.find(sr => String(sr.id) === String(row.id) || String(sr.stnNo) === String(row.stnNo));
+      const storeRow = worklistStnData.find(sr => String(sr.id) === String(row.id));
       if (storeRow) {
         storeRow.boqNo = boqNo;
         storeRow.boqDate = boqDate;
-        storeRow.status = 'Dispatch Request Pending';
+        storeRow.infraDescription = infraDesc;
+        storeRow.installationType = installType;
+        storeRow.qty = qtyNum.toFixed(2);
+        storeRow.status = nextStatus;
         storeRow.selected = false;
       }
       try {
@@ -38680,7 +38905,10 @@ window.submitAddStnBoqForm = async function() {
             id: row.id,
             stnNo: row.stnNo,
             boqNo: boqNo,
-            boqDate: boqDate
+            boqDate: boqDate,
+            infraDescription: infraDesc,
+            installationType: installType,
+            qty: qtyNum
           })
         });
         if (res.ok) {
@@ -38705,12 +38933,7 @@ window.submitAddStnBoqForm = async function() {
   } catch(e) {}
 
   closeAddStnBoqModal();
-  showToast('BOQ details added. Status updated to Dispatch Request Pending.');
-  if (isSrn) {
-    currentDataset = sortSrnByStatusOrder(currentDataset);
-  } else {
-    currentDataset = sortStnByStatusOrder(currentDataset);
-  }
+  showToast(`BOQ details added. Status updated to ${nextStatus}.`);
   applyFiltersAndRender();
   renderWorklistToolbar();
   updateWorklistSubmitVisibility();
@@ -38773,23 +38996,71 @@ window.handleStnDispatchLocationChange = function() {
   }
 };
 
-window.openAddStnDispatchModal = async function(rows) {
+window.openAddStnDispatchModal = async function(rows, mode = 'dispatch') {
   window._pendingDispatchStnRows = rows;
+  window._stnDispatchModalMode = mode;
   const overlay = document.getElementById('sideFormOverlay');
   const modal = document.getElementById('modalAddStnDispatch');
   if (!modal || !overlay) return;
 
+  const titleEl = document.getElementById('lblAddStnDispatchTitle');
+  const grpLoc = document.getElementById('grpStnDispatchLocation');
+  const grpName = document.getElementById('grpStnReceiptName');
+  const lblName = document.getElementById('lblStnReceiptName');
   const selLoc = document.getElementById('selStnDispatchLocation');
   const selName = document.getElementById('selStnReceiptName');
-  if (selLoc) selLoc.value = 'Site';
-  window.handleStnDispatchLocationChange();
 
-  // Load members from respective site details
+  if (mode === 'member') {
+    if (titleEl) titleEl.textContent = 'Assign Member';
+    if (grpLoc) grpLoc.style.display = 'none';
+    if (grpName) grpName.style.display = 'flex';
+    if (lblName) lblName.innerHTML = 'Member Name <span style="color: #ef4444;">*</span>';
+  } else {
+    if (titleEl) titleEl.textContent = 'Ship To Details';
+    if (grpLoc) grpLoc.style.display = 'flex';
+    if (lblName) lblName.innerHTML = 'Receipt Name <span style="color: #ef4444;">*</span>';
+    if (selLoc) selLoc.value = 'Site';
+    window.handleStnDispatchLocationChange();
+  }
+
+  // Open modal immediately (0ms) before loading members asynchronously
+  const cards = overlay.querySelectorAll('.side-form-card, .side-contact-popup');
+  cards.forEach(card => {
+    if (card.id !== 'modalAddStnDispatch') card.style.display = 'none';
+  });
+  modal.style.display = 'block';
+  overlay.style.display = 'flex';
+
+  // Load members from respective site details (cached per PO/Site)
   const firstRow = rows && rows[0] ? rows[0] : null;
   const siteId = firstRow ? (firstRow.siteId || firstRow.siteName || '') : '';
   const poNo = firstRow ? (firstRow.projectId || '') : '';
+  const memCacheKey = `${String(poNo).trim().toLowerCase()}::${String(siteId).trim().toLowerCase()}`;
+  window._stnSiteMembersCache = window._stnSiteMembersCache || {};
+
+  const renderMemberOptions = (members) => {
+    if (!selName) return;
+    selName.innerHTML = members.map(m => `<option value="${m}">${m}</option>`).join('');
+    if (members.length > 0) {
+      selName.value = members[0];
+    }
+  };
+
+  if (Array.isArray(window._stnSiteMembersCache[memCacheKey]) && window._stnSiteMembersCache[memCacheKey].length > 0) {
+    renderMemberOptions(window._stnSiteMembersCache[memCacheKey]);
+    return;
+  }
 
   let members = [];
+  if (typeof pmMembersDataStore !== 'undefined' && Array.isArray(pmMembersDataStore) && pmMembersDataStore.length > 0) {
+    members = pmMembersDataStore.map(m => m.name || m.employeeName).filter(Boolean);
+  }
+  if (members.length > 0) {
+    renderMemberOptions([...new Set(members)]);
+  } else if (selName) {
+    selName.innerHTML = '<option value="">Loading Members...</option>';
+  }
+
   try {
     const params = new URLSearchParams();
     if (poNo) params.set('po_no', poNo);
@@ -38806,30 +39077,20 @@ window.openAddStnDispatchModal = async function(rows) {
   }
 
   if (members.length === 0) {
-    if (typeof pmMembersDataStore !== 'undefined' && Array.isArray(pmMembersDataStore) && pmMembersDataStore.length > 0) {
-      members = pmMembersDataStore.map(m => m.name || m.employeeName).filter(Boolean);
-    }
-    if (members.length === 0) {
-      members = ['Karthik Raja', 'Priya Sharma', 'Suresh Kumar', 'Deepa Venkat', 'Arun Prasath', 'Meena Kumari'];
-    }
+    members = ['Karthik Raja', 'Priya Sharma', 'Suresh Kumar', 'Deepa Venkat', 'Arun Prasath', 'Meena Kumari'];
   }
-
   members = [...new Set(members)];
+  window._stnSiteMembersCache[memCacheKey] = members;
+  renderMemberOptions(members);
+};
 
-  if (selName) {
-    selName.innerHTML = members.map(m => `<option value="${m}">${m}</option>`).join('');
-    if (members.length > 0) {
-      selName.value = members[0];
-    }
+window.openStnTakenMemberModal = function() {
+  const takenRows = (currentDataset || []).filter(r => r.selected && !r.isPermanentHighlighted && String(r.status || '').trim().toLowerCase() === 'taken');
+  if (takenRows.length === 0) {
+    showToast('Please select at least one Taken row.');
+    return;
   }
-
-  const cards = overlay.querySelectorAll('.side-form-card, .side-contact-popup');
-  cards.forEach(card => {
-    if (card.id !== 'modalAddStnDispatch') card.style.display = 'none';
-  });
-
-  modal.style.display = 'block';
-  overlay.style.display = 'flex';
+  window.openAddStnDispatchModal(takenRows, 'member');
 };
 
 window.closeAddStnDispatchModal = function() {
@@ -38838,11 +39099,69 @@ window.closeAddStnDispatchModal = function() {
   if (modal) modal.style.display = 'none';
   if (overlay) overlay.style.display = 'none';
   window._pendingDispatchStnRows = null;
+  window._stnDispatchModalMode = 'dispatch';
 };
 
 window.submitAddStnDispatchForm = async function() {
+  const mode = window._stnDispatchModalMode || 'dispatch';
   const selLoc = document.getElementById('selStnDispatchLocation');
   const selName = document.getElementById('selStnReceiptName');
+
+  if (mode === 'member') {
+    const memberName = selName ? selName.value.trim() : '';
+    if (!memberName) {
+      showToast('Please select a Member.');
+      if (selName) selName.focus();
+      return;
+    }
+    const targetRows = window._pendingDispatchStnRows || (currentDataset || []).filter(r => r.selected && String(r.status || '').trim().toLowerCase() === 'taken');
+    if (!targetRows || targetRows.length === 0) {
+      showToast('No Taken rows selected.');
+      closeAddStnDispatchModal();
+      return;
+    }
+    for (const row of targetRows) {
+      row.receivedBy = memberName;
+      row.received_by = memberName;
+      row.isPermanentHighlighted = true;
+      row.isGreenFont = true;
+      row.selected = false;
+
+      const storeRow = worklistStnData.find(sr => String(sr.id) === String(row.id));
+      if (storeRow) {
+        storeRow.receivedBy = memberName;
+        storeRow.received_by = memberName;
+        storeRow.isPermanentHighlighted = true;
+        storeRow.isGreenFont = true;
+        storeRow.selected = false;
+      }
+      try {
+        await fetch('/api/v1/commercial/stn/dispatch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: row.id,
+            stnNo: row.stnNo,
+            dispatchLocation: row.receivedLocation || 'Site',
+            receiptName: memberName,
+            status: row.status || 'Taken'
+          })
+        });
+      } catch (e) {
+        console.warn('API error assigning member to STN Taken row:', e);
+      }
+    }
+    try {
+      localStorage.setItem('worklistStnData', JSON.stringify(worklistStnData));
+    } catch (e) {}
+    closeAddStnDispatchModal();
+    showToast('Member assigned successfully.');
+    applyFiltersAndRender();
+    renderWorklistToolbar();
+    updateWorklistSubmitVisibility();
+    return;
+  }
+
   const dispatchLocation = selLoc ? selLoc.value.trim() : '';
   const isWarehouse = dispatchLocation.toLowerCase() === 'warehouse';
   const receiptName = isWarehouse ? '' : (selName ? selName.value.trim() : '');
@@ -38866,21 +39185,30 @@ window.submitAddStnDispatchForm = async function() {
   }
 
   for (const row of targetRows) {
-    const nextStatus = row.status === 'Dispatch Planned' ? 'Dispatched' : 'Dispatch Approval Pending';
+    const isDispatchReqPending = String(row.status || '').trim().toLowerCase() === 'dispatch request pending';
+    const nextStatus = row.status === 'Dispatch Planned' ? 'Dispatched' : row.status;
     row.receivedLocation = dispatchLocation;
     row.received_location = dispatchLocation;
     row.receivedBy = receiptName;
     row.received_by = receiptName;
     row.status = nextStatus;
+    if (isDispatchReqPending) {
+      row.isPermanentHighlighted = true;
+      row.isGreenFont = true;
+    }
     row.selected = false;
 
-    const storeRow = worklistStnData.find(sr => String(sr.id) === String(row.id) || String(sr.stnNo) === String(row.stnNo));
+    const storeRow = worklistStnData.find(sr => String(sr.id) === String(row.id));
     if (storeRow) {
       storeRow.receivedLocation = dispatchLocation;
       storeRow.received_location = dispatchLocation;
       storeRow.receivedBy = receiptName;
       storeRow.received_by = receiptName;
       storeRow.status = nextStatus;
+      if (isDispatchReqPending) {
+        storeRow.isPermanentHighlighted = true;
+        storeRow.isGreenFont = true;
+      }
       storeRow.selected = false;
     }
 
@@ -38914,8 +39242,7 @@ window.submitAddStnDispatchForm = async function() {
   } catch(e) {}
 
   closeAddStnDispatchModal();
-  showToast('Dispatch details saved successfully.');
-  currentDataset = sortStnByStatusOrder(currentDataset);
+  showToast('Ship To details saved successfully.');
   applyFiltersAndRender();
   renderWorklistToolbar();
   updateWorklistSubmitVisibility();
@@ -40069,7 +40396,7 @@ function renderPmMaterialEntryTable() {
   }).join('');
 }
 
-window.savePmMaterialEntryRow = function() {
+window.savePmMaterialEntryRow = async function() {
   const descSel = document.getElementById('selPmMaterialEntryDesc');
   const qtyInp = document.getElementById('inpPmMaterialEntryQty');
   const remInp = document.getElementById('inpPmMaterialEntryRemarks');
@@ -40103,6 +40430,68 @@ window.savePmMaterialEntryRow = function() {
   window._pmMaterialEntryRows.push(entry);
   window._pmMaterialEntryRowsByItem[itemName] = [...window._pmMaterialEntryRows];
 
+  // Persist to project_materials DB so it appears in the Material page with Qty stored in MIR column
+  const activeProj = (typeof getActivePmProject === 'function') ? getActivePmProject() : (window.activePmProjectRow || null);
+  let poNo = activeProj ? (activeProj.poNo || activeProj.po_no || activeProj.poNumber) : '';
+  let siteId = activeProj ? (activeProj.siteId || activeProj.site_id) : '';
+  const custName = (activeProj && (activeProj.customerName || activeProj.customer)) ? (activeProj.customerName || activeProj.customer) : 'Indus Tower Ltd';
+  try {
+    if (!poNo) poNo = sessionStorage.getItem('nexus_project_po_no') || '';
+    if (!siteId) siteId = sessionStorage.getItem('nexus_project_site_id') || '';
+  } catch (e) {}
+
+  let savedToDb = false;
+  if (window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.saveProjectMaterial === 'function') {
+    try {
+      await window.NexusApi.commercial.saveProjectMaterial({
+        company_name: 'Nexus',
+        customer_name: custName,
+        po_no: poNo || '4500128951',
+        site_id: siteId || 'IN-123471',
+        materials_name: matDesc,
+        materials_description: matDesc,
+        uom: uom,
+        request_qty: qtyVal,
+        dispatched_qty: 0,
+        mrn_qty: 0,
+        jms_qty: 0,
+        rate: 0
+      });
+      savedToDb = true;
+    } catch (err) {
+      console.warn('Failed to persist material entry to project_materials:', err);
+    }
+  }
+
+  if (savedToDb && typeof window.loadProjectMaterialsFromApi === 'function') {
+    await window.loadProjectMaterialsFromApi(poNo || undefined, siteId || undefined);
+  } else {
+    const mirFormatted = Number(qtyVal || 0).toFixed(2);
+    const localRow = {
+      id: entry.id,
+      materialName: matDesc,
+      boqName: matDesc,
+      materials_name: matDesc,
+      uom: uom,
+      mir: mirFormatted,
+      min: '0.00',
+      mrr: '0.00',
+      mrn: '0.00',
+      net: '0.00',
+      jms: '0.00',
+      difference: '0.00',
+      rate: '0.00',
+      amount: '0.00',
+      raw_amount: 0
+    };
+    if (!Array.isArray(window.pmCurrentProjectMaterials)) window.pmCurrentProjectMaterials = [];
+    window.pmCurrentProjectMaterials.unshift(localRow);
+    if (currentProjectsView === 'project_material') {
+      currentDataset = [...window.pmCurrentProjectMaterials];
+      if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+    }
+  }
+
   if (qtyInp) qtyInp.value = '';
   if (remInp) remInp.value = '';
 
@@ -40113,7 +40502,7 @@ window.savePmMaterialEntryRow = function() {
   } else {
     renderPmMaterialEntryTable();
   }
-  showToast('Material saved to Materials table');
+  showToast('Material added to Material page (MIR updated)');
 };
 
 window.submitPmMaterialEntryToWhMin = function() {
@@ -41464,17 +41853,36 @@ function renderWorklistToolbar() {
   if (currentWorklistView === 'stn' || currentWorklistView === 'srn') {
     const isStn = currentWorklistView === 'stn';
     const isSrn = currentWorklistView === 'srn';
-    const hasSelected = currentDataset && currentDataset.some(r => r.selected);
-    const hasBoqRequestPendingSelected = (currentDataset || []).some(r => r.selected && r.status === 'BOQ Request Pending');
+    const hasStnTickableSelected = isStn && (currentDataset || []).some(r => {
+      if (!r.selected || r.isPermanentHighlighted) return false;
+      const st = String(r.status || '').trim().toLowerCase();
+      return st === 'boq request pending' || st === 'boq pending' || st === 'dispatch request pending';
+    });
+    const hasSrnTickableSelected = isSrn && (currentDataset || []).some(r => {
+      if (!r.selected || r.isPermanentHighlighted) return false;
+      const st = String(r.status || '').trim().toLowerCase();
+      return st === 'boq request pending' || st === 'boq pending';
+    });
+    const hasStnTakenSelected = isStn && (currentDataset || []).some(r => r.selected && !r.isPermanentHighlighted && String(r.status || '').trim().toLowerCase() === 'taken');
     const hasDispatchedOrCompleteSelected = isStn
       ? (currentDataset || []).some(r => r.selected && r.status === 'Dispatched')
       : (currentDataset || []).some(r => r.selected && (r.status === 'To Be Complete' || r.status === 'To Be Completed'));
     toolbar.innerHTML = `
       <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;"></div>
       <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto;">
-        ${hasBoqRequestPendingSelected ? `
-        <button type="button" class="toolbar-icon-btn btn-mail-action" id="btnWorklist${isStn ? 'Stn' : 'Srn'}Mail" data-tooltip="Send BOQ Request Mail" title="Send BOQ Request Mail" aria-label="Send BOQ Request Mail" style="cursor: pointer; display: inline-flex; align-items: center; justify-content: center;" onclick="${isStn ? 'sendStnBoqRequestMail()' : 'sendSrnBoqRequestMail()'}">
-          <img src="icons/mail.svg" alt="Mail" class="toolbar-icon-img" width="28" height="28">
+        ${hasStnTickableSelected ? `
+        <button type="button" class="toolbar-icon-btn btn-tick-action" id="btnWorklistStnTick" data-tooltip="Proceed" title="Proceed" aria-label="Proceed" style="cursor: pointer; display: inline-flex; align-items: center; justify-content: center;" onclick="handleWorklistStnTickAction()">
+          <img src="icons/Approve.svg" alt="Tick" class="toolbar-icon-img" width="28" height="28">
+        </button>
+        ` : ''}
+        ${hasSrnTickableSelected ? `
+        <button type="button" class="toolbar-icon-btn btn-tick-action" id="btnWorklistSrnTick" data-tooltip="Add BOQ" title="Add BOQ" aria-label="Add BOQ" style="cursor: pointer; display: inline-flex; align-items: center; justify-content: center;" onclick="handleWorklistSrnTickAction()">
+          <img src="icons/Approve.svg" alt="Tick" class="toolbar-icon-img" width="28" height="28">
+        </button>
+        ` : ''}
+        ${hasStnTakenSelected ? `
+        <button type="button" class="toolbar-icon-btn btn-man-action" id="btnWorklistStnTakenMembers" data-tooltip="Assign Member" title="Assign Member" aria-label="Assign Member" style="cursor: pointer; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: none; padding: 2px;" onclick="openStnTakenMemberModal()">
+          <img src="icons/man.svg" alt="Members" class="toolbar-icon-img" width="28" height="28" style="background: transparent; border: none;">
         </button>
         ` : ''}
         ${hasDispatchedOrCompleteSelected ? `
@@ -42350,9 +42758,11 @@ function renderWorklistToolbar() {
           </span>
           <span id="lblBankAmount" class="toolbar-amount-text toolbar-amount-green">${formattedTransferred}</span>
         </div>
+        ${(typeof getAuthenticatedUserRole === 'function' && getAuthenticatedUserRole() === 'Project Manager' && currentWorklistView === 'payment') ? '' : `
         <button type="button" class="toolbar-icon-btn btn-delete-action" id="btnDeleteAction" data-tooltip="Delete Selected" aria-label="Delete" style="display: ${hasSelected ? 'flex' : 'none'};">
           <img src="icons/Delete.svg" alt="Delete" class="toolbar-icon-img" width="28" height="28">
         </button>
+        `}
         <button type="button" class="toolbar-icon-btn btn-dashboard-action" id="btnPaymentDashboard" data-tooltip="Dashboard" title="Dashboard" aria-label="Dashboard" onclick="openCommercialDashboard('Payment')">
           <img src="icons/Dash board.svg" alt="Dashboard" class="toolbar-icon-img" width="28" height="28">
         </button>
@@ -45616,55 +46026,97 @@ function renderWorklistTableHead() {
     `;
   } else {
     const isPmMainPayment = (getAuthenticatedUserRole() === 'Project Manager' && currentWorklistView === 'payment');
-    thead.innerHTML = `
-      <tr class="master-view-header payment-view-header">
-        <th rowspan="2" class="th-select" style="width: 70px; min-width: 70px; max-width: 70px; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px; cursor: pointer;" onclick="togglePaymentSelectAll()">
-          <span>Select</span>
-        </th>
-        <th rowspan="2" style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px;">
-          <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
-            <span>Submit By</span>
-            <button type="button" class="filter-funnel-btn ${activeColumnFilters['submitBy'] ? 'has-active-filter' : ''}" data-filter-col="submitBy" title="Filter Submit By">&#9660;</button>
-          </div>
-        </th>
-        <th rowspan="2" style="white-space: nowrap; width: 140px; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; padding: 10px 6px;">
-          <span>Submission Date</span>
-        </th>
-        <th rowspan="2" style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px;">
-          <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
-            <span>Approved By</span>
-            <button type="button" class="filter-funnel-btn ${activeColumnFilters['approvedBy'] ? 'has-active-filter' : ''}" data-filter-col="approvedBy" title="Filter Approved By">&#9660;</button>
-          </div>
-        </th>
-        <th rowspan="2" style="text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px;">
-          <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
-            <span>Expense Head</span>
-            <button type="button" class="filter-funnel-btn ${activeColumnFilters['expenseHead'] ? 'has-active-filter' : ''}" data-filter-col="expenseHead" title="Filter Expense Head">&#9660;</button>
-          </div>
-        </th>
-        <th rowspan="2" style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px;">
-          <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
-            <span>Transfer To</span>
-            <button type="button" class="filter-funnel-btn ${activeColumnFilters['transferTo'] ? 'has-active-filter' : ''}" data-filter-col="transferTo" title="Filter Transfer To">&#9660;</button>
-          </div>
-        </th>
-        <th colspan="${isPmMainPayment ? 4 : 3}" class="th-amount-group" style="height: 39px; box-sizing: border-box; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: none !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; padding: 10px 8px; box-shadow: inset 0 -1px 0 #ffffff !important; position: sticky !important; top: 0 !important; z-index: 12 !important;">
-          <span>Amount</span>
-        </th>
-        <th rowspan="2" style="text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: none !important; border-left: 1.5px solid #ffffff !important; white-space: nowrap; padding: 10px 6px;">
-          <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
-            <span>Ageing</span>
-            <button type="button" class="filter-funnel-btn ${activeColumnFilters['ageing'] ? 'has-active-filter' : ''}" data-filter-col="ageing" title="Filter Ageing">&#9660;</button>
-          </div>
-        </th>
-      </tr>
-      <tr class="tr-sub-headers master-view-header payment-view-header">
-        ${isPmMainPayment ? `<th style="position: sticky !important; top: 39px !important; z-index: 11 !important; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: none !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: 1.5px solid #ffffff !important; box-shadow: none !important; padding: 6px 10px;">Requested</th>` : ''}
-        <th style="position: sticky !important; top: 39px !important; z-index: 11 !important; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: none !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: ${isPmMainPayment ? 'none' : '1.5px solid #ffffff'} !important; box-shadow: none !important; padding: 6px 10px;">Approved</th>
-        <th style="position: sticky !important; top: 39px !important; z-index: 11 !important; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: none !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; box-shadow: none !important; padding: 6px 10px;">Transferred</th>
-        <th style="position: sticky !important; top: 39px !important; z-index: 11 !important; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: none !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; box-shadow: none !important; padding: 6px 10px;">Payable</th>
-      </tr>
-    `;
+    if (isPmMainPayment) {
+      thead.innerHTML = `
+        <tr class="master-view-header payment-view-header">
+          <th style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Submit By</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['submitBy'] ? 'has-active-filter' : ''}" data-filter-col="submitBy" title="Filter Submit By">&#9660;</button>
+            </div>
+          </th>
+          <th style="white-space: nowrap; width: 140px; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; padding: 10px 6px;">
+            <span>Submission Date</span>
+          </th>
+          <th style="width: 28ch; max-width: 28ch; min-width: 24ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Site Name</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['siteName'] ? 'has-active-filter' : ''}" data-filter-col="siteName" title="Filter Site Name">&#9660;</button>
+            </div>
+          </th>
+          <th style="width: 24ch; max-width: 24ch; min-width: 20ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Sub-Project Type</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['subProjectType'] ? 'has-active-filter' : ''}" data-filter-col="subProjectType" title="Filter Sub-Project Type">&#9660;</button>
+            </div>
+          </th>
+          <th style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Transfer To</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['transferTo'] ? 'has-active-filter' : ''}" data-filter-col="transferTo" title="Filter Transfer To">&#9660;</button>
+            </div>
+          </th>
+          <th style="text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 8px;">
+            <span>Amount</span>
+          </th>
+          <th style="text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: none !important; border-left: none !important; white-space: nowrap; padding: 10px 6px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Ageing</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['ageing'] ? 'has-active-filter' : ''}" data-filter-col="ageing" title="Filter Ageing">&#9660;</button>
+            </div>
+          </th>
+        </tr>
+      `;
+    } else {
+      thead.innerHTML = `
+        <tr class="master-view-header payment-view-header">
+          <th rowspan="2" class="th-select" style="width: 70px; min-width: 70px; max-width: 70px; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px; cursor: pointer;" onclick="togglePaymentSelectAll()">
+            <span>Select</span>
+          </th>
+          <th rowspan="2" style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Submit By</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['submitBy'] ? 'has-active-filter' : ''}" data-filter-col="submitBy" title="Filter Submit By">&#9660;</button>
+            </div>
+          </th>
+          <th rowspan="2" style="white-space: nowrap; width: 140px; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; padding: 10px 6px;">
+            <span>Submission Date</span>
+          </th>
+          <th rowspan="2" style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Approved By</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['approvedBy'] ? 'has-active-filter' : ''}" data-filter-col="approvedBy" title="Filter Approved By">&#9660;</button>
+            </div>
+          </th>
+          <th rowspan="2" style="text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Expense Head</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['expenseHead'] ? 'has-active-filter' : ''}" data-filter-col="expenseHead" title="Filter Expense Head">&#9660;</button>
+            </div>
+          </th>
+          <th rowspan="2" style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Transfer To</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['transferTo'] ? 'has-active-filter' : ''}" data-filter-col="transferTo" title="Filter Transfer To">&#9660;</button>
+            </div>
+          </th>
+          <th colspan="3" class="th-amount-group" style="height: 39px; box-sizing: border-box; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: none !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; padding: 10px 8px; box-shadow: inset 0 -1px 0 #ffffff !important; position: sticky !important; top: 0 !important; z-index: 12 !important;">
+            <span>Amount</span>
+          </th>
+          <th rowspan="2" style="text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: none !important; border-left: 1.5px solid #ffffff !important; white-space: nowrap; padding: 10px 6px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Ageing</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['ageing'] ? 'has-active-filter' : ''}" data-filter-col="ageing" title="Filter Ageing">&#9660;</button>
+            </div>
+          </th>
+        </tr>
+        <tr class="tr-sub-headers master-view-header payment-view-header">
+          <th style="position: sticky !important; top: 39px !important; z-index: 11 !important; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: none !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: 1.5px solid #ffffff !important; box-shadow: none !important; padding: 6px 10px;">Approved</th>
+          <th style="position: sticky !important; top: 39px !important; z-index: 11 !important; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: none !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; box-shadow: none !important; padding: 6px 10px;">Transferred</th>
+          <th style="position: sticky !important; top: 39px !important; z-index: 11 !important; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: none !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; box-shadow: none !important; padding: 6px 10px;">Payable</th>
+        </tr>
+      `;
+    }
     rebindFilterButtons();
   }
 }
@@ -47900,10 +48352,8 @@ function applyFiltersAndRender() {
       const isStn = currentWorklistView === 'stn';
       const isSrn = currentWorklistView === 'srn';
       const sourceStore = isStn ? worklistStnData : worklistSrnData;
-      if (!currentDataset || currentDataset.length === 0 || !currentDataset.some(r => isStn ? r.stnNo : r.srnNo)) {
+      if (!currentDataset || currentDataset.length === 0 || !currentDataset.some(r => r.id !== undefined)) {
         currentDataset = sourceStore.map(item => ({ ...item }));
-        if (isStn) currentDataset = sortStnByStatusOrder(currentDataset);
-        else if (isSrn) currentDataset = sortSrnByStatusOrder(currentDataset);
       }
 
       filteredDataset = currentDataset.filter(row => {
@@ -47915,12 +48365,6 @@ function applyFiltersAndRender() {
         }
         return true;
       });
-
-      if (isStn) {
-        filteredDataset = sortStnByStatusOrder(filteredDataset);
-      } else if (isSrn) {
-        filteredDataset = sortSrnByStatusOrder(filteredDataset);
-      }
 
       if (filteredDataset.length === 0) {
         tbody.innerHTML = `
@@ -47934,14 +48378,20 @@ function applyFiltersAndRender() {
 
       const rowsHtml = filteredDataset.map((row) => {
         const numVal = isStn ? row.stnNo : row.srnNo;
-        const rawQty = parseFloat(row.qty);
-        const formattedQty = !isNaN(rawQty) ? rawQty.toFixed(2) : (row.qty || '0.00');
+        const hasQty = row.qty !== undefined && row.qty !== null && String(row.qty).trim() !== '';
+        const rawQty = hasQty ? parseFloat(row.qty) : NaN;
+        const formattedQty = !isNaN(rawQty) ? rawQty.toFixed(2) : '';
         const isSelectable = isStn ? isSelectableStnStatus(row) : isSelectableSrnStatus(row);
-        const isGreen = row.isGreenFont || row.fontColor === 'green';
-        const cellTextColor = isGreen ? '#008744 !important' : '#1e293b';
+        const isPermHighlighted = !!row.isPermanentHighlighted;
+        const isGreen = isPermHighlighted || row.isGreenFont || row.fontColor === 'green';
+        const cellTextColor = isPermHighlighted ? 'var(--primary-green-deep, #00796b) !important' : (isGreen ? '#008744 !important' : '#1e293b');
         const cellFontWeight = isGreen ? '600' : '500';
+        const trClass = isPermHighlighted ? 'row-approved-permanently' : ((row.selected && isSelectable) ? 'row-selected' : '');
+        const trStyle = isPermHighlighted
+          ? 'background: var(--primary-green-light, #e0f2f1) !important; color: var(--primary-green-deep, #00796b) !important; font-weight: 600;'
+          : `${(row.selected && isSelectable) ? 'background: var(--primary-glow, rgba(0, 203, 160, 0.14));' : ''} ${isGreen ? 'color: #008744 !important; font-weight: 600;' : ''}`;
         return `
-          <tr class="${(row.selected && isSelectable) ? 'row-selected' : ''}" data-row-id="${row.id}" style="${(row.selected && isSelectable) ? 'background: rgba(0, 203, 160, 0.08);' : ''} ${isGreen ? 'color: #008744 !important; font-weight: 600;' : ''}">
+          <tr class="${trClass}" data-row-id="${row.id}" style="${trStyle}">
             <!-- 1. Select: 8ch & center (Circle radio button with green select marker) -->
             ${isSelectable ? `
             <td class="td-select" onclick="toggleWorklistRowSelected('${row.id || row.srnNo}')" style="width: 8ch; min-width: 8ch; max-width: 8ch; text-align: center !important; vertical-align: middle; padding: 10px 6px; cursor: pointer;">
@@ -48001,7 +48451,7 @@ function applyFiltersAndRender() {
       }).join('');
 
       const hasSubmittableSelected = isStn
-        ? (currentDataset && currentDataset.some(r => r.selected && ['boq pending', 'dispatch request pending', 'dispatch planned'].includes(String(r.status || '').trim().toLowerCase())))
+        ? false
         : (currentDataset && currentDataset.some(r => r.selected && ['boq pending', 'document pending', 'dispatch request pending'].includes(String(r.status || '').trim().toLowerCase())));
 
       const submitRowHtml = hasSubmittableSelected ? `
@@ -50152,55 +50602,92 @@ function applyFiltersAndRender() {
       updateMasterPoSubmitVisibility();
     } else {
       const isPmMainPayment = (worklistRole === 'Project Manager' && currentWorklistView === 'payment');
-      const visiblePaymentRows = (filteredDataset || []).filter(row => {
-        const payVal = parseFloat(String(row.payableAmount !== undefined ? row.payableAmount : (row.payable || 0)).replace(/₹/g, '').replace(/,/g, '').trim());
-        return isNaN(payVal) || payVal > 0.005;
-      });
-      tbody.innerHTML = visiblePaymentRows.map(row => {
-        const isSelected = row.selected;
-        const isProject = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'project') ||
-                          !['purchase', 'employee', 'transport', 'accounts', 'admin', 'statutory'].includes((row.expenseHead || '').trim().toLowerCase());
-        const isPurchase = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'purchase');
-        const isEmployee = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'employee');
-        const isTransport = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'transport');
-        const isAccounts = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'accounts');
-        const isAdmin = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'admin');
-        const isStatutory = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'statutory');
-        return `
-          <tr class="${isSelected ? 'row-selected' : ''}" data-row-id="${row.id}">
-            <td class="td-select">
-              <div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="selectRow('${row.id}')" aria-label="Select row"></div>
-            </td>
-            <td style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-              ${isProject 
-                ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistProjectPayment('${row.submitBy}', '${row.id}'); return false;">${row.submitBy}</a>`
-                : isPurchase
-                  ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistPurchasePayment('${row.id}'); return false;">${row.submitBy}</a>`
-                  : isEmployee
-                    ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistEmployeePayment('${row.id}'); return false;">${row.submitBy}</a>`
-                    : isTransport
-                      ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistTransportPayment('${row.id}'); return false;">${row.submitBy}</a>`
-                      : isAccounts
-                        ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistAccountsPayment('${row.id}'); return false;">${row.submitBy}</a>`
-                        : isAdmin
-                          ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistAdminPayment('${row.id}'); return false;">${row.submitBy}</a>`
-                          : isStatutory
-                            ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistStatutoryPayment('${row.id}'); return false;">${row.submitBy}</a>`
-                            : `<span>${row.submitBy}</span>`
-              }
-            </td>
-            <td class="td-center" style="white-space: nowrap; width: 140px;">${row.submissionDate}</td>
-            <td style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${row.approvedBy}</td>
-            <td>${row.expenseHead}</td>
-            <td style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${row.transferTo}</td>
-            ${isPmMainPayment ? `<td class="td-amount cell-requested" style="text-align: right !important; padding-right: 14px; color: #334155 !important; font-weight: 600;">${row.requestedAmount || row.approvedAmount || ''}</td>` : ''}
-            <td class="td-amount cell-approved" style="text-align: right !important; padding-right: 14px; color: #0454e4 !important; font-weight: 600;"><span class="text-approved" style="color: #0454e4 !important; font-weight: 600;">${row.approvedAmount || ''}</span></td>
-            <td class="td-amount cell-transferred" style="text-align: right !important; padding-right: 14px; color: #008744 !important; font-weight: 600;"><span class="text-transferred" style="color: #008744 !important; font-weight: 600; text-decoration: none !important;">${row.transferredAmount || ''}</span></td>
-            <td class="td-amount cell-payable" style="text-align: right !important; padding-right: 14px; color: #ef4444 !important; font-weight: 600;"><span class="text-payable" style="color: #ef4444 !important; font-weight: 600;">${row.payableAmount || ''}</span></td>
-            <td class="td-center">${row.ageing}</td>
-          </tr>
-        `;
-      }).join('');
+      const visiblePaymentRows = filteredDataset || [];
+      if (isPmMainPayment) {
+        tbody.innerHTML = visiblePaymentRows.map(row => {
+          const isProject = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'project') ||
+                            !['purchase', 'employee', 'transport', 'accounts', 'admin', 'statutory'].includes((row.expenseHead || '').trim().toLowerCase());
+          const isPurchase = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'purchase');
+          const isEmployee = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'employee');
+          const isTransport = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'transport');
+          const isAccounts = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'accounts');
+          const isAdmin = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'admin');
+          const isStatutory = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'statutory');
+          return `
+            <tr data-row-id="${row.id}">
+              <td style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                ${isProject 
+                  ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistProjectPayment('${row.submitBy}', '${row.id}'); return false;">${row.submitBy}</a>`
+                  : isPurchase
+                    ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistPurchasePayment('${row.id}'); return false;">${row.submitBy}</a>`
+                    : isEmployee
+                      ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistEmployeePayment('${row.id}'); return false;">${row.submitBy}</a>`
+                      : isTransport
+                        ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistTransportPayment('${row.id}'); return false;">${row.submitBy}</a>`
+                        : isAccounts
+                          ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistAccountsPayment('${row.id}'); return false;">${row.submitBy}</a>`
+                          : isAdmin
+                            ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistAdminPayment('${row.id}'); return false;">${row.submitBy}</a>`
+                            : isStatutory
+                              ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistStatutoryPayment('${row.id}'); return false;">${row.submitBy}</a>`
+                              : `<span>${row.submitBy}</span>`
+                }
+              </td>
+              <td class="td-center" style="white-space: nowrap; width: 140px;">${row.submissionDate || ''}</td>
+              <td style="width: 28ch; max-width: 28ch; min-width: 24ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${row.siteName || ''}</td>
+              <td style="width: 24ch; max-width: 24ch; min-width: 20ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${row.subProjectType || ''}</td>
+              <td style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${row.transferTo || ''}</td>
+              <td class="td-amount cell-approved" style="text-align: right !important; padding-right: 14px; color: #0454e4 !important; font-weight: 600;">${row.approvedAmount || row.requestedAmount || ''}</td>
+              <td class="td-center">${row.ageing ?? ''}</td>
+            </tr>
+          `;
+        }).join('');
+      } else {
+        tbody.innerHTML = visiblePaymentRows.map(row => {
+          const isSelected = row.selected;
+          const isProject = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'project') ||
+                            !['purchase', 'employee', 'transport', 'accounts', 'admin', 'statutory'].includes((row.expenseHead || '').trim().toLowerCase());
+          const isPurchase = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'purchase');
+          const isEmployee = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'employee');
+          const isTransport = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'transport');
+          const isAccounts = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'accounts');
+          const isAdmin = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'admin');
+          const isStatutory = (row.expenseHead && row.expenseHead.trim().toLowerCase() === 'statutory');
+          return `
+            <tr class="${isSelected ? 'row-selected' : ''}" data-row-id="${row.id}">
+              <td class="td-select">
+                <div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="selectRow('${row.id}')" aria-label="Select row"></div>
+              </td>
+              <td style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                ${isProject 
+                  ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistProjectPayment('${row.submitBy}', '${row.id}'); return false;">${row.submitBy}</a>`
+                  : isPurchase
+                    ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistPurchasePayment('${row.id}'); return false;">${row.submitBy}</a>`
+                    : isEmployee
+                      ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistEmployeePayment('${row.id}'); return false;">${row.submitBy}</a>`
+                      : isTransport
+                        ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistTransportPayment('${row.id}'); return false;">${row.submitBy}</a>`
+                        : isAccounts
+                          ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistAccountsPayment('${row.id}'); return false;">${row.submitBy}</a>`
+                          : isAdmin
+                            ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistAdminPayment('${row.id}'); return false;">${row.submitBy}</a>`
+                            : isStatutory
+                              ? `<a href="#" class="req-link clickable-project-link" onclick="openWorklistStatutoryPayment('${row.id}'); return false;">${row.submitBy}</a>`
+                              : `<span>${row.submitBy}</span>`
+                }
+              </td>
+              <td class="td-center" style="white-space: nowrap; width: 140px;">${row.submissionDate}</td>
+              <td style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${row.approvedBy}</td>
+              <td>${row.expenseHead}</td>
+              <td style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${row.transferTo}</td>
+              <td class="td-amount cell-approved" style="text-align: right !important; padding-right: 14px; color: #0454e4 !important; font-weight: 600;"><span class="text-approved" style="color: #0454e4 !important; font-weight: 600;">${row.approvedAmount || ''}</span></td>
+              <td class="td-amount cell-transferred" style="text-align: right !important; padding-right: 14px; color: #008744 !important; font-weight: 600;"><span class="text-transferred" style="color: #008744 !important; font-weight: 600; text-decoration: none !important;">${row.transferredAmount || ''}</span></td>
+              <td class="td-amount cell-payable" style="text-align: right !important; padding-right: 14px; color: #ef4444 !important; font-weight: 600;"><span class="text-payable" style="color: #ef4444 !important; font-weight: 600;">${row.payableAmount || ''}</span></td>
+              <td class="td-center">${row.ageing}</td>
+            </tr>
+          `;
+        }).join('');
+      }
     }
   } else if (currentModule === 'projects') {
     if (currentProjectsView === 'project_service_vendor_detail') {
@@ -50373,15 +50860,36 @@ function applyFiltersAndRender() {
         totalAmountEl.textContent = formatInr(sumMat);
       }
     } else if (currentProjectsView === 'project_expenses') {
-      tbody.innerHTML = filteredDataset.map(row => `
+      const formatProjectExpenseStatus = (row) => {
+        const rawStatus = String(row.status || '').trim();
+        const sLower = rawStatus.toLowerCase();
+        const transNum = (row.raw_transferred !== undefined && row.raw_transferred !== null)
+          ? Number(row.raw_transferred)
+          : (parseFloat(String(row.transferred || '0').replace(/,/g, '')) || 0);
+        const payNum = (row.raw_payable !== undefined && row.raw_payable !== null)
+          ? Number(row.raw_payable)
+          : (parseFloat(String(row.payable || '0').replace(/,/g, '')) || 0);
+
+        if (sLower === 'transferred' || sLower === 'completed' || sLower === 'paid' || (transNum > 0 && payNum <= 0.005)) {
+          return { label: 'Transferred', color: '#008744' };
+        }
+        if (sLower.startsWith('pending with ')) {
+          return { label: rawStatus, color: '#d97706' };
+        }
+        if (sLower === 'submitted to master' || sLower === 'master pending' || sLower === 'approved') {
+          return { label: 'Pending with Master', color: '#d97706' };
+        }
+        if (sLower === 'master approved' || sLower === 'accounts pending') {
+          return { label: 'Pending with Accounts Manager', color: '#d97706' };
+        }
+        return { label: 'Pending with Project Manager', color: '#d97706' };
+      };
+      tbody.innerHTML = filteredDataset.map(row => {
+        const stInfo = formatProjectExpenseStatus(row);
+        return `
         <tr class="projects-data-row" data-row-id="${row.id}">
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.requestDate || ''}</td>
           <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">${row.requestBy || ''}</td>
-          <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; padding: 10px 14px; cursor: pointer;" onclick="openExpenseTypeDetailsModal('${(row.expenseType || row.expenseDescription || '').replace(/'/g, "\\'")}'); return false;">
-            <a href="#" class="td-link-blue" onclick="event.preventDefault(); event.stopPropagation(); openExpenseTypeDetailsModal('${(row.expenseType || row.expenseDescription || '').replace(/'/g, "\\'")}'); return false;" style="color: #0454e4 !important; font-weight: 600; text-decoration: none !important; cursor: pointer;">
-              ${row.expenseType || row.expenseDescription || ''}
-            </a>
-          </td>
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px;">${row.request || ''}</td>
           <td class="cell-approved" style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #0454e4 !important; font-weight: 600;">
             <span class="text-approved" style="color: #0454e4 !important; font-weight: 600;">${row.approved || ''}</span>
@@ -50393,9 +50901,9 @@ function applyFiltersAndRender() {
             <span class="text-payable" style="color: #ef4444 !important; font-weight: 600;">${row.payable || ''}</span>
           </td>
           <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; padding: 10px 14px; color: #1e293b; border-left: 1px solid #e2e8f0;">${row.transferTo || ''}</td>
-          <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: left !important; padding: 10px 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${(row.status || '').replace(/"/g, '&quot;')}">${row.status || ''}</td>
+          <td style="width: 26ch; min-width: 22ch; max-width: 28ch; text-align: left !important; padding: 10px 14px; font-weight: 600; color: ${stInfo.color}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${stInfo.label.replace(/"/g, '&quot;')}">${stInfo.label}</td>
         </tr>
-      `).join('');
+      `; }).join('');
     } else if (currentProjectsView === 'supply_details') {
       tbody.innerHTML = filteredDataset.map(row => `
         <tr class="projects-data-row" data-row-id="${row.id}">
@@ -58284,11 +58792,17 @@ window.openWorklistProjectPayment = async function(reqCode, rowId) {
       try {
         const res = await window.NexusApi.commercial.getProjectExpenses();
         if (res && res.data && Array.isArray(res.data)) {
-          const matched = res.data.filter(exp => (exp.requestNumber === reqCode || String(exp.expenseId) === String(rowId) || String(exp.id) === String(rowId)));
+          const isPmOpen = (typeof getAuthenticatedUserRole === 'function' && getAuthenticatedUserRole() === 'Project Manager');
+          const roleData = res.data.filter(exp => {
+            if (!isPmOpen) return true;
+            const sLower = String(exp.status || '').trim().toLowerCase();
+            return !(sLower === 'submitted to master' || sLower === 'master pending' || sLower === 'master approved' || sLower === 'completed' || sLower === 'partially transferred');
+          });
+          const matched = roleData.filter(exp => (exp.requestNumber === reqCode || String(exp.expenseId) === String(rowId) || String(exp.id) === String(rowId)));
           if (matched.length > 0) {
             payRecord = { items: matched };
           } else {
-            payRecord = { items: res.data };
+            payRecord = { items: roleData };
           }
         }
       } catch (e) {
@@ -69581,11 +70095,23 @@ window.submitRemarksModal = async function() {
 
     if (isPmSubmitToMaster) {
       const submittedIds = new Set(approvedRows.map(r => r.id));
+      const submittedExpenseIds = new Set(approvedRows.map(r => String(r.expenseId || (r.id && r.id.startsWith('wpp-') ? r.id.replace('wpp-', '') : ''))));
       worklistProjectPaymentItems = worklistProjectPaymentItems.filter(r => !submittedIds.has(r.id));
       isProjectPaymentEditing = false;
 
       if (typeof window.loadMasterPaymentDataFromApi === 'function') {
         await window.loadMasterPaymentDataFromApi(false);
+      }
+
+      // Ensure moved rows never remain in Project Manager's Payment page
+      if (Array.isArray(paymentData)) {
+        paymentData = paymentData
+          .map(p => {
+            if (!Array.isArray(p.items)) return p;
+            const remainingItems = p.items.filter(it => !submittedExpenseIds.has(String(it.expenseId || '')));
+            return { ...p, items: remainingItems };
+          })
+          .filter(p => !Array.isArray(p.items) || p.items.length > 0);
       }
 
       window.closeRemarksModal();

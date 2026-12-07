@@ -4223,6 +4223,47 @@ class CommercialProjectService:
 
         expenses = query.all()
 
+        # Build TelecomProject lookup for site_name & sub_project_type
+        proj_by_po = {}
+        proj_by_site = {}
+        try:
+            po_nos_all = list({str(e.po_no).strip() for e in expenses if e.po_no and str(e.po_no).strip()})
+            site_ids_all = list({str(e.site_id).strip() for e in expenses if e.site_id and str(e.site_id).strip()})
+            if po_nos_all or site_ids_all:
+                conds = []
+                if po_nos_all:
+                    conds.append(TelecomProject.po_no.in_(po_nos_all))
+                if site_ids_all:
+                    conds.append(TelecomProject.site_id.in_(site_ids_all))
+                for prj in self.db.query(
+                    TelecomProject.po_no,
+                    TelecomProject.site_id,
+                    TelecomProject.site_name,
+                    TelecomProject.sub_project_type,
+                ).filter(or_(*conds)).all():
+                    pno = str(prj.po_no or "").strip()
+                    sid = str(prj.site_id or "").strip()
+                    info = (str(prj.site_name or "").strip(), str(prj.sub_project_type or "").strip())
+                    if pno and pno not in proj_by_po:
+                        proj_by_po[pno] = info
+                    if sid and sid not in proj_by_site:
+                        proj_by_site[sid] = info
+        except Exception:
+            pass
+
+        site_name_by_id = {}
+        try:
+            from app.models.indus_site import IndusCustomerSite
+            site_ids_all = list({str(e.site_id).strip() for e in expenses if e.site_id and str(e.site_id).strip()})
+            if site_ids_all:
+                for sr in self.db.query(IndusCustomerSite.site_id, IndusCustomerSite.site_name).filter(IndusCustomerSite.site_id.in_(site_ids_all)).all():
+                    sid = str(sr.site_id or "").strip()
+                    sname = str(sr.site_name or "").strip()
+                    if sid and sname and sid not in site_name_by_id:
+                        site_name_by_id[sid] = sname
+        except Exception:
+            pass
+
         # Build Master GST rate lookup by item code (with name/description fallback)
         gst_by_code = {}
         gst_by_name = {}
@@ -4338,7 +4379,11 @@ class CommercialProjectService:
 
             resolved_gst_rate = _resolve_gst_rate(exp)
 
-
+            pno_key = str(exp.po_no or "").strip()
+            sid_key = str(exp.site_id or "").strip()
+            p_info = proj_by_po.get(pno_key) or proj_by_site.get(sid_key) or ("", "")
+            resolved_site_name = p_info[0] or site_name_by_id.get(sid_key, "")
+            resolved_sub_project_type = p_info[1] or ""
 
             results.append({
 
@@ -4349,6 +4394,10 @@ class CommercialProjectService:
                 "poNo": exp.po_no or "",
 
                 "siteId": exp.site_id or "",
+
+                "siteName": resolved_site_name,
+
+                "subProjectType": resolved_sub_project_type,
 
                 "requestNumber": exp.request_number or "",
 

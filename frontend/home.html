@@ -4414,8 +4414,8 @@
           </div>
 
           <div class="pm-project-details-body">
-            <!-- 1. Layout for NEW BUILD (3 Columns: 6 inputs, 6 toggles, 6 toggles) -->
-            <div id="pmNewBuildLayout" style="display: grid; grid-template-columns: 1.35fr 1fr 1fr; column-gap: 36px; row-gap: 16px; margin-bottom: 24px; align-items: start;">
+            <!-- 1. Layout for NEW BUILD (3 Columns: 6 dropdowns, 4 toggles, 4 toggles) -->
+            <div id="pmNewBuildLayout" style="display: grid; grid-template-columns: 1.35fr 1fr 1fr; column-gap: 32px; row-gap: 14px; margin-bottom: 20px; align-items: start;">
               <!-- Column 1: 6 Dropdown Fields -->
               <div style="display: flex; flex-direction: column; gap: 14px;">
                 <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 14px;">
@@ -4488,7 +4488,7 @@
                 </div>
               </div>
 
-              <!-- Column 2: 6 Middle Toggles -->
+              <!-- Column 2: 4 Middle Toggles -->
               <div style="display: flex; flex-direction: column; gap: 14px;">
                 <div class="pm-toggle-row">
                   <span class="pm-field-label">Site Survey</span>
@@ -4500,28 +4500,10 @@
                   </div>
                 </div>
                 <div class="pm-toggle-row">
-                  <span class="pm-field-label">TSP Materials</span>
-                  <div class="pm-toggle-switch-wrapper">
-                    <label class="pm-project-toggle-switch">
-                      <input type="checkbox" id="chkPmTspMaterials" onchange="handlePmToggleChange('tspMaterials', this)">
-                      <span class="pm-project-toggle-slider"></span>
-                    </label>
-                  </div>
-                </div>
-                <div class="pm-toggle-row">
                   <span class="pm-field-label">Quality Audit</span>
                   <div class="pm-toggle-switch-wrapper">
                     <label class="pm-project-toggle-switch">
                       <input type="checkbox" id="chkPmQualityAudit" onchange="handlePmToggleChange('qualityAudit', this)">
-                      <span class="pm-project-toggle-slider"></span>
-                    </label>
-                  </div>
-                </div>
-                <div class="pm-toggle-row">
-                  <span class="pm-field-label">STN</span>
-                  <div class="pm-toggle-switch-wrapper">
-                    <label class="pm-project-toggle-switch">
-                      <input type="checkbox" id="chkPmStn" onchange="handlePmToggleChange('stn', this)">
                       <span class="pm-project-toggle-slider"></span>
                     </label>
                   </div>
@@ -4546,17 +4528,8 @@
                 </div>
               </div>
 
-              <!-- Column 3: 6 Right Toggles -->
+              <!-- Column 3: 4 Right Toggles -->
               <div style="display: flex; flex-direction: column; gap: 14px;">
-                <div class="pm-toggle-row">
-                  <span class="pm-field-label">SRN</span>
-                  <div class="pm-toggle-switch-wrapper">
-                    <label class="pm-project-toggle-switch">
-                      <input type="checkbox" id="chkPmSrn" onchange="handlePmToggleChange('srn', this)">
-                      <span class="pm-project-toggle-slider"></span>
-                    </label>
-                  </div>
-                </div>
                 <div class="pm-toggle-row">
                   <span class="pm-field-label">Electrical Works</span>
                   <div class="pm-toggle-switch-wrapper">
@@ -4571,15 +4544,6 @@
                   <div class="pm-toggle-switch-wrapper">
                     <label class="pm-project-toggle-switch">
                       <input type="checkbox" id="chkPmAdditionalApproval" onchange="handlePmToggleChange('additionalApproval', this)">
-                      <span class="pm-project-toggle-slider"></span>
-                    </label>
-                  </div>
-                </div>
-                <div class="pm-toggle-row">
-                  <span class="pm-field-label">CAM</span>
-                  <div class="pm-toggle-switch-wrapper">
-                    <label class="pm-project-toggle-switch">
-                      <input type="checkbox" id="chkPmCam" onchange="handlePmToggleChange('cam', this)">
                       <span class="pm-project-toggle-slider"></span>
                     </label>
                   </div>
@@ -4605,9 +4569,9 @@
               </div>
             </div>
 
-            <!-- 2. Layout for NON-NEW BUILD (2 Columns: 7 toggles, 7 toggles) -->
-            <div id="pmNonNewBuildLayout" style="display: none; grid-template-columns: 1fr 1fr; column-gap: 40px; row-gap: 16px; margin-bottom: 24px; align-items: start;">
-              <!-- Left Column: 7 Items (2 disabled inputs + 5 toggles) -->
+            <!-- 2. Layout for NON-NEW BUILD (2 Columns: 5x5 aligned fields) -->
+            <div id="pmNonNewBuildLayout" style="display: none; grid-template-columns: 1fr 1fr; column-gap: 40px; row-gap: 14px; margin-bottom: 20px; align-items: start;">
+              <!-- Left Column: 5 Items (2 disabled inputs + 3 toggles) -->
               <div style="display: flex; flex-direction: column; gap: 14px;">
                 <!-- 1. District -->
                 <div class="pm-field-row" style="display: flex; align-items: center; justify-content: space-between; gap: 14px;">
@@ -4637,17 +4601,7 @@
                     </label>
                   </div>
                 </div>
-                <!-- 4. TSP Materials -->
-                <div class="pm-toggle-row">
-                  <span class="pm-field-label">TSP Materials</span>
-                  <div class="pm-toggle-switch-wrapper">
-                    <label class="pm-project-toggle-switch">
-                      <input type="checkbox" id="chkPmNonNbTspMaterials" onchange="handlePmToggleChange('tspMaterials', this)">
-                      <span class="pm-project-toggle-slider"></span>
-                    </label>
-                  </div>
-                </div>
-                <!-- 5. Quality Audit -->
+                <!-- 4. Quality Audit -->
                 <div class="pm-toggle-row">
                   <span class="pm-field-label">Quality Audit</span>
                   <div class="pm-toggle-switch-wrapper">
@@ -4657,17 +4611,7 @@
                     </label>
                   </div>
                 </div>
-                <!-- 6. STN -->
-                <div class="pm-toggle-row">
-                  <span class="pm-field-label">STN</span>
-                  <div class="pm-toggle-switch-wrapper">
-                    <label class="pm-project-toggle-switch">
-                      <input type="checkbox" id="chkPmNonNbStn" onchange="handlePmToggleChange('stn', this)">
-                      <span class="pm-project-toggle-slider"></span>
-                    </label>
-                  </div>
-                </div>
-                <!-- 7. Civil Works -->
+                <!-- 5. Civil Works -->
                 <div class="pm-toggle-row">
                   <span class="pm-field-label">Civil Works</span>
                   <div class="pm-toggle-switch-wrapper">
@@ -4679,7 +4623,7 @@
                 </div>
               </div>
 
-              <!-- Right Column: 7 Items (7 Toggles) -->
+              <!-- Right Column: 5 Items (5 Toggles) -->
               <div style="display: flex; flex-direction: column; gap: 14px;">
                 <!-- 1. PTW -->
                 <div class="pm-toggle-row">
@@ -4691,17 +4635,7 @@
                     </label>
                   </div>
                 </div>
-                <!-- 2. SRN -->
-                <div class="pm-toggle-row">
-                  <span class="pm-field-label">SRN</span>
-                  <div class="pm-toggle-switch-wrapper">
-                    <label class="pm-project-toggle-switch">
-                      <input type="checkbox" id="chkPmNonNbSrn" onchange="handlePmToggleChange('srn', this)">
-                      <span class="pm-project-toggle-slider"></span>
-                    </label>
-                  </div>
-                </div>
-                <!-- 3. Electrical Works -->
+                <!-- 2. Electrical Works -->
                 <div class="pm-toggle-row">
                   <span class="pm-field-label">Electrical Works</span>
                   <div class="pm-toggle-switch-wrapper">
@@ -4711,7 +4645,7 @@
                     </label>
                   </div>
                 </div>
-                <!-- 4. Additional Approval -->
+                <!-- 3. Additional Approval -->
                 <div class="pm-toggle-row">
                   <span class="pm-field-label">Additional Approval</span>
                   <div class="pm-toggle-switch-wrapper">
@@ -4721,17 +4655,7 @@
                     </label>
                   </div>
                 </div>
-                <!-- 5. CAM -->
-                <div class="pm-toggle-row">
-                  <span class="pm-field-label">CAM</span>
-                  <div class="pm-toggle-switch-wrapper">
-                    <label class="pm-project-toggle-switch">
-                      <input type="checkbox" id="chkPmNonNbCam" onchange="handlePmToggleChange('cam', this)">
-                      <span class="pm-project-toggle-slider"></span>
-                    </label>
-                  </div>
-                </div>
-                <!-- 6. Pole Mounts -->
+                <!-- 4. Pole Mounts -->
                 <div class="pm-toggle-row">
                   <span class="pm-field-label">Pole Mounts</span>
                   <div class="pm-toggle-switch-wrapper">
@@ -4741,7 +4665,7 @@
                     </label>
                   </div>
                 </div>
-                <!-- 7. Service Contract -->
+                <!-- 5. Service Contract -->
                 <div class="pm-toggle-row">
                   <span class="pm-field-label">Service Contract</span>
                   <div class="pm-toggle-switch-wrapper">
@@ -6238,11 +6162,38 @@
                 </button>
               </div>
             </div>
-            <!-- Submit icon below the last field as centered -->
+            <div id="grpStnBoqInfraDesc" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label for="selStnBoqInfraDesc" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 160px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">Infra Description <span style="color: #ef4444;">*</span></label>
+              <div style="flex: 1; position: relative;">
+                <select id="selStnBoqInfraDesc" class="form-input-control"
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #1e293b; outline: none; background: #ffffff; box-sizing: border-box;">
+                  <option value="">Select Infra Description</option>
+                </select>
+              </div>
+            </div>
+            <div id="grpStnBoqInstallType" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label for="selStnBoqInstallType" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 160px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">Installation Type <span style="color: #ef4444;">*</span></label>
+              <div style="flex: 1; position: relative;">
+                <select id="selStnBoqInstallType" class="form-input-control"
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #1e293b; outline: none; background: #ffffff; box-sizing: border-box;">
+                  <option value="">Select Installation Type</option>
+                  <option value="Additional">Additional</option>
+                  <option value="Replacement">Replacement</option>
+                </select>
+              </div>
+            </div>
+            <div id="grpStnBoqQty" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label for="txtStnBoqQty" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 160px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">Qty <span style="color: #ef4444;">*</span></label>
+              <div style="flex: 1; position: relative;">
+                <input type="number" step="any" min="0" class="form-input-control" id="txtStnBoqQty" placeholder="Enter Qty"
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #1e293b; outline: none; box-sizing: border-box;">
+              </div>
+            </div>
+            <!-- Save icon below the last field as centered -->
             <div style="display: flex; justify-content: center; align-items: center; margin-top: 14px; padding-top: 8px;">
               <button type="button" class="toolbar-icon-btn btn-submit-action" id="btnSubmitAddStnBoq" onclick="submitAddStnBoqForm()"
-                title="Submit BOQ" aria-label="Submit" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: flex; align-items: center; justify-content: center;">
-                <img src="icons/Submit.svg" alt="Submit" width="36" height="36">
+                title="Save BOQ" aria-label="Save" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: flex; align-items: center; justify-content: center;">
+                <img src="icons/Save.svg" alt="Save" width="36" height="36">
               </button>
             </div>
           </div>
@@ -6262,7 +6213,7 @@
             </div>
           </div>
           <div class="side-form-body" style="padding: 16px 24px 24px 24px; display: flex; flex-direction: column; gap: 16px;">
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+            <div id="grpStnDispatchLocation" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
               <label for="selStnDispatchLocation" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 160px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">Dispatch Location <span style="color: #ef4444;">*</span></label>
               <div style="flex: 1; position: relative;">
                 <select id="selStnDispatchLocation" onchange="handleStnDispatchLocationChange()" class="form-input-control"
@@ -6273,18 +6224,18 @@
               </div>
             </div>
             <div id="grpStnReceiptName" style="display: none; align-items: center; justify-content: space-between; gap: 16px;">
-              <label for="selStnReceiptName" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 160px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">Receipt Name <span style="color: #ef4444;">*</span></label>
+              <label id="lblStnReceiptName" for="selStnReceiptName" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 160px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">Receipt Name <span style="color: #ef4444;">*</span></label>
               <div style="flex: 1; position: relative;">
                 <select id="selStnReceiptName" class="form-input-control"
                   style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; outline: none; background: #ffffff; box-sizing: border-box;">
                 </select>
               </div>
             </div>
-            <!-- Submit icon below the last field as centered -->
+            <!-- Save icon below the last field as centered -->
             <div style="display: flex; justify-content: center; align-items: center; margin-top: 14px; padding-top: 8px;">
               <button type="button" class="toolbar-icon-btn btn-submit-action" id="btnSubmitAddStnDispatch" onclick="submitAddStnDispatchForm()"
-                title="Submit Dispatch Details" aria-label="Submit" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: flex; align-items: center; justify-content: center;">
-                <img src="icons/Submit.svg" alt="Submit" width="36" height="36">
+                title="Save Dispatch Details" aria-label="Save" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: flex; align-items: center; justify-content: center;">
+                <img src="icons/Save.svg" alt="Save" width="36" height="36">
               </button>
             </div>
           </div>

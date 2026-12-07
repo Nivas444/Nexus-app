@@ -220,7 +220,7 @@ async function loadCommercialProjectsFromApi() {
               electricalWorks: !!p.electricalWorks,
               additionalApproval: !!p.additionalApproval,
               serviceContract: !!p.serviceContract,
-              materials: p.materials || (p.tspMaterials ? 'Dispatched' : 'Pending'),
+              materials: p.materials || '',
               supportRequired: p.supportRequired || '',
               pendingWith: p.pendingWith || '',
               remarks: p.remarks || '',
@@ -11441,6 +11441,30 @@ function normalizeWorklistRemarksVal(rem, idx = 0) {
   return (idx % 2 === 0) ? 'i-map pending' : 'received';
 }
 
+function computeStnAgeingFromBoqDate(boqDateStr) {
+  const raw = String(boqDateStr || '').trim();
+  if (!raw) return '';
+  let dObj = null;
+  const parts = raw.split(/[-/]/);
+  if (parts.length === 3) {
+    if (parts[0].length === 4) {
+      dObj = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+    } else if (parts[2].length === 4) {
+      dObj = new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0]));
+    }
+  }
+  if (!dObj || isNaN(dObj.getTime())) {
+    const parsed = new Date(raw);
+    if (!isNaN(parsed.getTime())) dObj = parsed;
+  }
+  if (!dObj || isNaN(dObj.getTime())) return '';
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  dObj.setHours(0, 0, 0, 0);
+  const diffDays = Math.max(0, Math.floor((today.getTime() - dObj.getTime()) / (1000 * 60 * 60 * 24)));
+  return `${diffDays} Days`;
+}
+
 function normalizeWorklistStnItem(item, idx = 0) {
   let st = item.status;
   if (!st) {
@@ -11454,6 +11478,7 @@ function normalizeWorklistStnItem(item, idx = 0) {
   const hasSavedShipTo = stLow === 'dispatch request pending' && !!(item.receivedLocation || item.received_location);
   const hasSavedTakenMember = stLow === 'taken' && !!(item.receivedBy || item.received_by);
   const isPerm = !!item.isPermanentHighlighted || hasSavedShipTo || hasSavedTakenMember;
+  const computedAgeing = item.boqDate ? computeStnAgeingFromBoqDate(item.boqDate) : '';
   return {
     ...item,
     status: st,
@@ -11468,7 +11493,7 @@ function normalizeWorklistStnItem(item, idx = 0) {
     materialDispatchDate: item.materialDispatchDate || item.dispatchDate || item.material_dispatch_date || item.documentDate || '',
     qty: hasQtyVal ? normalizeWorklistQtyVal(item.qty) : '',
     remarks: (item.remarks !== undefined && item.remarks !== null && String(item.remarks).trim() !== '') ? String(item.remarks).trim() : '',
-    ageing: item.ageing || '',
+    ageing: computedAgeing,
     isPermanentHighlighted: isPerm,
     isGreenFont: !!item.isGreenFont || isPerm
   };
@@ -17934,6 +17959,8 @@ window.openPmMaterialsDetailModal = async function(rowId) {
         materialManagementId: m.materialManagementId,
         materialType: m.materialType || '',
         materialName: m.materialName || m.boqName || '',
+        itemCode: m.itemCode || '',
+        materialsDescription: m.materialsDescription || m.materialName || m.boqName || '',
         uom: m.uom || '',
         qty: m.qty || m.mir || '0.00',
         selected: false,
@@ -17949,9 +17976,6 @@ window.openPmMaterialsDetailModal = async function(rowId) {
   window.currentPmMaterialItems = pmMaterialsDetailStore[row.id];
   window.activePmMaterialDetailFilters = {};
 
-  const tickBtn = document.getElementById('btnPmMatValidateTick');
-  if (tickBtn) tickBtn.style.display = 'none';
-
   renderPmMaterialDetailTable();
 
   const modal = document.getElementById('pmMaterialsDetailModal');
@@ -17964,9 +17988,12 @@ window.openPmMaterialsDetailModal = async function(rowId) {
 window.closePmMaterialsDetailModal = function() {
   const modal = document.getElementById('pmMaterialsDetailModal');
   if (modal) modal.style.display = 'none';
+  const itemModal = document.getElementById('pmMaterialItemDetailModal');
+  if (itemModal) itemModal.style.display = 'none';
   const overlay = document.getElementById('sideFormOverlay');
   if (overlay) overlay.style.display = 'none';
   window.activePmMaterialModalRow = null;
+  window.activePmMaterialItemName = null;
 };
 
 window.renderPmMaterialDetailTable = function() {
@@ -17986,36 +18013,7 @@ window.renderPmMaterialDetailTable = function() {
     return true;
   });
 
-  // Calculate summation value
-  const totalQty = filtered.reduce((sum, item) => sum + (parseFloat(item.qty) || 0), 0);
-  const totalQtyEl = document.getElementById('lblPmMatHeaderTotalQty');
-  if (totalQtyEl) {
-    totalQtyEl.textContent = totalQty.toFixed(2);
-  }
-
-  // Tick Icon appears when user selects row using select column
-  const hasUnconfirmedSelected = allItems.some(it => it.selected && !it.highlighted);
-  const tickBtn = document.getElementById('btnPmMatValidateTick');
-  if (tickBtn) {
-    tickBtn.style.display = hasUnconfirmedSelected ? 'inline-flex' : 'none';
-  }
-
-  // If all rows are highlighted, submit icon appears as center below table
-  const allHighlighted = allItems.length > 0 && allItems.every(it => it.highlighted);
-  const submitContainer = document.getElementById('pmMatSubmitContainer');
-  if (submitContainer) {
-    submitContainer.style.display = allHighlighted ? 'flex' : 'none';
-  }
-
-  // Update filter buttons appearance
-  const btnType = document.getElementById('btnFilterPmMatType');
-  if (btnType) {
-    if (window.activePmMaterialDetailFilters && window.activePmMaterialDetailFilters['materialType']) {
-      btnType.classList.add('has-active-filter');
-    } else {
-      btnType.classList.remove('has-active-filter');
-    }
-  }
+  // Update filter button appearance
   const btnName = document.getElementById('btnFilterPmMatName');
   if (btnName) {
     if (window.activePmMaterialDetailFilters && window.activePmMaterialDetailFilters['materialName']) {
@@ -18025,48 +18023,141 @@ window.renderPmMaterialDetailTable = function() {
     }
   }
 
-  if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; padding: 32px; color: #64748b; font-size: 0.95rem;">No material records match filter.</td></tr>`;
+  // Group into unique Item Names
+  const uniqueItemNames = [];
+  const seenNames = new Set();
+  filtered.forEach(item => {
+    const name = String(item.materialName || '').trim();
+    const key = name.toLowerCase();
+    if (name && !seenNames.has(key)) {
+      seenNames.add(key);
+      uniqueItemNames.push(name);
+    }
+  });
+
+  if (uniqueItemNames.length === 0) {
+    tbody.innerHTML = `<tr><td style="text-align: center; padding: 32px; color: #64748b; font-size: 0.95rem;">No material items available.</td></tr>`;
     return;
   }
 
-  tbody.innerHTML = filtered.map(item => {
-    const rawQty = parseFloat(item.qty);
-    const formattedQty = !isNaN(rawQty) ? rawQty.toFixed(2) : (item.qty || '0.00');
-    const isHighlighted = !!item.highlighted;
-    const isSelected = !!item.selected;
-    let rowBgStyle = '';
-    if (isHighlighted) {
-      rowBgStyle = 'background-color: #dcfce7 !important; transition: background-color 0.25s ease;';
-    } else if (isSelected) {
-      rowBgStyle = 'background-color: rgba(0, 203, 160, 0.08) !important;';
-    }
-
+  const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  tbody.innerHTML = uniqueItemNames.map(itemName => {
+    const groupItems = allItems.filter(it => String(it.materialName || '').trim().toLowerCase() === itemName.toLowerCase());
+    const allSent = groupItems.length > 0 && groupItems.every(it => !!it.highlighted);
+    const rowBgStyle = allSent ? 'background-color: #dcfce7 !important;' : '';
+    const safeArg = itemName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     return `
-      <tr class="${isSelected ? 'row-selected' : ''} ${isHighlighted ? 'row-highlighted' : ''}" style="border-bottom: 1px solid #e2e8f0; ${rowBgStyle}">
-        <!-- 1. Select: 8ch & center (Circle radio button with green select marker) -->
-        <td class="td-select" style="width: 8ch; min-width: 8ch; max-width: 8ch; text-align: center !important; vertical-align: middle; padding: 10px 6px;">
-          <div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="togglePmMaterialDetailItemSelect('${item.id}')" aria-label="Select row" style="margin: 0 auto; cursor: pointer;"></div>
-        </td>
-        <!-- 2. Material Type: 15ch & left -->
-        <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; font-weight: 500; color: #1e293b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-          ${item.materialType || ''}
-        </td>
-        <!-- 3. Material Name: 40ch & left -->
-        <td style="width: 40ch; min-width: 40ch; max-width: 40ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; font-weight: 500; color: #1e293b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(item.materialName || '').replace(/"/g, '&quot;')}">
-          ${item.materialName || ''}
-        </td>
-        <!-- 4. UOM: 10ch & center -->
-        <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; padding: 10px 6px; color: #1e293b; font-weight: 500;">
-          ${item.uom || ''}
-        </td>
-        <!-- 5. Qty: 10ch & right (.00 format) -->
-        <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; vertical-align: middle; padding: 10px 8px; font-weight: 600; color: #0f172a;">
-          ${formattedQty}
+      <tr style="border-bottom: 1px solid #e2e8f0; ${rowBgStyle}">
+        <td style="text-align: left !important; vertical-align: middle; padding: 10px 14px; font-weight: 600; color: #0454e4;" title="${esc(itemName)}">
+          <a href="#" class="clickable-project-link" onclick="openPmMaterialItemDetailModal('${safeArg}'); return false;" style="color: #0454e4; font-weight: 600; text-decoration: none; cursor: pointer;">${esc(itemName)}</a>
         </td>
       </tr>
     `;
   }).join('');
+};
+
+window.openPmMaterialItemDetailModal = function(itemName) {
+  const overlay = document.getElementById('sideFormOverlay');
+  const parentModal = document.getElementById('pmMaterialsDetailModal');
+  const modal = document.getElementById('pmMaterialItemDetailModal');
+  const titleEl = document.getElementById('lblPmMatItemDetailTitle');
+  if (!overlay || !modal) return;
+
+  window.activePmMaterialItemName = String(itemName || '').trim();
+  if (titleEl) titleEl.textContent = window.activePmMaterialItemName || 'Item Details';
+
+  if (parentModal) parentModal.style.display = 'none';
+  modal.style.display = 'flex';
+  overlay.style.display = 'flex';
+
+  renderPmMaterialItemDetailTable();
+};
+
+window.closePmMaterialItemDetailModal = function() {
+  const modal = document.getElementById('pmMaterialItemDetailModal');
+  const parentModal = document.getElementById('pmMaterialsDetailModal');
+  if (modal) modal.style.display = 'none';
+  window.activePmMaterialItemName = null;
+  if (parentModal) {
+    parentModal.style.display = 'block';
+    renderPmMaterialDetailTable();
+  }
+};
+
+window.renderPmMaterialItemDetailTable = function() {
+  const tbody = document.getElementById('tblPmMatItemDetailsBody');
+  const tickBtn = document.getElementById('btnPmMatItemDetailTick');
+  if (!tbody) return;
+
+  const targetName = String(window.activePmMaterialItemName || '').trim().toLowerCase();
+  const itemRows = (window.currentPmMaterialItems || []).filter(
+    it => String(it.materialName || '').trim().toLowerCase() === targetName
+  );
+
+  const hasSelected = itemRows.some(it => !!it.selected && !it.highlighted);
+  if (tickBtn) {
+    tickBtn.style.display = hasSelected ? 'inline-flex' : 'none';
+  }
+
+  if (itemRows.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="4" style="text-align: center; padding: 28px; color: #64748b;">No details available for this item.</td></tr>`;
+    return;
+  }
+
+  const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  tbody.innerHTML = itemRows.map(item => {
+    const rawQty = parseFloat(item.qty);
+    const formattedQty = !isNaN(rawQty) ? rawQty.toFixed(2) : (item.qty || '0.00');
+    const isSelected = !!item.selected;
+    const isSent = !!item.highlighted;
+    const desc = item.materialsDescription || item.materialName || '';
+    const rowBg = isSent
+      ? 'background-color: #dcfce7 !important;'
+      : (isSelected ? 'background-color: rgba(0, 203, 160, 0.08) !important;' : 'background-color: #ffffff;');
+    return `
+      <tr class="${isSelected ? 'row-selected' : ''} ${isSent ? 'row-highlighted' : ''}" style="border-bottom: 1px solid #e2e8f0; ${rowBg}">
+        <td class="td-select" style="width: 8ch; min-width: 8ch; max-width: 8ch; text-align: center !important; vertical-align: middle; padding: 10px 6px;">
+          ${isSent ? '' : `<div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="togglePmMaterialItemRowSelect('${String(item.id).replace(/'/g, "\\'")}')" aria-label="Select row" style="margin: 0 auto; cursor: pointer;"></div>`}
+        </td>
+        <td style="text-align: left !important; vertical-align: middle; padding: 10px 10px; font-weight: 500; color: #1e293b;" title="${esc(desc)}">${esc(desc)}</td>
+        <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: #334155;">${esc(item.uom || '')}</td>
+        <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: right !important; vertical-align: middle; padding: 10px 8px; font-weight: 600; color: #0f172a;">${formattedQty}</td>
+      </tr>
+    `;
+  }).join('');
+};
+
+window.togglePmMaterialItemRowSelect = function(itemId) {
+  const item = (window.currentPmMaterialItems || []).find(it => String(it.id) === String(itemId));
+  if (item && !item.highlighted) {
+    item.selected = !item.selected;
+  }
+  renderPmMaterialItemDetailTable();
+};
+
+window.confirmPmMaterialItemSelection = function() {
+  const targetName = String(window.activePmMaterialItemName || '').trim().toLowerCase();
+  const selectedRows = (window.currentPmMaterialItems || []).filter(
+    it => String(it.materialName || '').trim().toLowerCase() === targetName && it.selected && !it.highlighted
+  );
+  if (selectedRows.length === 0) return;
+
+  selectedRows.forEach(it => {
+    it.highlighted = true;
+    it.selected = false;
+  });
+
+  // Send all approved/highlighted rows for this site (aggregated by item code / material description) to WH login
+  const modalRow = window.activePmMaterialModalRow;
+  const allApprovedForSite = (window.currentPmMaterialItems || []).filter(it => !!it.highlighted);
+  if (modalRow && typeof window.syncPmApprovedMaterialsToMin === 'function') {
+    window.syncPmApprovedMaterialsToMin(modalRow, allApprovedForSite);
+  }
+
+  renderPmMaterialItemDetailTable();
+  if (typeof showToast === 'function') {
+    showToast(`${selectedRows.length} material row${selectedRows.length > 1 ? 's' : ''} moved to Warehouse (MIN)`);
+  }
 };
 
 window.togglePmMaterialDetailItemSelect = function(itemId) {
@@ -18086,7 +18177,6 @@ window.highlightSelectedPmMaterialRow = function() {
   allItems.forEach(item => {
     if (item.selected) {
       item.highlighted = true;
-      // Keep item.selected = true so select marker remains present until user explicitly unselects it
       highlightedCount++;
     }
   });
@@ -18102,30 +18192,57 @@ window.syncPmApprovedMaterialsToMin = function(pmRow, approvedItems) {
   const siteId = pmRow.siteId || pmRow.id || 'SITE-NEW';
   const minId = `wm-min-${String(siteId).replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
-  const minItems = (approvedItems || []).map((it, idx) => {
-    const desc = it.materialName || it.materials_name || it.materialDescription || 'Material';
-    const descKey = desc.toLowerCase().trim();
+  // Build optional product code lookup from Master Products cache so identical materials map through item code
+  const productCodeByDesc = {};
+  if (typeof productsData !== 'undefined' && Array.isArray(productsData)) {
+    productsData.forEach(p => {
+      const code = String(p.materialCode || p.material_code || p.productCode || '').trim().toLowerCase();
+      const d1 = String(p.materialDescription || p.material_description || '').trim().toLowerCase();
+      const d2 = String(p.productName || p.product_name || '').trim().toLowerCase();
+      if (code && d1) productCodeByDesc[d1] = code;
+      if (code && d2 && !productCodeByDesc[d2]) productCodeByDesc[d2] = code;
+    });
+  }
+
+  // Aggregate multiple line items sharing the same material item code / material description into a single line item with total Qty
+  const aggregatedMap = new Map();
+  (approvedItems || []).forEach((it, idx) => {
+    const desc = String(it.materialsDescription || it.materialDescription || it.materialName || it.materials_name || 'Material').trim();
+    const descKey = desc.toLowerCase();
+    const mappedCode = productCodeByDesc[descKey] || String(it.materialCode || it.material_code || '').trim().toLowerCase();
+    const itemCode = String(it.itemCode || it.item_code || '').trim().toLowerCase();
+    const groupKey = mappedCode ? `mcode:${mappedCode}` : (itemCode ? `icode:${itemCode}|desc:${descKey}` : `desc:${descKey}`);
+
     let stock = 500;
     if (window._inventoryStockMap && window._inventoryStockMap[descKey] !== undefined) {
       stock = window._inventoryStockMap[descKey];
     } else if (typeof it.stockQty === 'number') {
       stock = it.stockQty;
     }
-    const mir = parseFloat(it.qty || it.request_qty || it.mirQty || 0);
+    const mir = parseFloat(it.qty || it.request_qty || it.mirQty || 0) || 0;
     const rate = parseFloat(it.rate) || 450.00;
-    return {
-      id: it.id || `min-${siteId}-${idx + 1}`,
-      materialDescription: desc,
-      uom: it.uom || 'Nos',
-      stockQty: stock,
-      mirQty: mir,
-      minQty: 0.00, // initially 0!
-      rate: rate,
-      amount: 0.00, // initially 0!
-      selected: false,
-      isTicked: false
-    };
+
+    if (aggregatedMap.has(groupKey)) {
+      const existing = aggregatedMap.get(groupKey);
+      existing.mirQty = Number((existing.mirQty + mir).toFixed(2));
+    } else {
+      aggregatedMap.set(groupKey, {
+        id: it.id || `min-${siteId}-${idx + 1}`,
+        itemCode: mappedCode || itemCode || '',
+        materialDescription: desc,
+        uom: it.uom || 'Nos',
+        stockQty: stock,
+        mirQty: Number(mir.toFixed(2)),
+        minQty: 0.00, // initially 0!
+        rate: rate,
+        amount: 0.00, // initially 0!
+        selected: false,
+        isTicked: false
+      });
+    }
   });
+
+  const minItems = Array.from(aggregatedMap.values());
 
   const isZeroStock = minItems.length === 0 || minItems.every(it => Number(it.stockQty || 0) === 0);
   const initialStatus = isZeroStock ? 'Stock Not Available' : 'To Be Prepare';
@@ -18959,9 +19076,12 @@ window.handleMemberDesignationChange = function(selectedDesig) {
     : (window.masterEmployeeData || []);
   const normDesig = String(selectedDesig || '').trim().toLowerCase();
 
-  const matching = normDesig
-    ? employees.filter(e => String(e.designation || '').trim().toLowerCase() === normDesig)
-    : employees;
+  if (!normDesig) {
+    selEmp.innerHTML = `<option value="">Select Name</option>`;
+    return;
+  }
+
+  const matching = employees.filter(e => String(e.designation || '').trim().toLowerCase() === normDesig);
 
   const esc = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const names = Array.from(new Set(
@@ -18990,10 +19110,17 @@ window.openAddMemberModal = async function() {
 
   const selDesig = document.getElementById('selMemberDesignation');
   const selEmp = document.getElementById('selMemberEmployeeName');
-  if (selDesig) selDesig.innerHTML = '<option value="">Loading designations...</option>';
+  const fixedDesignations = ['Supervisor', 'Technician', 'Service Vendor', 'Driver'];
+  const esc = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  if (selDesig) {
+    selDesig.innerHTML = '<option value="">Select Designation</option>' +
+      fixedDesignations.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+    selDesig.value = '';
+  }
   if (selEmp) selEmp.innerHTML = '<option value="">Loading employees...</option>';
 
-  // Always load live Employee records from Master DB Employee page
+  // Always load live Employee records from Master DB Employee table
   let employees = [];
   if (typeof NexusApi !== 'undefined' && NexusApi.employees && typeof NexusApi.employees.getAll === 'function') {
     try {
@@ -19007,19 +19134,6 @@ window.openAddMemberModal = async function() {
   }
   if (employees.length === 0 && typeof masterEmployeeData !== 'undefined' && Array.isArray(masterEmployeeData)) {
     employees = masterEmployeeData;
-  }
-
-  const esc = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const designations = Array.from(new Set(
-    employees.map(e => String(e.designation || '').trim()).filter(Boolean)
-  )).sort((a, b) => a.localeCompare(b));
-
-  if (selDesig) {
-    if (designations.length > 0) {
-      selDesig.innerHTML = designations.map((d, i) => `<option value="${esc(d)}" ${i === 0 ? 'selected' : ''}>${esc(d)}</option>`).join('');
-    } else {
-      selDesig.innerHTML = '<option value="">No designations found</option>';
-    }
   }
 
   window.handleMemberDesignationChange(selDesig ? selDesig.value : '');
@@ -19178,14 +19292,15 @@ window.openPmTaskModal = function(selectedMembers) {
 window.onPmTaskTypeChange = function() {
   const selTask = document.getElementById('selPmTaskType');
   const taskVal = String(selTask ? selTask.value : '').trim().toLowerCase();
+  const isMirToBeRaise = (taskVal === 'mir to be raise');
   const isProjectComplete = (taskVal === 'project to be complete');
 
   const rowSiteVisit = document.getElementById('rowPmSiteVisitRequired');
   const ptwGroup = document.getElementById('containerPmTaskPtwGroup');
 
   if (rowSiteVisit) {
-    rowSiteVisit.style.display = isProjectComplete ? 'none' : 'flex';
-    if (isProjectComplete) {
+    rowSiteVisit.style.display = isMirToBeRaise ? 'flex' : 'none';
+    if (!isMirToBeRaise) {
       const chkVisit = document.getElementById('chkPmSiteVisitRequired');
       if (chkVisit) chkVisit.checked = false;
     }
@@ -20440,6 +20555,68 @@ window.openProjectExpensesPage = async function() {
 
   renderApp();
   showToast('Opened Project Expenses Page');
+};
+
+window.openProjectExpenseRequestByModal = function(rowId) {
+  const overlay = document.getElementById('sideFormOverlay');
+  const modal = document.getElementById('projectExpenseRequestByModal');
+  const tbody = document.getElementById('tblProjectExpenseRequestByBody');
+  const titleEl = document.getElementById('lblProjectExpenseRequestByTitle');
+  if (!overlay || !modal || !tbody) return;
+
+  const sourceList = (Array.isArray(window.pmCurrentProjectExpenses) && window.pmCurrentProjectExpenses.length > 0)
+    ? window.pmCurrentProjectExpenses
+    : (Array.isArray(currentDataset) ? currentDataset : []);
+
+  const targetRow = sourceList.find(r => String(r.id) === String(rowId));
+  if (!targetRow) return;
+
+  // Include the clicked row (and any sibling line items sharing the same requestNumber if present)
+  let matchedItems = [targetRow];
+  if (targetRow.requestNumber && String(targetRow.requestNumber).trim()) {
+    const reqNum = String(targetRow.requestNumber).trim();
+    const sameReq = sourceList.filter(r => String(r.requestNumber || '').trim() === reqNum);
+    if (sameReq.length > 0) matchedItems = sameReq;
+  }
+
+  if (titleEl) {
+    titleEl.textContent = targetRow.requestBy ? `${targetRow.requestBy} — Expense Details` : 'Expense Details';
+  }
+
+  const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  tbody.innerHTML = matchedItems.map(item => {
+    const desc = item.expenseDescription || item.expenseName || item.expenseType || '';
+    const uom = item.uom || '';
+    const qtyVal = (item.formatted_qty !== undefined && item.formatted_qty !== null && String(item.formatted_qty).trim() !== '')
+      ? item.formatted_qty
+      : (item.qty !== undefined && item.qty !== null ? item.qty : '');
+    const remarks = item.remarks || item.remark || '';
+    return `
+      <tr style="border-bottom: 1px solid #e2e8f0; background-color: #ffffff;">
+        <td style="text-align: left !important; padding: 10px 12px; color: #1e293b; font-weight: 500;">${esc(desc)}</td>
+        <td style="text-align: center !important; padding: 10px 8px; color: #334155;">${esc(uom)}</td>
+        <td style="text-align: right !important; padding: 10px 10px; color: #1e293b; font-weight: 600;">${esc(qtyVal)}</td>
+        <td style="text-align: left !important; padding: 10px 12px; color: #475569;">${esc(remarks)}</td>
+      </tr>
+    `;
+  }).join('');
+
+  overlay.querySelectorAll('.side-form-card, .side-contact-popup').forEach(c => {
+    if (c.id !== 'projectExpenseRequestByModal') c.style.display = 'none';
+  });
+  modal.style.display = 'flex';
+  overlay.classList.add('open');
+  overlay.setAttribute('aria-hidden', 'false');
+};
+
+window.closeProjectExpenseRequestByModal = function() {
+  const overlay = document.getElementById('sideFormOverlay');
+  const modal = document.getElementById('projectExpenseRequestByModal');
+  if (modal) modal.style.display = 'none';
+  if (overlay) {
+    overlay.classList.remove('open');
+    overlay.setAttribute('aria-hidden', 'true');
+  }
 };
 
 window.openProjectMaterialPage = async function() {
@@ -22248,7 +22425,19 @@ window.syncProjectExpensesToPaymentData = window.loadMasterPaymentDataFromApi = 
 
           const totalPayable = Math.max(0, totalApproved - totalTransferred);
 
-          const rawTransferTo = first.transferTo || '';
+          const rawTransferTo = String(first.transferTo || '').trim();
+          const resolveSelfUsername = () => {
+            const reqBy = String(first.requestBy || '').trim();
+            if (reqBy && reqBy.toLowerCase() !== 'self') return reqBy;
+            try {
+              const authUser = (typeof getAuthenticatedUser === 'function' ? getAuthenticatedUser() : null)
+                || JSON.parse(localStorage.getItem('nexus_user') || sessionStorage.getItem('nexus_user') || 'null');
+              if (authUser) {
+                return authUser.full_name || authUser.fullName || authUser.username || authUser.name || 'Self';
+              }
+            } catch (e) {}
+            return 'Self';
+          };
           let transferToDisplay = rawTransferTo;
           if (rawTransferTo === 'New Account' && first.accountName) {
             transferToDisplay = first.accountName;
@@ -22258,8 +22447,10 @@ window.syncProjectExpensesToPaymentData = window.loadMasterPaymentDataFromApi = 
             transferToDisplay = first.serviceVendorName;
           } else if (rawTransferTo === 'Supply Vendor' && first.supplyVendorName) {
             transferToDisplay = first.supplyVendorName;
+          } else if (rawTransferTo.toLowerCase() === 'self') {
+            transferToDisplay = resolveSelfUsername();
           } else if (!rawTransferTo) {
-            transferToDisplay = first.accountName || first.serviceVendorName || first.supplyVendorName || 'Self';
+            transferToDisplay = first.accountName || first.serviceVendorName || first.supplyVendorName || resolveSelfUsername();
           }
 
           let subDateDisplay = first.requestDate ? first.requestDate.replace(/-/g, '/') : new Date().toLocaleDateString('en-GB');
@@ -38636,8 +38827,7 @@ function updateWorklistSubmitVisibility() {
   } else if (isSrn) {
     const centeredRow = document.getElementById('rowWorklistSrnSubmitAction');
     if (centeredRow) {
-      const hasSubmittableSelected = currentDataset && currentDataset.some(r => r.selected && ['boq pending', 'document pending', 'dispatch request pending'].includes(String(r.status || '').trim().toLowerCase()));
-      centeredRow.style.display = hasSubmittableSelected ? 'table-row' : 'none';
+      centeredRow.style.display = 'none';
     }
   }
 }
@@ -38665,7 +38855,7 @@ window.handleWorklistStnTickAction = function() {
   showToast('Please select rows with BOQ Request Pending or Dispatch Request Pending status.');
 };
 
-window.handleWorklistSrnTickAction = function() {
+window.handleWorklistSrnTickAction = async function() {
   const selectedRows = (currentDataset || []).filter(r => r.selected);
   if (selectedRows.length === 0) {
     showToast('Please select at least one row.');
@@ -38680,7 +38870,270 @@ window.handleWorklistSrnTickAction = function() {
     openAddStnBoqModal(boqRows);
     return;
   }
-  showToast('Please select rows with BOQ Request Pending status.');
+  const docPendingRows = selectedRows.filter(r => String(r.status || '').trim().toLowerCase() === 'document pending');
+  if (docPendingRows.length > 0) {
+    for (const row of docPendingRows) {
+      row.status = 'To Be Complete';
+      row.selected = false;
+      const storeRow = (worklistSrnData || []).find(sr => String(sr.id) === String(row.id));
+      if (storeRow) {
+        storeRow.status = 'To Be Complete';
+        storeRow.selected = false;
+      }
+      try {
+        await fetch('/api/v1/commercial/srn/status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: row.id,
+            srnNo: row.srnNo,
+            status: 'To Be Complete'
+          })
+        });
+      } catch (e) {
+        console.warn('API error updating SRN status to To Be Complete:', e);
+      }
+    }
+    try {
+      localStorage.setItem('worklistSrnData', JSON.stringify(worklistSrnData));
+    } catch (e) {}
+    showToast(`Status updated to To Be Complete for ${docPendingRows.length} row(s).`);
+    applyFiltersAndRender();
+    renderWorklistToolbar();
+    updateWorklistSubmitVisibility();
+    return;
+  }
+  showToast('Please select rows with BOQ Request Pending or Document Pending status.');
+};
+
+window.openSrnMemberModal = async function() {
+  const selectedRows = (currentDataset || []).filter(r => {
+    if (!r.selected) return false;
+    const s = String(r.status || '').trim().toLowerCase();
+    return s === 'to be complete' || s === 'to be completed';
+  });
+  if (selectedRows.length === 0) {
+    showToast('Please select at least one To Be Complete row.');
+    return;
+  }
+  window._pendingSrnCompleteRows = selectedRows;
+  window._selectedSrnMemberName = '';
+
+  const overlay = document.getElementById('sideFormOverlay');
+  const modal = document.getElementById('modalSrnMember');
+  const selMember = document.getElementById('selSrnMemberName');
+  if (!overlay || !modal) return;
+
+  overlay.querySelectorAll('.side-form-card, .side-contact-popup').forEach(c => {
+    if (c.id !== 'modalSrnMember') c.style.display = 'none';
+  });
+  modal.style.display = 'block';
+  overlay.style.display = 'flex';
+
+  const firstRow = selectedRows[0];
+  const siteId = firstRow ? (firstRow.siteId || firstRow.siteName || '') : '';
+  const poNo = firstRow ? (firstRow.projectId || '') : '';
+  const renderOpts = (members) => {
+    if (!selMember) return;
+    const esc = v => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    selMember.innerHTML = '<option value="">Select Member</option>' +
+      members.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+  };
+
+  let members = [];
+  if (typeof pmMembersDataStore !== 'undefined' && Array.isArray(pmMembersDataStore) && pmMembersDataStore.length > 0) {
+    members = pmMembersDataStore.map(m => m.name || m.employeeName).filter(Boolean);
+  }
+  if (members.length > 0) {
+    renderOpts([...new Set(members)]);
+  } else if (selMember) {
+    selMember.innerHTML = '<option value="">Loading Members...</option>';
+  }
+
+  try {
+    const params = new URLSearchParams();
+    if (poNo) params.set('po_no', poNo);
+    if (siteId) params.set('site_id', siteId);
+    const res = await fetch(`/api/v1/commercial/dpr/members?${params.toString()}`);
+    if (res.ok) {
+      const json = await res.json();
+      if (Array.isArray(json.data) && json.data.length > 0) {
+        members = json.data.map(m => m.name || m.employeeName).filter(Boolean);
+      }
+    }
+  } catch (e) {
+    console.warn('Error fetching DPR members for SRN:', e);
+  }
+  if (members.length === 0) {
+    members = ['Karthik Raja', 'Priya Sharma', 'Suresh Kumar', 'Deepa Venkat', 'Arun Prasath', 'Meena Kumari'];
+  }
+  renderOpts([...new Set(members)]);
+};
+
+window.closeSrnMemberModal = function() {
+  const modal = document.getElementById('modalSrnMember');
+  const overlay = document.getElementById('sideFormOverlay');
+  if (modal) modal.style.display = 'none';
+  if (overlay) overlay.style.display = 'none';
+  window._pendingSrnCompleteRows = null;
+  window._selectedSrnMemberName = '';
+};
+
+window.submitSrnMemberStep = function() {
+  const selMember = document.getElementById('selSrnMemberName');
+  const memberName = selMember ? selMember.value.trim() : '';
+  if (!memberName) {
+    showToast('Please select a Member.');
+    if (selMember) selMember.focus();
+    return;
+  }
+  window._selectedSrnMemberName = memberName;
+  const memModal = document.getElementById('modalSrnMember');
+  if (memModal) memModal.style.display = 'none';
+  openSrnShipToModal();
+};
+
+window.handleSrnShipToChange = function() {
+  const selShipTo = document.getElementById('selSrnShipTo');
+  const grpWh = document.getElementById('grpSrnWarehouseLocation');
+  if (!selShipTo || !grpWh) return;
+  const val = String(selShipTo.value || '').trim().toLowerCase();
+  grpWh.style.display = (val === 'warehouse') ? 'flex' : 'none';
+};
+
+window.openSrnShipToModal = function() {
+  const overlay = document.getElementById('sideFormOverlay');
+  const modal = document.getElementById('modalSrnShipTo');
+  const selShipTo = document.getElementById('selSrnShipTo');
+  const selWh = document.getElementById('selSrnWarehouseLocation');
+  if (!overlay || !modal) return;
+
+  if (selShipTo) selShipTo.value = '';
+  if (selWh) selWh.value = '';
+  handleSrnShipToChange();
+
+  overlay.querySelectorAll('.side-form-card, .side-contact-popup').forEach(c => {
+    if (c.id !== 'modalSrnShipTo') c.style.display = 'none';
+  });
+  modal.style.display = 'block';
+  overlay.style.display = 'flex';
+
+  if (selWh) {
+    const renderWhOpts = (offices) => {
+      const esc = v => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      selWh.innerHTML = '<option value="">Select Warehouse Location</option>' +
+        offices.map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join('');
+    };
+    if (Array.isArray(window._stnWarehouseOfficeCache) && window._stnWarehouseOfficeCache.length > 0) {
+      renderWhOpts(window._stnWarehouseOfficeCache);
+    } else {
+      selWh.innerHTML = '<option value="">Loading Warehouses...</option>';
+      (async () => {
+        try {
+          let rowsOff = [];
+          if (typeof NexusApi !== 'undefined' && NexusApi.companyLocations && typeof NexusApi.companyLocations.getAll === 'function') {
+            const resp = await NexusApi.companyLocations.getAll('', 'Active');
+            rowsOff = Array.isArray(resp) ? resp : (Array.isArray(resp && resp.items) ? resp.items : (Array.isArray(resp && resp.data) ? resp.data : []));
+          } else {
+            const r = await fetch('/api/v1/master/company-locations?status=Active');
+            if (r.ok) {
+              const j = await r.json();
+              rowsOff = Array.isArray(j) ? j : (Array.isArray(j && j.items) ? j.items : (Array.isArray(j && j.data) ? j.data : []));
+            }
+          }
+          const names = Array.from(new Set(
+            rowsOff.map(o => String(o.office_name || o.officeName || o.name || '').trim()).filter(Boolean)
+          ));
+          window._stnWarehouseOfficeCache = names;
+          renderWhOpts(names);
+        } catch (e) {
+          console.warn('Error fetching master office locations for SRN:', e);
+          renderWhOpts([]);
+        }
+      })();
+    }
+  }
+};
+
+window.closeSrnShipToModal = function() {
+  const modal = document.getElementById('modalSrnShipTo');
+  const overlay = document.getElementById('sideFormOverlay');
+  if (modal) modal.style.display = 'none';
+  if (overlay) overlay.style.display = 'none';
+  window._pendingSrnCompleteRows = null;
+  window._selectedSrnMemberName = '';
+};
+
+window.submitSrnShipToForm = async function() {
+  const selShipTo = document.getElementById('selSrnShipTo');
+  const selWh = document.getElementById('selSrnWarehouseLocation');
+  const shipTo = selShipTo ? selShipTo.value.trim() : '';
+  const isWarehouse = shipTo.toLowerCase() === 'warehouse';
+  const whLoc = isWarehouse ? (selWh ? selWh.value.trim() : '') : '';
+  const memberName = window._selectedSrnMemberName || '';
+
+  if (!shipTo) {
+    showToast('Please select Ship To.');
+    if (selShipTo) selShipTo.focus();
+    return;
+  }
+  if (isWarehouse && !whLoc) {
+    showToast('Please select Warehouse Location.');
+    if (selWh) selWh.focus();
+    return;
+  }
+
+  const targetRows = window._pendingSrnCompleteRows || (currentDataset || []).filter(r => {
+    if (!r.selected) return false;
+    const s = String(r.status || '').trim().toLowerCase();
+    return s === 'to be complete' || s === 'to be completed';
+  });
+  if (!targetRows || targetRows.length === 0) {
+    closeSrnShipToModal();
+    return;
+  }
+
+  const savedLoc = isWarehouse ? whLoc : shipTo;
+  for (const row of targetRows) {
+    row.status = 'To Be Dispatch';
+    row.receivedBy = memberName;
+    row.receivedLocation = savedLoc;
+    row.selected = false;
+
+    const storeRow = (worklistSrnData || []).find(sr => String(sr.id) === String(row.id));
+    if (storeRow) {
+      storeRow.status = 'To Be Dispatch';
+      storeRow.receivedBy = memberName;
+      storeRow.receivedLocation = savedLoc;
+      storeRow.selected = false;
+    }
+
+    try {
+      await fetch('/api/v1/commercial/srn/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: row.id,
+          srnNo: row.srnNo,
+          status: 'To Be Dispatch',
+          receivedBy: memberName,
+          receivedLocation: savedLoc
+        })
+      });
+    } catch (e) {
+      console.warn('API error updating SRN status to To Be Dispatch:', e);
+    }
+  }
+
+  try {
+    localStorage.setItem('worklistSrnData', JSON.stringify(worklistSrnData));
+  } catch (e) {}
+
+  closeSrnShipToModal();
+  showToast(`SRN updated to To Be Dispatch for ${targetRows.length} row(s).`);
+  applyFiltersAndRender();
+  renderWorklistToolbar();
+  updateWorklistSubmitVisibility();
 };
 
 window.openAddStnBoqModal = async function(rows) {
@@ -38762,8 +39215,7 @@ window.openAddStnBoqModal = async function(rows) {
             const itemLow = itemName.toLowerCase();
             items = itemLow
               ? allItems.filter(it => String(it.item_name || it.itemName || '').trim().toLowerCase() === itemLow)
-              : allItems;
-            if (items.length === 0) items = allItems;
+              : [];
           }
           const descs = Array.from(new Set(
             items.map(it => String(it.infra_description || it.infraDescription || '').trim()).filter(Boolean)
@@ -38848,6 +39300,7 @@ window.submitAddStnBoqForm = async function() {
     row.infraDescription = infraDesc;
     if (!isSrn) {
       row.installationType = installType;
+      row.ageing = computeStnAgeingFromBoqDate(boqDate);
     }
     row.qty = qtyNum.toFixed(2);
     row.status = nextStatus;
@@ -38894,6 +39347,7 @@ window.submitAddStnBoqForm = async function() {
         storeRow.infraDescription = infraDesc;
         storeRow.installationType = installType;
         storeRow.qty = qtyNum.toFixed(2);
+        storeRow.ageing = computeStnAgeingFromBoqDate(boqDate);
         storeRow.status = nextStatus;
         storeRow.selected = false;
       }
@@ -38987,12 +39441,18 @@ window.sendStnBoqRequestMail = async function() {
 window.handleStnDispatchLocationChange = function() {
   const selLoc = document.getElementById('selStnDispatchLocation');
   const grpName = document.getElementById('grpStnReceiptName');
-  if (!selLoc || !grpName) return;
+  const grpWh = document.getElementById('grpStnWarehouseLocation');
+  if (!selLoc) return;
   const val = (selLoc.value || '').trim().toLowerCase();
   if (val === 'site') {
-    grpName.style.display = 'flex';
+    if (grpName) grpName.style.display = 'flex';
+    if (grpWh) grpWh.style.display = 'none';
+  } else if (val === 'warehouse') {
+    if (grpName) grpName.style.display = 'none';
+    if (grpWh) grpWh.style.display = 'flex';
   } else {
-    grpName.style.display = 'none';
+    if (grpName) grpName.style.display = 'none';
+    if (grpWh) grpWh.style.display = 'none';
   }
 };
 
@@ -39006,30 +39466,72 @@ window.openAddStnDispatchModal = async function(rows, mode = 'dispatch') {
   const titleEl = document.getElementById('lblAddStnDispatchTitle');
   const grpLoc = document.getElementById('grpStnDispatchLocation');
   const grpName = document.getElementById('grpStnReceiptName');
+  const grpWh = document.getElementById('grpStnWarehouseLocation');
   const lblName = document.getElementById('lblStnReceiptName');
   const selLoc = document.getElementById('selStnDispatchLocation');
   const selName = document.getElementById('selStnReceiptName');
+  const selWh = document.getElementById('selStnWarehouseLocation');
 
   if (mode === 'member') {
     if (titleEl) titleEl.textContent = 'Assign Member';
     if (grpLoc) grpLoc.style.display = 'none';
+    if (grpWh) grpWh.style.display = 'none';
     if (grpName) grpName.style.display = 'flex';
     if (lblName) lblName.innerHTML = 'Member Name <span style="color: #ef4444;">*</span>';
   } else {
     if (titleEl) titleEl.textContent = 'Ship To Details';
     if (grpLoc) grpLoc.style.display = 'flex';
-    if (lblName) lblName.innerHTML = 'Receipt Name <span style="color: #ef4444;">*</span>';
-    if (selLoc) selLoc.value = 'Site';
+    if (lblName) lblName.innerHTML = 'Receipt Members <span style="color: #ef4444;">*</span>';
+    if (selLoc) selLoc.value = '';
+    if (selWh) selWh.value = '';
     window.handleStnDispatchLocationChange();
   }
 
-  // Open modal immediately (0ms) before loading members asynchronously
+  // Open modal immediately (0ms) before loading members & warehouse offices asynchronously
   const cards = overlay.querySelectorAll('.side-form-card, .side-contact-popup');
   cards.forEach(card => {
     if (card.id !== 'modalAddStnDispatch') card.style.display = 'none';
   });
   modal.style.display = 'block';
   overlay.style.display = 'flex';
+
+  // Load Warehouse Location options from Master office table (office_name)
+  if (mode !== 'member' && selWh) {
+    const renderWhOptions = (offices) => {
+      selWh.innerHTML = '<option value="">Select Warehouse Location</option>' + offices.map(o => {
+        const safe = String(o).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        return `<option value="${safe}">${safe}</option>`;
+      }).join('');
+    };
+    if (Array.isArray(window._stnWarehouseOfficeCache) && window._stnWarehouseOfficeCache.length > 0) {
+      renderWhOptions(window._stnWarehouseOfficeCache);
+    } else {
+      selWh.innerHTML = '<option value="">Loading Warehouses...</option>';
+      (async () => {
+        try {
+          let rowsOff = [];
+          if (typeof NexusApi !== 'undefined' && NexusApi.companyLocations && typeof NexusApi.companyLocations.getAll === 'function') {
+            const resp = await NexusApi.companyLocations.getAll('', 'Active');
+            rowsOff = Array.isArray(resp) ? resp : (Array.isArray(resp && resp.items) ? resp.items : (Array.isArray(resp && resp.data) ? resp.data : []));
+          } else {
+            const r = await fetch('/api/v1/master/company-locations?status=Active');
+            if (r.ok) {
+              const j = await r.json();
+              rowsOff = Array.isArray(j) ? j : (Array.isArray(j && j.items) ? j.items : (Array.isArray(j && j.data) ? j.data : []));
+            }
+          }
+          const names = Array.from(new Set(
+            rowsOff.map(o => String(o.office_name || o.officeName || o.name || '').trim()).filter(Boolean)
+          ));
+          window._stnWarehouseOfficeCache = names;
+          renderWhOptions(names);
+        } catch (e) {
+          console.warn('Error fetching master office locations:', e);
+          renderWhOptions([]);
+        }
+      })();
+    }
+  }
 
   // Load members from respective site details (cached per PO/Site)
   const firstRow = rows && rows[0] ? rows[0] : null;
@@ -39164,16 +39666,23 @@ window.submitAddStnDispatchForm = async function() {
 
   const dispatchLocation = selLoc ? selLoc.value.trim() : '';
   const isWarehouse = dispatchLocation.toLowerCase() === 'warehouse';
+  const selWh = document.getElementById('selStnWarehouseLocation');
+  const warehouseLocation = isWarehouse ? (selWh ? selWh.value.trim() : '') : '';
   const receiptName = isWarehouse ? '' : (selName ? selName.value.trim() : '');
 
   if (!dispatchLocation) {
-    showToast('Please select Dispatch Location.');
+    showToast('Please select Ship To.');
     if (selLoc) selLoc.focus();
     return;
   }
   if (!isWarehouse && !receiptName) {
-    showToast('Please select Receipt Name.');
+    showToast('Please select Receipt Members.');
     if (selName) selName.focus();
+    return;
+  }
+  if (isWarehouse && !warehouseLocation) {
+    showToast('Please select Warehouse Location.');
+    if (selWh) selWh.focus();
     return;
   }
 
@@ -39187,8 +39696,10 @@ window.submitAddStnDispatchForm = async function() {
   for (const row of targetRows) {
     const isDispatchReqPending = String(row.status || '').trim().toLowerCase() === 'dispatch request pending';
     const nextStatus = row.status === 'Dispatch Planned' ? 'Dispatched' : row.status;
-    row.receivedLocation = dispatchLocation;
-    row.received_location = dispatchLocation;
+    const savedDispatchedLoc = isWarehouse ? 'Warehouse' : (row.siteName || 'Site');
+    row.receivedLocation = savedDispatchedLoc;
+    row.received_location = savedDispatchedLoc;
+    row.warehouseLocation = warehouseLocation;
     row.receivedBy = receiptName;
     row.received_by = receiptName;
     row.status = nextStatus;
@@ -39200,8 +39711,9 @@ window.submitAddStnDispatchForm = async function() {
 
     const storeRow = worklistStnData.find(sr => String(sr.id) === String(row.id));
     if (storeRow) {
-      storeRow.receivedLocation = dispatchLocation;
-      storeRow.received_location = dispatchLocation;
+      storeRow.receivedLocation = savedDispatchedLoc;
+      storeRow.received_location = savedDispatchedLoc;
+      storeRow.warehouseLocation = warehouseLocation;
       storeRow.receivedBy = receiptName;
       storeRow.received_by = receiptName;
       storeRow.status = nextStatus;
@@ -39220,7 +39732,7 @@ window.submitAddStnDispatchForm = async function() {
         body: JSON.stringify({
           id: row.id,
           stnNo: row.stnNo,
-          dispatchLocation: dispatchLocation,
+          dispatchLocation: savedDispatchedLoc,
           receiptName: receiptName,
           status: nextStatus
         })
@@ -41861,7 +42373,7 @@ function renderWorklistToolbar() {
     const hasSrnTickableSelected = isSrn && (currentDataset || []).some(r => {
       if (!r.selected || r.isPermanentHighlighted) return false;
       const st = String(r.status || '').trim().toLowerCase();
-      return st === 'boq request pending' || st === 'boq pending';
+      return st === 'boq request pending' || st === 'boq pending' || st === 'document pending';
     });
     const hasStnTakenSelected = isStn && (currentDataset || []).some(r => r.selected && !r.isPermanentHighlighted && String(r.status || '').trim().toLowerCase() === 'taken');
     const hasDispatchedOrCompleteSelected = isStn
@@ -41876,7 +42388,7 @@ function renderWorklistToolbar() {
         </button>
         ` : ''}
         ${hasSrnTickableSelected ? `
-        <button type="button" class="toolbar-icon-btn btn-tick-action" id="btnWorklistSrnTick" data-tooltip="Add BOQ" title="Add BOQ" aria-label="Add BOQ" style="cursor: pointer; display: inline-flex; align-items: center; justify-content: center;" onclick="handleWorklistSrnTickAction()">
+        <button type="button" class="toolbar-icon-btn btn-tick-action" id="btnWorklistSrnTick" data-tooltip="Proceed" title="Proceed" aria-label="Proceed" style="cursor: pointer; display: inline-flex; align-items: center; justify-content: center;" onclick="handleWorklistSrnTickAction()">
           <img src="icons/Approve.svg" alt="Tick" class="toolbar-icon-img" width="28" height="28">
         </button>
         ` : ''}
@@ -41886,7 +42398,7 @@ function renderWorklistToolbar() {
         </button>
         ` : ''}
         ${hasDispatchedOrCompleteSelected ? `
-        <button type="button" class="toolbar-icon-btn btn-man-action" id="btnWorklist${isStn ? 'Stn' : 'Srn'}Members" data-tooltip="Members Details" title="Members Details" aria-label="Members Details" style="cursor: pointer; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: none; padding: 2px;" onclick="openPmMembersModal()">
+        <button type="button" class="toolbar-icon-btn btn-man-action" id="btnWorklist${isStn ? 'Stn' : 'Srn'}Members" data-tooltip="Members Details" title="Members Details" aria-label="Members Details" style="cursor: pointer; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: none; padding: 2px;" onclick="${isSrn ? 'openSrnMemberModal()' : 'openPmMembersModal()'}">
           <img src="icons/man.svg" alt="Members" class="toolbar-icon-img" width="28" height="28" style="background: transparent; border: none;">
         </button>
         ` : ''}
@@ -44760,29 +45272,22 @@ function renderWorklistTableHead() {
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['subProjectType'] ? 'has-active-filter' : ''}" data-filter-col="subProjectType" title="Filter Sub-Project Type">&#9660;</button>
             </div>
           </th>
-          <!-- 8. STN: 15ch, center header, filterable -->
-          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
+          <!-- 8. STN: 24ch, center header, filterable -->
+          <th style="width: 24ch; min-width: 24ch; max-width: 24ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>STN</span>
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['stn'] ? 'has-active-filter' : ''}" data-filter-col="stn" title="Filter STN">&#9660;</button>
             </div>
           </th>
-          <!-- 9. SRN: 15ch, center header, filterable -->
-          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
+          <!-- 9. SRN: 24ch, center header, filterable -->
+          <th style="width: 24ch; min-width: 24ch; max-width: 24ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>SRN</span>
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['srn'] ? 'has-active-filter' : ''}" data-filter-col="srn" title="Filter SRN">&#9660;</button>
             </div>
           </th>
-          <!-- 10. CAM: 15ch, center header, filterable -->
-          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
-            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
-              <span>CAM</span>
-              <button type="button" class="filter-funnel-btn ${activeColumnFilters['cam'] ? 'has-active-filter' : ''}" data-filter-col="cam" title="Filter CAM">&#9660;</button>
-            </div>
-          </th>
-          <!-- 11. Materials: 15ch, center header, filterable -->
-          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
+          <!-- 10. Materials: 20ch, center header, filterable -->
+          <th style="width: 20ch; min-width: 20ch; max-width: 20ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Materials</span>
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['materials'] ? 'has-active-filter' : ''}" data-filter-col="materials" title="Filter Materials">&#9660;</button>
@@ -44919,8 +45424,8 @@ function renderWorklistTableHead() {
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['siteName'] ? 'has-active-filter' : ''}" data-filter-col="siteName" title="Filter Site Name">&#9660;</button>
             </div>
           </th>
-          <!-- 6. Infra Category: 15ch, left content, center header, filterable -->
-          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
+          <!-- 6. Infra Category: 30ch, left content, center header, filterable -->
+          <th style="width: 30ch; min-width: 30ch; max-width: 30ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Infra Category</span>
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['infraCategory'] ? 'has-active-filter' : ''}" data-filter-col="infraCategory" title="Filter Infra Category">&#9660;</button>
@@ -44939,11 +45444,11 @@ function renderWorklistTableHead() {
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['status'] ? 'has-active-filter' : ''}" data-filter-col="status" title="Filter Status">&#9660;</button>
             </div>
           </th>
-          <!-- 9. Received Location: 18ch, left content, center header, filterable -->
-          <th style="width: 18ch; min-width: 18ch; max-width: 18ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
+          <!-- 9. Dispatched Location: 22ch, left content, center header, filterable -->
+          <th style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
-              <span>Received Location</span>
-              <button type="button" class="filter-funnel-btn ${activeColumnFilters['receivedLocation'] ? 'has-active-filter' : ''}" data-filter-col="receivedLocation" title="Filter Received Location">&#9660;</button>
+              <span>Dispatched Location</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['receivedLocation'] ? 'has-active-filter' : ''}" data-filter-col="receivedLocation" title="Filter Dispatched Location">&#9660;</button>
             </div>
           </th>
           <!-- 10. Received By: 18ch, left content, center header, filterable -->
@@ -45009,8 +45514,8 @@ function renderWorklistTableHead() {
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['siteName'] ? 'has-active-filter' : ''}" data-filter-col="siteName" title="Filter Site Name">&#9660;</button>
             </div>
           </th>
-          <!-- 6. Infra Category: 15ch, left content, center header, filterable -->
-          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
+          <!-- 6. Infra Category: 30ch, left content, center header, filterable -->
+          <th style="width: 30ch; min-width: 30ch; max-width: 30ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Infra Category</span>
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['infraCategory'] ? 'has-active-filter' : ''}" data-filter-col="infraCategory" title="Filter Infra Category">&#9660;</button>
@@ -46038,6 +46543,12 @@ function renderWorklistTableHead() {
           <th style="white-space: nowrap; width: 140px; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; padding: 10px 6px;">
             <span>Submission Date</span>
           </th>
+          <th style="width: 15ch; max-width: 15ch; min-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Site ID</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['siteId'] ? 'has-active-filter' : ''}" data-filter-col="siteId" title="Filter Site ID">&#9660;</button>
+            </div>
+          </th>
           <th style="width: 28ch; max-width: 28ch; min-width: 24ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Site Name</span>
@@ -46050,7 +46561,7 @@ function renderWorklistTableHead() {
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['subProjectType'] ? 'has-active-filter' : ''}" data-filter-col="subProjectType" title="Filter Sub-Project Type">&#9660;</button>
             </div>
           </th>
-          <th style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px;">
+          <th style="width: 18ch; max-width: 18ch; min-width: 18ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border-top: 1px solid #8e8e8e !important; border-bottom: 1px solid #8e8e8e !important; border-right: 1.5px solid #ffffff !important; border-left: none !important; white-space: nowrap; padding: 10px 6px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Transfer To</span>
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['transferTo'] ? 'has-active-filter' : ''}" data-filter-col="transferTo" title="Filter Transfer To">&#9660;</button>
@@ -48181,7 +48692,7 @@ function applyFiltersAndRender() {
         return true;
       });
 
-      const colsCount = isPmColumnsExpanded ? 15 : 12;
+      const colsCount = isPmColumnsExpanded ? 14 : 11;
 
       const isTargetView = ['yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView);
 
@@ -48227,20 +48738,16 @@ function applyFiltersAndRender() {
             <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; padding: 10px 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${(row.subProjectType || '').replace(/"/g, '&quot;')}">
               ${row.subProjectType || ''}
             </td>
-            <!-- 8. STN: 15ch & center -->
-            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px; white-space: nowrap; color: #1e293b; font-weight: 500;">
+            <!-- 8. STN: 24ch & center -->
+            <td style="width: 24ch; min-width: 24ch; max-width: 24ch; text-align: center !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${(row.stn || '').replace(/"/g, '&quot;')}">
               ${row.stn || ''}
             </td>
-            <!-- 9. SRN: 15ch & center -->
-            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px; white-space: nowrap; color: #1e293b; font-weight: 500;">
+            <!-- 9. SRN: 24ch & center -->
+            <td style="width: 24ch; min-width: 24ch; max-width: 24ch; text-align: center !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${(row.srn || '').replace(/"/g, '&quot;')}">
               ${row.srn || ''}
             </td>
-            <!-- 10. CAM: 15ch & center -->
-            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px; white-space: nowrap; color: #1e293b; font-weight: 500;">
-              ${row.cam || ''}
-            </td>
-            <!-- 11. Materials: 15ch & center -->
-            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px; white-space: nowrap; color: #1e293b; font-weight: 500;">
+            <!-- 10. Materials: 20ch & center -->
+            <td style="width: 20ch; min-width: 20ch; max-width: 20ch; text-align: center !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${(row.materials || '').replace(/"/g, '&quot;')}">
               ${row.materials || ''}
             </td>
             ${isPmColumnsExpanded ? `
@@ -48416,8 +48923,8 @@ function applyFiltersAndRender() {
             <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.siteName || '').replace(/"/g, '&quot;')}">
               ${row.siteName || ''}
             </td>
-            <!-- Infra Category: 15ch & left -->
-            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight};">
+            <!-- Infra Category: 30ch & left -->
+            <td style="width: 30ch; min-width: 30ch; max-width: 30ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.infraCategory || '').replace(/"/g, '&quot;')}">
               ${row.infraCategory || ''}
             </td>
             <!-- Qty: 10ch & center -->
@@ -48428,16 +48935,20 @@ function applyFiltersAndRender() {
             <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: ${isGreen ? '#008744 !important' : '#0f172a'}; font-weight: 600;">
               ${row.status || ''}
             </td>
-            ${isStn ? `
-            <!-- 9. Received Location: 18ch & left -->
-            <td style="width: 18ch; min-width: 18ch; max-width: 18ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.receivedLocation || row.received_location || '').replace(/"/g, '&quot;')}">
-              ${row.receivedLocation || row.received_location || ''}
+            ${isStn ? (() => {
+              const rawLoc = String(row.receivedLocation || row.received_location || '').trim();
+              const dispLoc = rawLoc.toLowerCase() === 'site' ? (row.siteName || 'Site') : (rawLoc.toLowerCase() === 'warehouse' ? 'Warehouse' : rawLoc);
+              return `
+            <!-- 9. Dispatched Location: 22ch & left -->
+            <td style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${dispLoc.replace(/"/g, '&quot;')}">
+              ${dispLoc}
             </td>
             <!-- 10. Received By: 18ch & left -->
             <td style="width: 18ch; min-width: 18ch; max-width: 18ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.receivedBy || row.received_by || '').replace(/"/g, '&quot;')}">
               ${row.receivedBy || row.received_by || ''}
             </td>
-            ` : ''}
+            `;
+            })() : ''}
             <!-- Ageing: 10ch & center -->
             <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight};">
               ${row.ageing || ''}
@@ -48450,9 +48961,7 @@ function applyFiltersAndRender() {
         `;
       }).join('');
 
-      const hasSubmittableSelected = isStn
-        ? false
-        : (currentDataset && currentDataset.some(r => r.selected && ['boq pending', 'document pending', 'dispatch request pending'].includes(String(r.status || '').trim().toLowerCase())));
+      const hasSubmittableSelected = false;
 
       const submitRowHtml = hasSubmittableSelected ? `
         <tr id="rowWorklist${isStn ? 'Stn' : 'Srn'}SubmitAction" style="background: transparent !important; border: none !important; border-top: none !important; border-bottom: none !important;">
@@ -50634,9 +51143,10 @@ function applyFiltersAndRender() {
                 }
               </td>
               <td class="td-center" style="white-space: nowrap; width: 140px;">${row.submissionDate || ''}</td>
+              <td class="td-center" style="width: 15ch; max-width: 15ch; min-width: 15ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${row.siteId || ''}</td>
               <td style="width: 28ch; max-width: 28ch; min-width: 24ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${row.siteName || ''}</td>
               <td style="width: 24ch; max-width: 24ch; min-width: 20ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${row.subProjectType || ''}</td>
-              <td style="width: 30ch; max-width: 30ch; min-width: 30ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${row.transferTo || ''}</td>
+              <td style="width: 18ch; max-width: 18ch; min-width: 18ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${row.transferTo || ''}</td>
               <td class="td-amount cell-approved" style="text-align: right !important; padding-right: 14px; color: #0454e4 !important; font-weight: 600;">${row.approvedAmount || row.requestedAmount || ''}</td>
               <td class="td-center">${row.ageing ?? ''}</td>
             </tr>
@@ -50889,7 +51399,9 @@ function applyFiltersAndRender() {
         return `
         <tr class="projects-data-row" data-row-id="${row.id}">
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.requestDate || ''}</td>
-          <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">${row.requestBy || ''}</td>
+          <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">
+            <a href="#" class="clickable-project-link" onclick="openProjectExpenseRequestByModal('${String(row.id || '').replace(/'/g, "\\'")}'); return false;" style="color: #0454e4; font-weight: 600; text-decoration: none; cursor: pointer;">${row.requestBy || ''}</a>
+          </td>
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px;">${row.request || ''}</td>
           <td class="cell-approved" style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #0454e4 !important; font-weight: 600;">
             <span class="text-approved" style="color: #0454e4 !important; font-weight: 600;">${row.approved || ''}</span>

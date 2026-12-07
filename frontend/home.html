@@ -5559,21 +5559,10 @@
                   </button>
                 </div>
               </div>
-
-              <!-- Summation Icon next to header design with value near to it -->
-              <div style="display: flex; align-items: center; gap: 8px;">
-                <img src="icons/summation.svg" alt="Summation" style="width: 24px; height: 24px; display: block; object-fit: contain;" title="Total Qty">
-                <span id="lblPmMatHeaderTotalQty" style="color: #0454e4; font-weight: 700; font-size: 1.15rem; font-family: inherit; line-height: 1;">0.00</span>
-              </div>
             </div>
 
-            <!-- Top Right Icons: Tick Validate & Close Button -->
+            <!-- Top Right Icons: Close Button -->
             <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 14px; padding-right: 20px; flex-shrink: 0;">
-              <button type="button" class="side-top-icon-btn" id="btnPmMatValidateTick" onclick="highlightSelectedPmMaterialRow()"
-                title="Highlight / Validate Selected Row" aria-label="Validate Row"
-                style="display: none; background: transparent; border: none; padding: 0; cursor: pointer; align-items: center; justify-content: center;">
-                <img src="icons/Approve.svg" alt="Validate" width="28" height="28" style="display: block;">
-              </button>
               <button type="button" class="side-form-close-btn" id="btnClosePmMaterialsDetailModal" onclick="closePmMaterialsDetailModal()"
                 aria-label="Close" style="color: #ef4444; font-size: 34px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0; display: flex; align-items: center; justify-content: center;">&times;</button>
             </div>
@@ -5581,36 +5570,17 @@
 
           <div style="height: 14px;"></div>
 
-          <!-- Table Container with Centered Headers and Specified Content Columns -->
+          <!-- Table Container with Item Name Column -->
           <div class="contact-table-wrap" style="padding: 0 28px 24px; overflow-x: hidden;">
             <table class="projects-custom-table" id="tblPmMaterialDetails" style="width: 100%; border-collapse: collapse;">
               <thead>
                 <tr style="background-color: #8c9399;">
-                  <!-- 1. Select: Centered Header -->
-                  <th style="text-align: center !important; vertical-align: middle; width: 8ch; min-width: 8ch; max-width: 8ch; padding: 10px 6px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">
-                    <span>Select</span>
-                  </th>
-                  <!-- 2. Material Type: 15ch, Centered Header, Filterable -->
-                  <th style="text-align: center !important; vertical-align: middle; width: 15ch; min-width: 15ch; max-width: 15ch; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">
+                  <!-- Item Name: Centered Header, Filterable -->
+                  <th style="text-align: center !important; vertical-align: middle; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">
                     <div style="display: flex; align-items: center; justify-content: center; gap: 4px;">
-                      <span>Material Type</span>
-                      <button type="button" class="filter-funnel-btn" id="btnFilterPmMatType" onclick="openPmMaterialDetailFilter('materialType', event)" title="Filter Material Type">&#9660;</button>
+                      <span>Item Name</span>
+                      <button type="button" class="filter-funnel-btn" id="btnFilterPmMatName" onclick="openPmMaterialDetailFilter('materialName', event)" title="Filter Item Name">&#9660;</button>
                     </div>
-                  </th>
-                  <!-- 3. Material Name: 40ch, Centered Header, Filterable -->
-                  <th style="text-align: center !important; vertical-align: middle; width: 40ch; min-width: 40ch; max-width: 40ch; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">
-                    <div style="display: flex; align-items: center; justify-content: center; gap: 4px;">
-                      <span>Material Name</span>
-                      <button type="button" class="filter-funnel-btn" id="btnFilterPmMatName" onclick="openPmMaterialDetailFilter('materialName', event)" title="Filter Material Name">&#9660;</button>
-                    </div>
-                  </th>
-                  <!-- 4. UOM: 10ch, Centered Header -->
-                  <th style="text-align: center !important; vertical-align: middle; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 10px 6px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">
-                    <span>Uom</span>
-                  </th>
-                  <!-- 5. Qty: 10ch, Centered Header -->
-                  <th style="text-align: center !important; vertical-align: middle; width: 10ch; min-width: 10ch; max-width: 10ch; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">
-                    <span>Qty</span>
                   </th>
                 </tr>
               </thead>
@@ -5618,14 +5588,67 @@
                 <!-- Dynamically populated rows -->
               </tbody>
             </table>
+          </div>
+        </div>
 
-            <!-- Submit icon below the last of the table as center -->
-            <div id="pmMatSubmitContainer" style="display: none; justify-content: center; align-items: center; margin-top: 18px; margin-bottom: 4px;">
-              <button type="button" class="toolbar-icon-btn" id="btnPmMatSubmitAll" onclick="submitPmMaterialsCompletion()"
-                title="Submit" aria-label="Submit" style="background: transparent; border: none; padding: 4px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.15s ease;">
-                <img src="icons/Submit.svg" alt="Submit" width="36" height="36" style="display: block;">
-              </button>
+        <!-- PM Material Item Name Details Modal (opened when clicking an Item Name in PM Materials subtab) -->
+        <div class="side-form-card project-info-modal-card" id="pmMaterialItemDetailModal"
+          style="display: none; width: 880px; max-width: 94vw;">
+          <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
+            <div class="side-form-title-badge" id="lblPmMatItemDetailTitle"
+              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap; max-width: 78%; overflow: hidden; text-overflow: ellipsis;">
+              Item Details
             </div>
+            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 14px; padding-right: 12px; flex-shrink: 0;">
+              <button type="button" class="side-top-icon-btn" id="btnPmMatItemDetailTick" onclick="confirmPmMaterialItemSelection()"
+                title="Send Selected Rows to Warehouse" aria-label="Send to Warehouse"
+                style="display: none; background: transparent; border: none; padding: 0; cursor: pointer; align-items: center; justify-content: center;">
+                <img src="icons/Approve.svg" alt="Approve" width="28" height="28" style="display: block;">
+              </button>
+              <button type="button" class="side-form-close-btn" id="btnClosePmMatItemDetailModal" onclick="closePmMaterialItemDetailModal()"
+                aria-label="Close" style="color: #ef4444; font-size: 34px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0; display: flex; align-items: center; justify-content: center;">&times;</button>
+            </div>
+          </div>
+          <div class="contact-table-wrap" style="padding: 0 24px 24px; overflow-x: auto;">
+            <table class="projects-custom-table" id="tblPmMatItemDetails" style="width: 100%; border-collapse: collapse;">
+              <thead>
+                <tr style="background-color: #8c9399;">
+                  <th style="text-align: center !important; vertical-align: middle; width: 8ch; min-width: 8ch; max-width: 8ch; padding: 10px 6px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Select</th>
+                  <th style="text-align: center !important; vertical-align: middle; padding: 10px 10px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Material Description</th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 12ch; min-width: 12ch; max-width: 12ch; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">UoM</th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 12ch; min-width: 12ch; max-width: 12ch; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Qty</th>
+                </tr>
+              </thead>
+              <tbody id="tblPmMatItemDetailsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Project Expense Item Details Modal (opened by clicking Request By in Projects -> Expenses) -->
+        <div class="side-form-card project-info-modal-card" id="projectExpenseRequestByModal"
+          style="display: none; width: 860px; max-width: 94vw;">
+          <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
+            <div class="side-form-title-badge" id="lblProjectExpenseRequestByTitle"
+              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap;">
+              Expense Details
+            </div>
+            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 12px;">
+              <button type="button" class="side-form-close-btn" id="btnCloseProjectExpenseRequestByModal" onclick="closeProjectExpenseRequestByModal()"
+                aria-label="Close" style="color: #ef4444; font-size: 34px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0; display: flex; align-items: center; justify-content: center;">&times;</button>
+            </div>
+          </div>
+          <div class="contact-table-wrap" style="padding: 0 24px 24px; overflow-x: auto;">
+            <table class="projects-custom-table" id="tblProjectExpenseRequestBy" style="width: 100%; border-collapse: collapse;">
+              <thead>
+                <tr style="background-color: #8c9399;">
+                  <th style="text-align: center !important; vertical-align: middle; padding: 10px 10px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Expense Description</th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 12ch; min-width: 12ch; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">UoM</th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 12ch; min-width: 12ch; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Qty</th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 26ch; min-width: 20ch; padding: 10px 10px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Remarks</th>
+                </tr>
+              </thead>
+              <tbody id="tblProjectExpenseRequestByBody"></tbody>
+            </table>
           </div>
         </div>
 
@@ -5882,6 +5905,10 @@
               <div style="flex: 1; position: relative;">
                 <select id="selMemberDesignation" class="form-input-control" onchange="handleMemberDesignationChange(this.value)" style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 42px 0 14px; font-size: 0.95rem; background: #ffffff url('icons/dropdown-arrow.svg') no-repeat right 16px center / 16px auto; appearance: none; -webkit-appearance: none; -moz-appearance: none; cursor: pointer; color: #0f172a; box-sizing: border-box;">
                   <option value="">Select Designation</option>
+                  <option value="Supervisor">Supervisor</option>
+                  <option value="Technician">Technician</option>
+                  <option value="Service Vendor">Service Vendor</option>
+                  <option value="Driver">Driver</option>
                 </select>
               </div>
             </div>
@@ -5947,7 +5974,7 @@
           style="display: none; width: 620px !important; max-width: 96vw; margin: auto;">
           <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
             <div class="side-form-title-badge" id="lblPmTaskTitle"
-              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap;">
+              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; min-width: 260px; padding: 0 70px 0 24px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap;">
               Task
             </div>
             <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 12px;">
@@ -5979,8 +6006,8 @@
               </div>
             </div>
 
-            <!-- 3. Site Visit Required toggle (field left, toggle centered, no bottom line) -->
-            <div class="pm-field-row" id="rowPmSiteVisitRequired" style="display: flex; align-items: center; min-height: 38px; gap: 14px;">
+            <!-- 3. Site Visit Required toggle (shown ONLY when Select Task = MIR to be raise) -->
+            <div class="pm-field-row" id="rowPmSiteVisitRequired" style="display: none; align-items: center; min-height: 38px; gap: 14px;">
               <label style="font-weight: 600; color: #334155; font-size: 0.92rem; width: 140px; min-width: 140px; text-align: left; margin: 0;">Site Visit Required</label>
               <div style="flex: 1; display: flex; align-items: center; justify-content: center;">
                 <label class="pm-task-toggle-switch">
@@ -6214,20 +6241,30 @@
           </div>
           <div class="side-form-body" style="padding: 16px 24px 24px 24px; display: flex; flex-direction: column; gap: 16px;">
             <div id="grpStnDispatchLocation" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
-              <label for="selStnDispatchLocation" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 160px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">Dispatch Location <span style="color: #ef4444;">*</span></label>
+              <label for="selStnDispatchLocation" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 160px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">Ship To <span style="color: #ef4444;">*</span></label>
               <div style="flex: 1; position: relative;">
                 <select id="selStnDispatchLocation" onchange="handleStnDispatchLocationChange()" class="form-input-control"
-                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; outline: none; background: #ffffff; box-sizing: border-box;">
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #1e293b; outline: none; background: #ffffff; box-sizing: border-box;">
+                  <option value="">Select Ship To</option>
                   <option value="Site">Site</option>
                   <option value="Warehouse">Warehouse</option>
                 </select>
               </div>
             </div>
             <div id="grpStnReceiptName" style="display: none; align-items: center; justify-content: space-between; gap: 16px;">
-              <label id="lblStnReceiptName" for="selStnReceiptName" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 160px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">Receipt Name <span style="color: #ef4444;">*</span></label>
+              <label id="lblStnReceiptName" for="selStnReceiptName" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 160px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">Receipt Members <span style="color: #ef4444;">*</span></label>
               <div style="flex: 1; position: relative;">
                 <select id="selStnReceiptName" class="form-input-control"
-                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; outline: none; background: #ffffff; box-sizing: border-box;">
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #1e293b; outline: none; background: #ffffff; box-sizing: border-box;">
+                </select>
+              </div>
+            </div>
+            <div id="grpStnWarehouseLocation" style="display: none; align-items: center; justify-content: space-between; gap: 16px;">
+              <label id="lblStnWarehouseLocation" for="selStnWarehouseLocation" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 160px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">Warehouse Location <span style="color: #ef4444;">*</span></label>
+              <div style="flex: 1; position: relative;">
+                <select id="selStnWarehouseLocation" class="form-input-control"
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #1e293b; outline: none; background: #ffffff; box-sizing: border-box;">
+                  <option value="">Select Warehouse Location</option>
                 </select>
               </div>
             </div>
@@ -6236,6 +6273,81 @@
               <button type="button" class="toolbar-icon-btn btn-submit-action" id="btnSubmitAddStnDispatch" onclick="submitAddStnDispatchForm()"
                 title="Save Dispatch Details" aria-label="Save" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: flex; align-items: center; justify-content: center;">
                 <img src="icons/Save.svg" alt="Save" width="36" height="36">
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- SRN Member Selection Modal Tab (To Be Complete -> Member -> Ship To) -->
+        <div class="side-form-card" id="modalSrnMember"
+          style="display: none; width: 520px !important; max-width: 96vw; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 1050; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); background: #ffffff; border-radius: 12px; overflow: hidden;">
+          <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
+            <div class="side-form-title-badge" id="lblSrnMemberTitle"
+              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap;">
+              Member
+            </div>
+            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 12px;">
+              <button type="button" class="side-form-close-btn" id="btnCloseSrnMemberModal" onclick="closeSrnMemberModal()"
+                aria-label="Close" style="color: #ef4444; font-size: 32px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0;">&times;</button>
+            </div>
+          </div>
+          <div class="side-form-body" style="padding: 16px 24px 24px 24px; display: flex; flex-direction: column; gap: 16px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label for="selSrnMemberName" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 150px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">Member <span style="color: #ef4444;">*</span></label>
+              <div style="flex: 1; position: relative;">
+                <select id="selSrnMemberName" class="form-input-control"
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #1e293b; outline: none; background: #ffffff; box-sizing: border-box;">
+                  <option value="">Select Member</option>
+                </select>
+              </div>
+            </div>
+            <div style="display: flex; justify-content: center; align-items: center; margin-top: 14px; padding-top: 8px;">
+              <button type="button" class="toolbar-icon-btn btn-submit-action" id="btnSubmitSrnMember" onclick="submitSrnMemberStep()"
+                title="Submit" aria-label="Submit" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: flex; align-items: center; justify-content: center;">
+                <img src="icons/Submit.svg" alt="Submit" width="36" height="36">
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- SRN Ship To Modal Tab (Warehouse / i-Warehouse -> To Be Dispatch) -->
+        <div class="side-form-card" id="modalSrnShipTo"
+          style="display: none; width: 520px !important; max-width: 96vw; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 1050; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); background: #ffffff; border-radius: 12px; overflow: hidden;">
+          <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
+            <div class="side-form-title-badge" id="lblSrnShipToTitle"
+              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap;">
+              Ship To
+            </div>
+            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 12px;">
+              <button type="button" class="side-form-close-btn" id="btnCloseSrnShipToModal" onclick="closeSrnShipToModal()"
+                aria-label="Close" style="color: #ef4444; font-size: 32px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0;">&times;</button>
+            </div>
+          </div>
+          <div class="side-form-body" style="padding: 16px 24px 24px 24px; display: flex; flex-direction: column; gap: 16px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label for="selSrnShipTo" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 160px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">Ship To <span style="color: #ef4444;">*</span></label>
+              <div style="flex: 1; position: relative;">
+                <select id="selSrnShipTo" onchange="handleSrnShipToChange()" class="form-input-control"
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #1e293b; outline: none; background: #ffffff; box-sizing: border-box;">
+                  <option value="">Select Ship To</option>
+                  <option value="Warehouse">Warehouse</option>
+                  <option value="i-Warehouse">i-Warehouse</option>
+                </select>
+              </div>
+            </div>
+            <div id="grpSrnWarehouseLocation" style="display: none; align-items: center; justify-content: space-between; gap: 16px;">
+              <label for="selSrnWarehouseLocation" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 160px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">Warehouse Location <span style="color: #ef4444;">*</span></label>
+              <div style="flex: 1; position: relative;">
+                <select id="selSrnWarehouseLocation" class="form-input-control"
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #1e293b; outline: none; background: #ffffff; box-sizing: border-box;">
+                  <option value="">Select Warehouse Location</option>
+                </select>
+              </div>
+            </div>
+            <div style="display: flex; justify-content: center; align-items: center; margin-top: 14px; padding-top: 8px;">
+              <button type="button" class="toolbar-icon-btn btn-submit-action" id="btnSubmitSrnShipTo" onclick="submitSrnShipToForm()"
+                title="Submit" aria-label="Submit" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: flex; align-items: center; justify-content: center;">
+                <img src="icons/Submit.svg" alt="Submit" width="36" height="36">
               </button>
             </div>
           </div>

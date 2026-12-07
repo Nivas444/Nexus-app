@@ -2642,6 +2642,11 @@ def list_stn_infra_items(
         pk = str(r.po_no or "").strip().lower()
         sk = str(r.site_id or "").strip().lower()
         pinfo = by_po_site.get((pk, sk)) or by_po.get(pk) or {}
+        ageing_str = ""
+        if r.boq_date:
+            from datetime import date as _date
+            days_diff = max(0, (_date.today() - r.boq_date).days)
+            ageing_str = f"{days_diff} Days"
         result.append({
             "id": r.infrastructure_management_id,
             "stnNo": r.document_number or "",
@@ -2654,7 +2659,7 @@ def list_stn_infra_items(
             "installationType": r.installation_type or "",
             "qty": f"{float(r.qty):.2f}" if r.qty is not None else "",
             "status": st,
-            "ageing": f"{r.boq_ageing} Days" if r.boq_ageing is not None else "",
+            "ageing": ageing_str,
             "remarks": r.remarks or "",
             "documents": r.documents or None,
             "receivedLocation": r.received_location or "",
@@ -2806,6 +2811,8 @@ def update_srn_status(
     row_id = payload.get("id")
     srn_no = payload.get("srnNo") or payload.get("srn_no")
     req_status = payload.get("status")
+    received_by = payload.get("receivedBy") or payload.get("received_by") or payload.get("memberName")
+    received_location = payload.get("receivedLocation") or payload.get("received_location") or payload.get("shipTo")
 
     if not req_status:
         raise HTTPException(status_code=400, detail="Status is required")
@@ -2826,19 +2833,30 @@ def update_srn_status(
             document_number=str(srn_no or "SRN-2026-001").strip(),
             status=str(req_status).strip()
         )
+        if received_by is not None:
+            record.received_by = str(received_by).strip()
+        if received_location is not None:
+            record.received_location = str(received_location).strip()
         db.add(record)
     else:
         record.status = str(req_status).strip()
+        if received_by is not None:
+            record.received_by = str(received_by).strip()
+        if received_location is not None:
+            record.received_location = str(received_location).strip()
 
     db.commit()
     db.refresh(record)
+    operational_data_cache.invalidate("commercial:projects:list")
 
     return {
         "success": True,
         "data": {
             "id": record.infrastructure_management_id,
             "srnNo": record.document_number,
-            "status": record.status
+            "status": record.status,
+            "receivedBy": record.received_by or "",
+            "receivedLocation": record.received_location or ""
         }
     }
 

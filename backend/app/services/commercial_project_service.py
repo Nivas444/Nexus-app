@@ -54,7 +54,7 @@ from sqlalchemy import func, or_
 
 
 
-from app.models.commercial_project import TelecomProject, TelecomIndusPo, ProjectExpense, ProjectMaterial
+from app.models.commercial_project import TelecomProject, TelecomIndusPo, ProjectExpense, ProjectMaterial, IndusProjectInfra
 
 
 
@@ -635,12 +635,100 @@ class CommercialProjectService:
             except Exception:
                 pass
 
+        # Enrich STN, SRN statuses from indus_project_infra and Materials status from project_materials
+        stn_by_po_site: Dict[Tuple[str, str], List[str]] = {}
+        stn_by_po: Dict[str, List[str]] = {}
+        stn_by_site: Dict[str, List[str]] = {}
+        srn_by_po_site: Dict[Tuple[str, str], List[str]] = {}
+        srn_by_po: Dict[str, List[str]] = {}
+        srn_by_site: Dict[str, List[str]] = {}
+        try:
+            infra_rows = self.db.query(
+                IndusProjectInfra.po_no,
+                IndusProjectInfra.site_id,
+                IndusProjectInfra.document_type,
+                IndusProjectInfra.status,
+                IndusProjectInfra.boq_number,
+                IndusProjectInfra.boq_date,
+            ).all()
+            for r_po, r_sid, r_dtype, r_st, r_boq_no, r_boq_dt in infra_rows:
+                dtype = str(r_dtype or "").strip().upper()
+                if dtype not in ("STN", "SRN"):
+                    continue
+                has_no_boq = (not r_boq_no or not str(r_boq_no).strip()) and not r_boq_dt
+                if has_no_boq:
+                    st_val = r_st if r_st in ("BOQ Pending", "BOQ Request Pending") else "BOQ Request Pending"
+                else:
+                    st_val = r_st or ("Document Pending" if dtype == "SRN" else "Dispatch Request Pending")
+                if st_val == "Dispatch Pending":
+                    st_val = "Dispatch Planned"
+                pk = str(r_po or "").strip().lower()
+                sk = str(r_sid or "").strip().lower()
+                if dtype == "STN":
+                    if pk and sk:
+                        stn_by_po_site.setdefault((pk, sk), []).append(st_val)
+                    if pk:
+                        stn_by_po.setdefault(pk, []).append(st_val)
+                    if sk:
+                        stn_by_site.setdefault(sk, []).append(st_val)
+                else:
+                    if pk and sk:
+                        srn_by_po_site.setdefault((pk, sk), []).append(st_val)
+                    if pk:
+                        srn_by_po.setdefault(pk, []).append(st_val)
+                    if sk:
+                        srn_by_site.setdefault(sk, []).append(st_val)
+        except Exception:
+            pass
+
+        mat_by_po_site: Dict[Tuple[str, str], List[Any]] = {}
+        mat_by_po: Dict[str, List[Any]] = {}
+        mat_by_site: Dict[str, List[Any]] = {}
+        try:
+            mat_rows = self.db.query(
+                ProjectMaterial.po_no,
+                ProjectMaterial.site_id,
+                ProjectMaterial.request_qty,
+                ProjectMaterial.approved_qty,
+                ProjectMaterial.dispatched_qty,
+                ProjectMaterial.received_qty,
+                ProjectMaterial.min_number,
+                ProjectMaterial.mr_number,
+                ProjectMaterial.min_received_by,
+            ).all()
+            for mr in mat_rows:
+                pk = str(mr[0] or "").strip().lower()
+                sk = str(mr[1] or "").strip().lower()
+                if pk and sk:
+                    mat_by_po_site.setdefault((pk, sk), []).append(mr)
+                if pk:
+                    mat_by_po.setdefault(pk, []).append(mr)
+                if sk:
+                    mat_by_site.setdefault(sk, []).append(mr)
+        except Exception:
+            pass
+
+        def _derive_mat_status(rows_list: List[Any], has_tsp: bool) -> str:
+            if not rows_list:
+                return "Pending" if has_tsp else ""
+            if any((float(m[5] or 0) > 0) or (m[8] and str(m[8]).strip()) for m in rows_list):
+                return "Received"
+            if any((float(m[4] or 0) > 0) or (m[6] and str(m[6]).strip()) for m in rows_list):
+                return "Dispatched"
+            if any(float(m[3] or 0) > 0 for m in rows_list):
+                return "Approved"
+            if any((float(m[2] or 0) > 0) or (m[7] and str(m[7]).strip()) for m in rows_list):
+                return "MIR Raised"
+            return "Pending"
+
         today = date.today()
         items = []
         for p in projects:
             item = self._map_project_to_item(p, today)
+            pk = (p.po_no or "").strip().lower()
+            sk = (p.site_id or "").strip().lower()
             loc = (
-                site_loc_by_code.get((p.site_id or "").strip().lower())
+                site_loc_by_code.get(sk)
                 or site_loc_by_name.get((p.site_name or "").strip().lower())
             )
             if loc:
@@ -649,6 +737,14 @@ class CommercialProjectService:
             else:
                 item.district = ""
                 item.town = ""
+
+            stn_list = stn_by_po_site.get((pk, sk)) or stn_by_po.get(pk) or stn_by_site.get(sk) or []
+            srn_list = srn_by_po_site.get((pk, sk)) or srn_by_po.get(pk) or srn_by_site.get(sk) or []
+            item.stn = ", ".join(dict.fromkeys(stn_list)) if stn_list else ""
+            item.srn = ", ".join(dict.fromkeys(srn_list)) if srn_list else ""
+
+            m_rows = mat_by_po_site.get((pk, sk)) or mat_by_po.get(pk) or mat_by_site.get(sk) or []
+            item.materials = _derive_mat_status(m_rows, bool(p.tsp_materials))
             items.append(item)
 
         return CommercialProjectListResponse(items=items, total=len(items))
@@ -4243,7 +4339,7 @@ class CommercialProjectService:
                 ).filter(or_(*conds)).all():
                     pno = str(prj.po_no or "").strip()
                     sid = str(prj.site_id or "").strip()
-                    info = (str(prj.site_name or "").strip(), str(prj.sub_project_type or "").strip())
+                    info = (str(prj.site_name or "").strip(), str(prj.sub_project_type or "").strip(), sid)
                     if pno and pno not in proj_by_po:
                         proj_by_po[pno] = info
                     if sid and sid not in proj_by_site:
@@ -4381,8 +4477,9 @@ class CommercialProjectService:
 
             pno_key = str(exp.po_no or "").strip()
             sid_key = str(exp.site_id or "").strip()
-            p_info = proj_by_po.get(pno_key) or proj_by_site.get(sid_key) or ("", "")
-            resolved_site_name = p_info[0] or site_name_by_id.get(sid_key, "")
+            p_info = proj_by_po.get(pno_key) or proj_by_site.get(sid_key) or ("", "", "")
+            resolved_site_id = sid_key or (p_info[2] if len(p_info) > 2 else "")
+            resolved_site_name = p_info[0] or site_name_by_id.get(resolved_site_id, "")
             resolved_sub_project_type = p_info[1] or ""
 
             results.append({
@@ -4393,7 +4490,7 @@ class CommercialProjectService:
 
                 "poNo": exp.po_no or "",
 
-                "siteId": exp.site_id or "",
+                "siteId": resolved_site_id,
 
                 "siteName": resolved_site_name,
 
@@ -5093,6 +5190,7 @@ class CommercialProjectService:
                 "materialType": mat.materials_type or "",
                 "materialName": mat.materials_name or "",
                 "boqName": mat.materials_name or "",
+                "itemCode": (po_item.item_code if po_item and po_item.item_code else ""),
                 "materialsDescription": mat.materials_description or "",
                 "uom": (mat.uom or (po_item.uom if po_item else "Set")).upper(),
                 "qty": _fmt_num(req_qty),

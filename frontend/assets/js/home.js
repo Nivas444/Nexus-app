@@ -6275,7 +6275,7 @@ function generateActiveProjectsPieSvg(slices, totalCount, centerTitle, isClickab
       const clickAttr = (isClickableStatus && s.navView)
         ? `style="cursor: pointer; transition: opacity 0.15s;" onclick="openPmStatusPageFromDashboard('${s.navView}')"`
         : '';
-      slicePaths.push(`<path d="${d}" fill="${s.color}" stroke="#ffffff" stroke-width="2.5" ${clickAttr}><title>${s.label}: ${s.count}</title></path>`);
+      slicePaths.push(`<path d="${d}" fill="${s.color}" stroke="#ffffff" stroke-width="1" ${clickAttr}><title>${s.label}: ${s.count}</title></path>`);
       if (sliceAngle >= 28) {
         const midAngle = startAngle + sliceAngle / 2;
         const labelPos = polarToCartesian(cx, cy, (R + r) / 2, midAngle);
@@ -6480,13 +6480,13 @@ function renderActiveProjectsDashboard() {
       const rowsHtml = buckets.map((b, i) => {
         const rowTot = b.yts + b.wip + b.hold + b.nr;
         return `
-          <tr style="background-color: ${i % 2 === 0 ? '#ffffff' : '#f8fafc'}; color: #0f172a; font-weight: 500;">
-            <td style="padding: 8px 10px; border: 1px solid #e2e8f0; text-align: center; font-weight: 600;">${b.label}</td>
-            <td style="padding: 8px 10px; border: 1px solid #e2e8f0; text-align: center;">${b.yts}</td>
-            <td style="padding: 8px 10px; border: 1px solid #e2e8f0; text-align: center;">${b.wip}</td>
-            <td style="padding: 8px 10px; border: 1px solid #e2e8f0; text-align: center;">${b.hold}</td>
-            <td style="padding: 8px 10px; border: 1px solid #e2e8f0; text-align: center;">${b.nr}</td>
-            <td style="padding: 8px 10px; border: 1px solid #e2e8f0; text-align: center; font-weight: 700;">${rowTot}</td>
+          <tr style="background-color: ${i % 2 === 0 ? '#ffffff' : '#f8fafc'}; color: #0f172a; font-weight: 600;">
+            <td style="padding: 8px 10px; border: 1px solid #e2e8f0; text-align: center; font-weight: 600; color: ${b.color};">${b.label}</td>
+            <td style="padding: 8px 10px; border: 1px solid #e2e8f0; text-align: center; color: #2563eb;">${b.yts}</td>
+            <td style="padding: 8px 10px; border: 1px solid #e2e8f0; text-align: center; color: #16a34a;">${b.wip}</td>
+            <td style="padding: 8px 10px; border: 1px solid #e2e8f0; text-align: center; color: #d97706;">${b.hold}</td>
+            <td style="padding: 8px 10px; border: 1px solid #e2e8f0; text-align: center; color: #dc2626;">${b.nr}</td>
+            <td style="padding: 8px 10px; border: 1px solid #e2e8f0; text-align: center; font-weight: 700; color: #0f172a;">${rowTot}</td>
           </tr>
         `;
       }).join('');
@@ -6506,10 +6506,10 @@ function renderActiveProjectsDashboard() {
             ${rowsHtml}
             <tr style="background-color: #f1f5f9; color: #0f172a; font-weight: 700;">
               <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center;">Total</td>
-              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center;">${grandYts}</td>
-              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center;">${grandWip}</td>
-              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center;">${grandHold}</td>
-              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center;">${grandNr}</td>
+              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center; color: #2563eb;">${grandYts}</td>
+              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center; color: #16a34a;">${grandWip}</td>
+              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center; color: #d97706;">${grandHold}</td>
+              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center; color: #dc2626;">${grandNr}</td>
               <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center;">${grandTotal}</td>
             </tr>
           </tbody>
@@ -6553,6 +6553,26 @@ function renderCommercialDashboardChart(pageName) {
     const { categories, totalCount } = getPmAgeingDashboardData(pNorm);
     if (wrapEl) {
       wrapEl.innerHTML = generatePmAgeingPieChartSvg(categories, totalCount, pNorm);
+    }
+    if (tableWrap) {
+      tableWrap.style.display = 'block';
+      const cols = categories || [];
+      tableWrap.innerHTML = `
+        <table id="tblCommercialDashboardSummary" style="width: 100%; border-collapse: collapse; font-family: 'Outfit', sans-serif; font-size: 0.92rem;">
+          <thead>
+            <tr style="background-color: #8c9399; color: #ffffff;">
+              ${cols.map(c => `<th style="padding: 9px 10px; border: 1px solid #ffffff; text-align: center; font-weight: 700;">${c.label}</th>`).join('')}
+              <th style="padding: 9px 10px; border: 1px solid #ffffff; text-align: center; font-weight: 700;">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr style="background-color: #ffffff; color: #0f172a; font-weight: 600;">
+              ${cols.map(c => `<td style="padding: 9px 10px; border: 1px solid #e2e8f0; text-align: center; color: ${c.color || '#0f172a'};">${c.count ?? 0}</td>`).join('')}
+              <td style="padding: 9px 10px; border: 1px solid #e2e8f0; text-align: center; font-weight: 700; color: #0f172a;">${totalCount ?? 0}</td>
+            </tr>
+          </tbody>
+        </table>
+      `;
     }
     return;
   }
@@ -6767,6 +6787,11 @@ window.copyCommercialDashboardChart = async function() {
             });
           });
         }
+
+        // Draw crisp outer border around the exported dashboard image
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(1, 1, totalW - 2, totalH - 2);
 
         canvas.toBlob(async function(blob) {
           if (!blob) {
@@ -18362,10 +18387,22 @@ window.openPmMaterialsDetailModal = async function(rowId) {
   
   window.activePmMaterialModalRow = row;
 
-  // Header Details
+  // Header Details (enrich projectId / siteName from project stores if missing on material row)
+  const projMatch = ((typeof commercialWorklistData !== 'undefined' && Array.isArray(commercialWorklistData)) ? commercialWorklistData : [])
+    .concat((typeof pmStatusDataStore !== 'undefined' && Array.isArray(pmStatusDataStore)) ? pmStatusDataStore : [])
+    .find(p => (row.poNo && p.poNo && String(p.poNo).trim().toLowerCase() === String(row.poNo).trim().toLowerCase()) ||
+               (row.siteId && p.siteId && String(p.siteId).trim().toLowerCase() === String(row.siteId).trim().toLowerCase()));
+  const resolvedProjectId = row.projectId || (projMatch && projMatch.projectId) || '';
+  const resolvedProjectType = row.projectType || (projMatch && projMatch.projectType) || '';
+  const resolvedSubProjectType = row.subProjectType || (projMatch && projMatch.subProjectType) || '';
+  const resolvedSiteId = row.siteId || (projMatch && projMatch.siteId) || '';
+  const resolvedSiteName = (row.siteName && String(row.siteName).trim().toLowerCase() !== String(resolvedSiteId).trim().toLowerCase())
+    ? row.siteName
+    : ((projMatch && projMatch.siteName) || row.siteName || '');
+
   const prjInfo = document.getElementById('lblPmMatHeaderProjectInfo');
   if (prjInfo) {
-    prjInfo.textContent = `${row.projectId || ''} / ${row.projectType || ''} / ${row.subProjectType || ''}`;
+    prjInfo.textContent = `${resolvedProjectId} / ${resolvedProjectType} / ${resolvedSubProjectType}`;
   }
 
   const poInfo = document.getElementById('lblPmMatHeaderPoInfo');
@@ -18375,7 +18412,9 @@ window.openPmMaterialsDetailModal = async function(rowId) {
 
   const siteInfo = document.getElementById('lblPmMatHeaderSiteInfo');
   if (siteInfo) {
-    siteInfo.textContent = `${row.siteId || ''} / ${row.siteName || ''}`;
+    siteInfo.textContent = resolvedSiteId && resolvedSiteName
+      ? `${resolvedSiteId} / ${resolvedSiteName}`
+      : (resolvedSiteName || resolvedSiteId || '');
   }
 
   // Load items for this site directly from project_materials
@@ -19851,12 +19890,37 @@ window.getDprPtwOptions = async function(type) {
   };
   const isActive = (row) => String(row.status || 'Active').trim().toLowerCase() !== 'inactive';
 
+  // Restrict options to employees present in the DPR Members tab for this site
+  let memberRows = (typeof pmMembersDataStore !== 'undefined' && Array.isArray(pmMembersDataStore) && pmMembersDataStore.length > 0)
+    ? pmMembersDataStore
+    : [];
+  if (memberRows.length === 0) {
+    try {
+      const ids = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
+      const params = new URLSearchParams();
+      if (ids.poNo) params.set('po_no', ids.poNo);
+      if (ids.siteId) params.set('site_id', ids.siteId);
+      const mRes = await fetch(`/api/v1/commercial/dpr/members?${params.toString()}`);
+      if (mRes.ok) {
+        const mJson = await mRes.json();
+        if (Array.isArray(mJson.data)) memberRows = mJson.data;
+      }
+    } catch (e) {}
+  }
+  const memberNameSet = new Set(
+    memberRows
+      .filter(m => String(m.status || 'Active').trim().toLowerCase() !== 'inactive')
+      .map(m => String(m.name || m.employeeName || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+
   const eNames = new Set();
   const hNames = new Set();
   eshList.forEach(row => {
     if (!isActive(row)) return;
     const nm = String(row.name || row.employee_name || row.employeeName || '').trim();
     if (!nm) return;
+    if (memberNameSet.size > 0 && !memberNameSet.has(nm.toLowerCase())) return;
     if (isEStag(row)) eNames.add(nm);
     if (isHStag(row)) hNames.add(nm);
   });
@@ -21074,6 +21138,50 @@ window.openProjectExpenseRequestByModal = function(rowId) {
     titleEl.textContent = targetRow.requestBy ? `${targetRow.requestBy} — Expense Details` : 'Expense Details';
   }
 
+  const expTypeLower = String(targetRow.expenseType || targetRow.expenseHead || '').trim().toLowerCase();
+  const isOperational = expTypeLower.includes('operational');
+  const isPoExpense = expTypeLower.includes('po expense') || expTypeLower === 'po';
+
+  const tblEl = document.getElementById('tblProjectExpenseRequestBy');
+  const theadEl = tblEl ? tblEl.querySelector('thead') : null;
+  const formatInrVal = (v) => {
+    const n = parseFloat(String(v ?? '0').replace(/,/g, '').trim());
+    if (isNaN(n)) return '0.00';
+    return n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+
+  if (theadEl) {
+    if (isOperational) {
+      theadEl.innerHTML = `
+        <tr style="background-color: #8c9399;">
+          <th style="text-align: center !important; vertical-align: middle; width: 34%; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Expense Description</th>
+          <th style="text-align: center !important; vertical-align: middle; width: 22%; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Amount</th>
+          <th style="text-align: center !important; vertical-align: middle; width: 44%; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Remarks</th>
+        </tr>
+      `;
+    } else if (isPoExpense) {
+      theadEl.innerHTML = `
+        <tr style="background-color: #8c9399;">
+          <th style="text-align: center !important; vertical-align: middle; width: 26%; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Expense Description</th>
+          <th style="text-align: center !important; vertical-align: middle; width: 10%; padding: 10px 6px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">UoM</th>
+          <th style="text-align: center !important; vertical-align: middle; width: 10%; padding: 10px 6px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Qty</th>
+          <th style="text-align: center !important; vertical-align: middle; width: 14%; padding: 10px 6px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Rate</th>
+          <th style="text-align: center !important; vertical-align: middle; width: 16%; padding: 10px 6px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Amount</th>
+          <th style="text-align: center !important; vertical-align: middle; width: 24%; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Remarks</th>
+        </tr>
+      `;
+    } else {
+      theadEl.innerHTML = `
+        <tr style="background-color: #8c9399;">
+          <th style="text-align: center !important; vertical-align: middle; width: 34%; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Expense Description</th>
+          <th style="text-align: center !important; vertical-align: middle; width: 14%; padding: 10px 6px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">UoM</th>
+          <th style="text-align: center !important; vertical-align: middle; width: 14%; padding: 10px 6px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Qty</th>
+          <th style="text-align: center !important; vertical-align: middle; width: 38%; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Remarks</th>
+        </tr>
+      `;
+    }
+  }
+
   const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   tbody.innerHTML = matchedItems.map(item => {
     const desc = item.expenseDescription || item.expenseName || item.expenseType || '';
@@ -21081,7 +21189,35 @@ window.openProjectExpenseRequestByModal = function(rowId) {
     const qtyVal = (item.formatted_qty !== undefined && item.formatted_qty !== null && String(item.formatted_qty).trim() !== '')
       ? item.formatted_qty
       : (item.qty !== undefined && item.qty !== null ? item.qty : '');
+    const rateVal = (item.formatted_rate !== undefined && item.formatted_rate !== null && String(item.formatted_rate).trim() !== '')
+      ? item.formatted_rate
+      : formatInrVal(item.rate);
+    const amtVal = (item.request !== undefined && item.request !== null && String(item.request).trim() !== '')
+      ? item.request
+      : formatInrVal(item.raw_amount !== undefined ? item.raw_amount : item.amount);
     const remarks = item.remarks || item.remark || '';
+
+    if (isOperational) {
+      return `
+        <tr style="border-bottom: 1px solid #e2e8f0; background-color: #ffffff;">
+          <td style="text-align: left !important; padding: 10px 12px; color: #1e293b; font-weight: 500;">${esc(desc)}</td>
+          <td style="text-align: right !important; padding: 10px 10px; color: #1e293b; font-weight: 600;">${esc(amtVal)}</td>
+          <td style="text-align: left !important; padding: 10px 12px; color: #475569;">${esc(remarks)}</td>
+        </tr>
+      `;
+    }
+    if (isPoExpense) {
+      return `
+        <tr style="border-bottom: 1px solid #e2e8f0; background-color: #ffffff;">
+          <td style="text-align: left !important; padding: 10px 12px; color: #1e293b; font-weight: 500;">${esc(desc)}</td>
+          <td style="text-align: center !important; padding: 10px 8px; color: #334155;">${esc(uom)}</td>
+          <td style="text-align: right !important; padding: 10px 10px; color: #1e293b; font-weight: 600;">${esc(qtyVal)}</td>
+          <td style="text-align: right !important; padding: 10px 10px; color: #1e293b; font-weight: 500;">${esc(rateVal)}</td>
+          <td style="text-align: right !important; padding: 10px 10px; color: #1e293b; font-weight: 600;">${esc(amtVal)}</td>
+          <td style="text-align: left !important; padding: 10px 12px; color: #475569;">${esc(remarks)}</td>
+        </tr>
+      `;
+    }
     return `
       <tr style="border-bottom: 1px solid #e2e8f0; background-color: #ffffff;">
         <td style="text-align: left !important; padding: 10px 12px; color: #1e293b; font-weight: 500;">${esc(desc)}</td>
@@ -24501,11 +24637,7 @@ function renderProjectsToolbar() {
           <span id="lblProjectsMainTotalSum" style="color: #0454e4; font-weight: 700; font-size: 1.15rem; font-family: inherit; line-height: 1;">12,00,000.00</span>
         </div>
       </div>
-      <div class="toolbar-right">
-        <button type="button" class="tool-btn" id="btnProjectsDashboard" title="Dashboard" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center;">
-          <img src="icons/Dash board.svg" alt="Dashboard" style="width: 28px; height: 28px; display: block;">
-        </button>
-      </div>
+      <div class="toolbar-right"></div>
     `;
   }
   document.getElementById('btnProjectsDashboard')?.addEventListener('click', () => {
@@ -24698,7 +24830,7 @@ function renderProjectsTableHead() {
         <th colspan="2" style="text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-bottom: 1px solid #ffffff !important;">
           <span>I - Map</span>
         </th>
-        <th colspan="2" style="text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-bottom: 1px solid #ffffff !important;">
+        <th rowspan="2" style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle;">
           <span>Photo</span>
         </th>
         <th rowspan="2" style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-left: 1px solid #ffffff !important; vertical-align: middle;">
@@ -24720,12 +24852,6 @@ function renderProjectsTableHead() {
         </th>
         <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-top: 1px solid #ffffff !important;">
           <span>Check - Out</span>
-        </th>
-        <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-top: 1px solid #ffffff !important;">
-          <span>Start</span>
-        </th>
-        <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-top: 1px solid #ffffff !important;">
-          <span>End</span>
         </th>
       </tr>
     `;
@@ -43779,20 +43905,20 @@ function renderWorklistToolbar() {
         <span id="lblPayableAmount" class="toolbar-amount-text toolbar-amount-red">${formattedPayable}</span>
       </div>
       <div class="toolbar-right" style="display: flex; align-items: center; gap: 14px;">
+        ${(typeof getAuthenticatedUserRole === 'function' && getAuthenticatedUserRole() === 'Project Manager' && currentWorklistView === 'payment') ? '' : `
         <div class="toolbar-bank-amount-wrap" style="display: flex; align-items: center; gap: 8px;">
           <span class="toolbar-icon-wrap" data-tooltip="Bank" title="Bank" style="display: inline-flex; align-items: center; cursor: pointer;">
             <img src="icons/Bank.svg" alt="Bank" class="toolbar-icon-img" width="28" height="28">
           </span>
           <span id="lblBankAmount" class="toolbar-amount-text toolbar-amount-green">${formattedTransferred}</span>
         </div>
-        ${(typeof getAuthenticatedUserRole === 'function' && getAuthenticatedUserRole() === 'Project Manager' && currentWorklistView === 'payment') ? '' : `
         <button type="button" class="toolbar-icon-btn btn-delete-action" id="btnDeleteAction" data-tooltip="Delete Selected" aria-label="Delete" style="display: ${hasSelected ? 'flex' : 'none'};">
           <img src="icons/Delete.svg" alt="Delete" class="toolbar-icon-img" width="28" height="28">
         </button>
-        `}
         <button type="button" class="toolbar-icon-btn btn-dashboard-action" id="btnPaymentDashboard" data-tooltip="Dashboard" title="Dashboard" aria-label="Dashboard" onclick="openCommercialDashboard('Payment')">
           <img src="icons/Dash board.svg" alt="Dashboard" class="toolbar-icon-img" width="28" height="28">
         </button>
+        `}
         <button type="button" class="toolbar-icon-btn btn-csv-action" id="btnCsvAction" data-tooltip="CSV Upload" aria-label="CSV Upload">
           <img src="icons/CSV download.svg" alt="CSV Upload" class="toolbar-icon-img" width="28" height="28">
         </button>
@@ -49428,7 +49554,9 @@ function applyFiltersAndRender() {
               <div class="radio-select-indicator ${row.selected ? 'selected' : ''}" aria-label="Select row" style="margin: 0 auto; cursor: pointer;"></div>
             </td>
             ` : `
-            <td class="td-select" style="width: 8ch; min-width: 8ch; max-width: 8ch; text-align: center !important; vertical-align: middle; padding: 10px 6px;"></td>
+            <td class="td-select" style="width: 8ch; min-width: 8ch; max-width: 8ch; text-align: center !important; vertical-align: middle; padding: 10px 6px; cursor: not-allowed;" title="Not selectable">
+              <div class="radio-select-indicator" aria-label="Not selectable" aria-disabled="true" style="margin: 0 auto; opacity: 0.35; cursor: not-allowed; pointer-events: none;"></div>
+            </td>
             `}
             <!-- 2. STN/SRN No: 15ch & center -->
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight};">
@@ -51812,13 +51940,12 @@ function applyFiltersAndRender() {
           </td>
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.status || ''}</td>
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 14px;">${row.ptwType || ''}</td>
-          <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.ptwNumber || ''}</td>
+          <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.ptwNumber || row.ptwNo || ''}</td>
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: left !important; padding: 10px 14px;">${row.ptwStatus || ''}</td>
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 14px;">${row.checkIn || ''}</td>
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 14px;">${row.checkOut || ''}</td>
-          <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.photoStart || ''}</td>
-          <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.photoEnd || ''}</td>
-          <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; padding: 10px 14px; border-left: 1px solid #e2e8f0;">${row.updateBy || ''}</td>
+          <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.photo || row.photoStart || row.startPhoto || ''}</td>
+          <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; padding: 10px 14px; border-left: 1px solid #e2e8f0;">${row.updateBy || row.teamLeader || row.supervisor || ''}</td>
         </tr>
       `).join('');
     } else if (currentProjectsView === 'project_infra') {
@@ -51840,31 +51967,34 @@ function applyFiltersAndRender() {
           </td>
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.boqNo || ''}</td>
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.boqDate || ''}</td>
-          <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; padding: 10px 14px;">${row.qy || ''}</td>
-          <td style="width: 24ch; min-width: 24ch; max-width: 24ch; text-align: center !important; padding: 10px 14px; white-space: nowrap;">${statusHtml}</td>
+          <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: right !important; padding: 10px 14px;">${row.qy || ''}</td>
+          <td style="width: 24ch; min-width: 24ch; max-width: 24ch; text-align: left !important; padding: 10px 14px; white-space: nowrap;">${statusHtml}</td>
         </tr>
       `; }).join('');
     } else if (currentProjectsView === 'project_material') {
-      const getMatQtyColor = (val) => {
-        const num = parseFloat(String(val ?? '0').replace(/,/g, '').trim());
-        return (!isNaN(num) && Math.abs(num) < 0.0001) ? '#16a34a' : '#ef4444';
-      };
       tbody.innerHTML = filteredDataset.map(row => {
         const matTitle = String(row.materialName || row.boqName || row.materials_name || '').trim();
         const safeMatTitleAttr = matTitle.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const netNum = parseFloat(String(row.net ?? '0').replace(/,/g, '').trim()) || 0;
+        const jmsNum = parseFloat(String(row.jms ?? '0').replace(/,/g, '').trim()) || 0;
+        const diffNum = netNum - jmsNum;
+        const diffColor = diffNum > 0.0001 ? '#16a34a' : (diffNum < -0.0001 ? '#ef4444' : '#1e293b');
+        const diffDisplay = (row.difference !== undefined && row.difference !== null && String(row.difference).trim() !== '')
+          ? row.difference
+          : diffNum.toFixed(2);
         return `
         <tr class="projects-data-row" data-row-id="${row.id}">
           <td style="width: 40ch; min-width: 40ch; max-width: 40ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">
             <a href="#" class="req-link td-link-blue clickable-boq-item-link" data-boq-name="${safeMatTitleAttr}" onclick="openProjectBoqSubTable(this.dataset.boqName); return false;" style="color: #0454e4; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; font-weight: 600;">${safeMatTitleAttr}</a>
           </td>
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.uom || ''}</td>
-          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: ${getMatQtyColor(row.mir)} !important; font-weight: 600;">${row.mir || '0.00'}</td>
-          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: ${getMatQtyColor(row.min)} !important; font-weight: 600;">${row.min || '0.00'}</td>
-          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: ${getMatQtyColor(row.mrr)} !important; font-weight: 600;">${row.mrr || '0.00'}</td>
-          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: ${getMatQtyColor(row.mrn)} !important; font-weight: 600;">${row.mrn || '0.00'}</td>
-          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: ${getMatQtyColor(row.net)} !important; font-weight: 600;">${row.net || '0.00'}</td>
-          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: ${getMatQtyColor(row.jms)} !important; font-weight: 600;">${row.jms || '0.00'}</td>
-          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: ${getMatQtyColor(row.difference)} !important; font-weight: 600;">${row.difference || '0.00'}</td>
+          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${row.mir || '0.00'}</td>
+          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${row.min || '0.00'}</td>
+          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${row.mrr || '0.00'}</td>
+          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${row.mrn || '0.00'}</td>
+          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${row.net || '0.00'}</td>
+          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${row.jms || '0.00'}</td>
+          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: ${diffColor} !important; font-weight: 600;">${diffDisplay}</td>
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; border-left: 1px solid #e2e8f0;">${row.rate || '0.00'}</td>
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; font-weight: 600;">${row.amount || '0.00'}</td>
         </tr>

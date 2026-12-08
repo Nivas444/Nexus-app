@@ -1277,9 +1277,12 @@ def list_dpr_records(
             "startPhoto": r.start_photo or "View",
             "endPhoto": r.end_photo or "View",
             "status": r.status or "Pending",
-            "ptwStatus": r.ptw_status or ("Approval Pending" if (r.ptw_number or r.h_ptw_number or r.e_ptw_number or r.c_ptw_number or r.m_ptw_number) else "To be Raise"),
-            "ptwType": r.ptw_type or ("H-PTW" if r.h_ptw_number else ("E-PTW" if r.e_ptw_number else ("C-PTW" if r.c_ptw_number else "E-PTW"))),
+            "ptwStatus": r.ptw_status or ("Approval Pending" if (r.ptw_number or r.h_ptw_number or r.e_ptw_number or r.c_ptw_number or r.m_ptw_number) else ""),
+            "ptwType": r.ptw_type or ("H-PTW" if r.h_ptw_number else ("E-PTW" if r.e_ptw_number else ("M-PTW" if r.m_ptw_number else ("C-PTW" if r.c_ptw_number else "")))),
             "ptwNo": r.ptw_number or r.h_ptw_number or r.e_ptw_number or r.c_ptw_number or r.m_ptw_number or "",
+            "ptwNumber": r.ptw_number or r.e_ptw_number or r.h_ptw_number or r.m_ptw_number or r.c_ptw_number or "",
+            "updateBy": r.team_leader or r.e_stag_supervisor or r.h_stag_supervisor or r.c_ptw_supervisor or "",
+            "photo": r.start_photo or r.end_photo or "",
             "projectType": r.project_type or "New Build",
             "subProjectType": r.sub_project_type or r.activity or "Civil Work",
             "supervisor": r.team_leader or r.e_stag_supervisor or r.h_stag_supervisor or r.c_ptw_supervisor or "",
@@ -2025,6 +2028,50 @@ def create_dpr_tasks(
     db.commit()
     for rec in created_rows:
         db.refresh(rec)
+
+    # Also insert a corresponding DPR record so the assigned task & members appear in the DPR page
+    try:
+        from app.models.commercial_project import DprRecord
+        assigned_names = ", ".join(dict.fromkeys(r.supervisor_name for r in created_rows if r.supervisor_name))
+        ptw_types = []
+        ptw_nums = []
+        if e_ptw:
+            ptw_types.append("E-PTW")
+            if e_ptw_id:
+                ptw_nums.append(e_ptw_id)
+        if h_ptw:
+            ptw_types.append("H-PTW")
+            if h_ptw_id:
+                ptw_nums.append(h_ptw_id)
+        if m_ptw:
+            ptw_types.append("M-PTW")
+            if m_ptw_id:
+                ptw_nums.append(m_ptw_id)
+        has_ptw = len(ptw_types) > 0
+        dpr_rec = DprRecord(
+            company_name="Nexus",
+            po_no=po_no,
+            site_id=site_id,
+            date=activity_date,
+            activity=task_name,
+            taskname=task_name,
+            status="Assigned",
+            site_visit_required=site_visit_required,
+            ptw_type=", ".join(ptw_types) if has_ptw else None,
+            ptw_number=", ".join(ptw_nums) if ptw_nums else None,
+            ptw_status="Approval Pending" if has_ptw else None,
+            e_ptw_number=e_ptw_id,
+            h_ptw_number=h_ptw_id,
+            m_ptw_number=m_ptw_id,
+            e_ptw_status="Approval Pending" if e_ptw else None,
+            h_ptw_status="Approval Pending" if h_ptw else None,
+            m_ptw_status="Approval Pending" if m_ptw else None,
+            team_leader=assigned_names or None,
+        )
+        db.add(dpr_rec)
+        db.commit()
+    except Exception:
+        db.rollback()
 
     return {
         "success": True,

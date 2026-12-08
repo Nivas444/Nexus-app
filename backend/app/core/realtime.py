@@ -18,7 +18,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
+import select
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -27,11 +30,34 @@ from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 from sqlalchemy import text
 
 from app.core.cache import operational_data_cache, reference_data_cache
+from app.core.config import settings
 from app.core.security import AuthenticatedUser
 from app.db.session import SessionLocal, engine
 from app.models.realtime import RealtimeEvent
 
 logger = logging.getLogger("nexus.realtime")
+
+# Configurable polling interval (default 5.0s -> 70% fewer polling DB queries vs 1.5s)
+DEFAULT_POLL_INTERVAL_SECONDS = float(os.getenv("REALTIME_POLL_INTERVAL_SECONDS", "5.0"))
+MAX_POLL_BACKOFF_SECONDS = 30.0
+
+
+def _supports_pg_listen_notify() -> bool:
+    """
+    Supabase Supavisor transaction pooling (port 6543) does NOT reliably deliver
+    cross-connection PostgreSQL LISTEN/NOTIFY messages. Only enable dedicated
+    LISTEN wake-up on direct/session PostgreSQL connections (e.g. port 5432 or AWS RDS),
+    unless explicitly overridden via REALTIME_ENABLE_PG_LISTEN=true/false.
+    """
+    override = (os.getenv("REALTIME_ENABLE_PG_LISTEN") or "").strip().lower()
+    if override in ("1", "true", "yes"):
+        return True
+    if override in ("0", "false", "no"):
+        return False
+    db_url = str(settings.sqlalchemy_database_uri or "")
+    if ":6543" in db_url or settings.DB_PORT == 6543:
+        return False
+    return True
 
 # Map API path prefixes -> (module, required_view_permissions, cache_prefixes_to_invalidate)
 ROUTE_EVENT_RULES: List[Tuple[str, str, Tuple[str, ...], Tuple[str, ...]]] = [
@@ -147,12 +173,26 @@ class _Subscriber:
 
 
 class RealtimeBroker:
-    def __init__(self) -> None:
+    def __init__(self, poll_interval_seconds: Optional[float] = None) -> None:
         self._subscribers: Set[_Subscriber] = set()
         self._table_ready: bool = False
         self._last_seen_id: int = 0
         self._poller_task: Optional[asyncio.Task] = None
+        self._poller_lock = threading.Lock()
+        self._wake_event: Optional[asyncio.Event] = None
+        self._listener_stop = threading.Event()
+        self._listener_thread: Optional[threading.Thread] = None
         self._last_prune_ts: float = 0.0
+        self._poll_interval: float = (
+            float(poll_interval_seconds)
+            if poll_interval_seconds is not None
+            else DEFAULT_POLL_INTERVAL_SECONDS
+        )
+        self._pg_listen_enabled: bool = _supports_pg_listen_notify()
+        # Lightweight runtime counters for observability & tests
+        self.poll_ticks: int = 0
+        self.poller_starts: int = 0
+        self.pg_notify_wakeups: int = 0
 
     def ensure_table(self) -> bool:
         if self._table_ready:
@@ -262,12 +302,14 @@ class RealtimeBroker:
             db.commit()
             db.refresh(row)
 
-            # Best-effort PG NOTIFY for session-pooled listeners
-            try:
-                db.execute(text("SELECT pg_notify('nexus_realtime', :eid)"), {"eid": str(row.id)})
-                db.commit()
-            except Exception:
-                db.rollback()
+            # Only send PG NOTIFY when session/direct PostgreSQL LISTEN is supported
+            # (skips redundant ~500ms round-trip on Supabase transaction pooler port 6543)
+            if self._pg_listen_enabled:
+                try:
+                    db.execute(text("SELECT pg_notify('nexus_realtime', :eid)"), {"eid": str(row.id)})
+                    db.commit()
+                except Exception:
+                    db.rollback()
 
             # Opportunistic pruning once every 10 minutes
             now_ts = time.monotonic()
@@ -350,47 +392,145 @@ class RealtimeBroker:
             modules=modules,
             loop=loop,
         )
-        self._subscribers.add(sub)
-        self._ensure_poller_running(loop)
+        with self._poller_lock:
+            self._subscribers.add(sub)
+            self._ensure_poller_running_locked(loop)
         return sub
 
     def unsubscribe(self, sub: _Subscriber) -> None:
-        self._subscribers.discard(sub)
-        if not self._subscribers and self._poller_task and not self._poller_task.done():
-            self._poller_task.cancel()
-            self._poller_task = None
+        with self._poller_lock:
+            self._subscribers.discard(sub)
+            if not self._subscribers:
+                self._stop_poller_locked()
 
-    def _ensure_poller_running(self, loop: asyncio.AbstractEventLoop) -> None:
-        if self._poller_task and not self._poller_task.done():
+    def _ensure_poller_running_locked(self, loop: asyncio.AbstractEventLoop) -> None:
+        """Guarantee at most ONE background poller task runs per backend process."""
+        if self._poller_task is not None and not self._poller_task.done():
             return
+        self._wake_event = asyncio.Event()
+        self.poller_starts += 1
         self._poller_task = loop.create_task(self._poll_distributed_events())
+        if self._pg_listen_enabled and (self._listener_thread is None or not self._listener_thread.is_alive()):
+            self._listener_stop.clear()
+            self._listener_thread = threading.Thread(
+                target=self._pg_listen_loop,
+                args=(loop,),
+                name="nexus-pg-listen",
+                daemon=True,
+            )
+            self._listener_thread.start()
+
+    def _stop_poller_locked(self) -> None:
+        self._listener_stop.set()
+        if self._poller_task is not None and not self._poller_task.done():
+            self._poller_task.cancel()
+        self._poller_task = None
+        self._wake_event = None
+        self._listener_thread = None
+
+    def is_poller_running(self) -> bool:
+        return self._poller_task is not None and not self._poller_task.done()
+
+    def _pg_listen_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        """
+        Optional PostgreSQL LISTEN fast-wakeup thread (used ONLY on direct/session
+        connections, never on Supabase transaction pooler port 6543).
+        Wakes the durable poller immediately on NOTIFY; falls back cleanly to 5s poll on error.
+        """
+        backoff = 2.0
+        while not self._listener_stop.is_set() and self._subscribers:
+            conn_proxy = None
+            cur = None
+            try:
+                conn_proxy = engine.raw_connection()
+                raw = conn_proxy.dbapi_connection if hasattr(conn_proxy, "dbapi_connection") else conn_proxy.connection
+                raw.set_isolation_level(0)
+                cur = raw.cursor()
+                cur.execute("LISTEN nexus_realtime;")
+                backoff = 2.0
+                while not self._listener_stop.is_set() and self._subscribers:
+                    ready = select.select([raw], [], [], 1.0)
+                    if ready != ([], [], []):
+                        raw.poll()
+                        if raw.notifies:
+                            raw.notifies.clear()
+                            self.pg_notify_wakeups += 1
+                            wake = self._wake_event
+                            if wake is not None and not loop.is_closed():
+                                loop.call_soon_threadsafe(wake.set)
+            except Exception as exc:
+                if not self._listener_stop.is_set():
+                    logger.debug("PG LISTEN reconnect scheduled in %.1fs: %s", backoff, exc.__class__.__name__)
+                    self._listener_stop.wait(backoff)
+                    backoff = min(MAX_POLL_BACKOFF_SECONDS, backoff * 2.0)
+            finally:
+                try:
+                    if cur is not None:
+                        cur.close()
+                except Exception:
+                    pass
+                try:
+                    if conn_proxy is not None:
+                        conn_proxy.close()
+                except Exception:
+                    pass
 
     async def _poll_distributed_events(self) -> None:
         """
-        Cross-instance distributed sync loop: runs ONLY while active SSE clients exist.
-        Picks up events committed by other Render/AWS backend workers every 1.5s.
+        Single process-wide cross-instance distributed sync loop.
+        - Runs ONLY while active SSE clients exist (stops immediately on 0 subscribers).
+        - Polls `nexus_admin.realtime_events` every 5.0s (or immediately on PG NOTIFY
+          when direct/session mode is active).
+        - Uses exponential backoff on DB interruptions without advancing cursor (zero event loss).
         """
         if self._last_seen_id == 0:
             self._last_seen_id = await asyncio.to_thread(self.get_latest_event_id)
 
-        while self._subscribers:
-            try:
-                await asyncio.sleep(1.5)
-                if not self._subscribers:
+        backoff = self._poll_interval
+        try:
+            while self._subscribers:
+                try:
+                    wake = self._wake_event
+                    if wake is not None:
+                        try:
+                            await asyncio.wait_for(wake.wait(), timeout=backoff)
+                            wake.clear()
+                        except asyncio.TimeoutError:
+                            pass
+                    else:
+                        await asyncio.sleep(backoff)
+
+                    if not self._subscribers:
+                        break
+
+                    self.poll_ticks += 1
+                    new_events = await asyncio.to_thread(self._fetch_new_rows_sync)
+                    backoff = self._poll_interval  # reset backoff on successful DB poll
+
+                    for evt in new_events:
+                        # Invalidate local backend caches if event originated from another worker
+                        for prefix, mod, _, cache_prefixes in ROUTE_EVENT_RULES:
+                            if evt["endpoint"].lower().startswith(prefix):
+                                self._invalidate_local_caches(cache_prefixes)
+                                break
+                        self._fanout_local(evt)
+                except asyncio.CancelledError:
                     break
-                new_events = await asyncio.to_thread(self._fetch_new_rows_sync)
-                for evt in new_events:
-                    # Invalidate local backend caches if event originated from another worker
-                    for prefix, mod, _, cache_prefixes in ROUTE_EVENT_RULES:
-                        if evt["endpoint"].lower().startswith(prefix):
-                            self._invalidate_local_caches(cache_prefixes)
-                            break
-                    self._fanout_local(evt)
-            except asyncio.CancelledError:
-                break
-            except Exception as exc:
-                logger.debug("Realtime poller tick error: %s", exc)
-                await asyncio.sleep(3.0)
+                except Exception as exc:
+                    backoff = min(MAX_POLL_BACKOFF_SECONDS, max(self._poll_interval, backoff * 2.0))
+                    logger.warning(
+                        "Realtime poller DB error (retrying in %.1fs, cursor preserved at id=%s): %s",
+                        backoff,
+                        self._last_seen_id,
+                        exc.__class__.__name__,
+                    )
+        finally:
+            with self._poller_lock:
+                if self._poller_task is asyncio.current_task():
+                    self._poller_task = None
+                    self._wake_event = None
+                if not self._subscribers:
+                    self._listener_stop.set()
 
     def _fetch_new_rows_sync(self) -> List[Dict[str, Any]]:
         if not self.ensure_table():

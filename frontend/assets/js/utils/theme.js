@@ -197,8 +197,20 @@
       if (!res.ok) return null;
       const data = await res.json();
       const serverHex = data && data.hex_color_code ? normalizeHex(data.hex_color_code) : null;
-      applyPlatformThemeColor(serverHex, { persist: true, silent: true });
-      return serverHex;
+      if (serverHex) {
+        applyPlatformThemeColor(serverHex, { persist: true, silent: true });
+        return serverHex;
+      }
+      // If server returned null/empty (e.g. transient DB issue), preserve any existing cached custom theme
+      let cachedHex = null;
+      try {
+        cachedHex = normalizeHex(window.localStorage.getItem(STORAGE_KEY));
+      } catch (e) {}
+      if (cachedHex && cachedHex !== DEFAULT_BANNER_GREEN) {
+        applyPlatformThemeColor(cachedHex, { persist: false, silent: true });
+        return cachedHex;
+      }
+      return null;
     } catch (e) {
       return null;
     }

@@ -22,29 +22,64 @@ def normalize_hex_color(value: Optional[str]) -> Optional[str]:
     return trimmed.lower()
 
 
+_LAST_KNOWN_THEME: dict[str, str] = {}
+
+
 def get_company_theme_hex(db: Optional[Session] = None, company_name: str = "Nexus") -> Optional[str]:
     cache_key = f"master:company:theme:{company_name.lower()}"
+    cached = reference_data_cache.get(cache_key)
+    if cached is not None:
+        return cached or None
 
-    def _loader() -> str:
-        own_session = db is None
-        session = SessionLocal() if own_session else db
-        try:
-            company = (
+    own_session = db is None
+    session = SessionLocal() if own_session else db
+    try:
+        company = (
+            session.query(CompanyMasterDetails)
+            .filter(CompanyMasterDetails.company_name.ilike(company_name))
+            .first()
+        )
+        hex_val = normalize_hex_color(company.hex_color_code) if company else None
+
+        if not hex_val:
+            company_like = (
                 session.query(CompanyMasterDetails)
-                .filter(CompanyMasterDetails.company_name.ilike(company_name))
+                .filter(
+                    CompanyMasterDetails.company_name.ilike(f"%{company_name}%"),
+                    CompanyMasterDetails.hex_color_code.isnot(None),
+                )
+                .order_by(CompanyMasterDetails.company_id.asc())
                 .first()
             )
-            if not company:
-                company = session.query(CompanyMasterDetails).order_by(CompanyMasterDetails.company_id.asc()).first()
-            return normalize_hex_color(company.hex_color_code) or ""
-        except Exception:
-            return ""
-        finally:
-            if own_session:
-                session.close()
+            if company_like:
+                hex_val = normalize_hex_color(company_like.hex_color_code)
 
-    cached = reference_data_cache.get_or_set(cache_key, _loader, ttl=60.0)
-    return cached or None
+        if not hex_val:
+            any_colored = (
+                session.query(CompanyMasterDetails)
+                .filter(CompanyMasterDetails.hex_color_code.isnot(None))
+                .order_by(CompanyMasterDetails.company_id.asc())
+                .all()
+            )
+            for row in any_colored:
+                norm = normalize_hex_color(row.hex_color_code)
+                if norm:
+                    hex_val = norm
+                    break
+
+        resolved = hex_val or ""
+        reference_data_cache.set(cache_key, resolved, ttl=60.0)
+        if resolved:
+            _LAST_KNOWN_THEME[cache_key] = resolved
+        else:
+            _LAST_KNOWN_THEME.pop(cache_key, None)
+        return resolved or None
+    except Exception:
+        # Never cache transient DB errors as empty string (which would reset UI theme to green)
+        return _LAST_KNOWN_THEME.get(cache_key) or None
+    finally:
+        if own_session:
+            session.close()
 
 
 def get_pdf_header_color(default_color: colors.Color, db: Optional[Session] = None, company_name: str = "Nexus") -> colors.Color:

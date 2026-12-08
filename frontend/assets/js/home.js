@@ -11440,6 +11440,8 @@ window.loadPmWorklistMaterialsFromApi = async function(forceReload = false) {
         materialManagementId: m.materialManagementId,
         materialType: m.materialType || '',
         materialName: m.materialName || m.boqName || '',
+        itemCode: m.itemCode || '',
+        materialsDescription: m.materialsDescription || m.materialName || m.boqName || '',
         uom: m.uom || '',
         qty: m.qty || m.mir || '0.00',
         selected: false,
@@ -11454,7 +11456,11 @@ window.loadPmWorklistMaterialsFromApi = async function(forceReload = false) {
     if (typeof currentModule !== 'undefined' && currentModule === 'worklist' && typeof currentWorklistView !== 'undefined' && currentWorklistView === 'materials') {
       currentDataset = pmMaterialsDataStore.map(item => ({ ...item }));
       filteredDataset = [...currentDataset];
-      if (typeof renderWorklistTable === 'function') renderWorklistTable();
+      if (typeof applyFiltersAndRender === 'function') {
+        applyFiltersAndRender();
+      } else if (typeof renderApp === 'function') {
+        renderApp();
+      }
     }
   } catch (err) {
     console.warn('Error loading PM Worklist Materials from project_materials:', err);
@@ -44107,6 +44113,9 @@ function renderWorklistFooter() {
           if (tab.view === 'srn' && typeof loadWorklistSrnFromApi === 'function') {
             loadWorklistSrnFromApi();
           }
+          if (tab.view === 'materials' && typeof window.loadPmWorklistMaterialsFromApi === 'function') {
+            window.loadPmWorklistMaterialsFromApi(true);
+          }
           updateURL();
           renderApp();
           showToast(`Switched to Worklist &bull; ${tab.label}`);
@@ -44217,6 +44226,9 @@ function renderWorklistFooter() {
           activeColumnFilters = {};
           if (tab.view === 'srn' && typeof loadWorklistSrnFromApi === 'function') {
             loadWorklistSrnFromApi();
+          }
+          if (tab.view === 'materials' && typeof window.loadPmWorklistMaterialsFromApi === 'function') {
+            window.loadPmWorklistMaterialsFromApi(true);
           }
           updateURL();
           renderApp();
@@ -57781,8 +57793,8 @@ window.loadCompanyMasterFromApi = async function(companyNameOrId = null) {
         if (document.getElementById('txtIndusSsl')) document.getElementById('txtIndusSsl').value = co.ssl_certificate_file || '';
         if (document.getElementById('txtPlatformHexColor')) {
           document.getElementById('txtPlatformHexColor').value = co.hex_color_code || '#00cba0';
-          if (typeof applyPlatformThemeColor === 'function') {
-            applyPlatformThemeColor(co.hex_color_code || null, { persist: true, silent: true });
+          if (co.hex_color_code && typeof applyPlatformThemeColor === 'function') {
+            applyPlatformThemeColor(co.hex_color_code, { persist: true, silent: true });
           }
         }
         if (document.getElementById('pickerPlatformHexColor')) {

@@ -109,7 +109,38 @@ async def add_security_and_perf_headers(request: Request, call_next):
             response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
             response.headers["Pragma"] = "no-cache"
 
-    if elapsed_ms >= 500.0:
+    is_sse_stream = path.endswith("/realtime/stream")
+    is_realtime_poll = path.endswith("/realtime/events")
+
+    if response.status_code >= 500:
+        perf_logger.error(
+            "HTTP_ERROR req_id=%s method=%s path=%s status=%s duration_ms=%.1f",
+            req_id,
+            request.method,
+            path,
+            response.status_code,
+            elapsed_ms,
+        )
+    elif is_sse_stream and response.status_code < 400:
+        # Routine long-lived SSE connections / heartbeats should not spam SLOW_REQUEST warnings
+        perf_logger.debug(
+            "SSE_STREAM req_id=%s path=%s status=%s duration_ms=%.1f",
+            req_id,
+            path,
+            response.status_code,
+            elapsed_ms,
+        )
+    elif is_realtime_poll and response.status_code < 400:
+        if elapsed_ms >= 2000.0:
+            perf_logger.warning(
+                "SLOW_REQUEST category=realtime_poll req_id=%s method=%s path=%s status=%s duration_ms=%.1f",
+                req_id,
+                request.method,
+                path,
+                response.status_code,
+                elapsed_ms,
+            )
+    elif elapsed_ms >= 500.0:
         perf_logger.warning(
             "SLOW_REQUEST req_id=%s method=%s path=%s status=%s duration_ms=%.1f",
             req_id,

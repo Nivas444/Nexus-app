@@ -199,19 +199,20 @@
     return null;
   }
 
-  function setSessionState(userProfile) {
+  function setSessionState(userProfile, refreshToken) {
     if (!userProfile) return;
     if (userProfile.token) {
       _memoryAccessToken = userProfile.token;
     }
     try {
       if (window.sessionStorage) {
-        // Store profile without duplicating raw token unnecessarily, keep short-lived token in sessionStorage for tab navigation
+        // Store profile & per-tab tokens in sessionStorage (isolated per browser tab; never shared via localStorage)
         const safeProfile = { ...userProfile };
         delete safeProfile.token;
         window.sessionStorage.setItem('nexus_user', JSON.stringify(safeProfile));
         if (safeProfile.role) window.sessionStorage.setItem('nexus_role', safeProfile.role);
         if (_memoryAccessToken) window.sessionStorage.setItem('nexus_token', _memoryAccessToken);
+        if (refreshToken) window.sessionStorage.setItem('nexus_refresh_token', refreshToken);
       }
     } catch (e) {}
   }
@@ -232,6 +233,7 @@
         window.sessionStorage.removeItem('nexus_user');
         window.sessionStorage.removeItem('nexus_role');
         window.sessionStorage.removeItem('nexus_token');
+        window.sessionStorage.removeItem('nexus_refresh_token');
       }
       if (window.localStorage) {
         window.localStorage.removeItem('nexus_user');
@@ -284,20 +286,41 @@
 
     _refreshPromise = (async () => {
       try {
+        let tabRefreshToken = null;
+        let expectedUser = null;
+        try {
+          if (window.sessionStorage) {
+            tabRefreshToken = window.sessionStorage.getItem('nexus_refresh_token');
+            const rawU = window.sessionStorage.getItem('nexus_user');
+            if (rawU && rawU.startsWith('{')) expectedUser = JSON.parse(rawU);
+          }
+        } catch (e) {}
+
+        // If this tab already belongs to a specific logged-in user and has no per-tab refresh token,
+        // never fall back to a shared browser cookie that may belong to another tab's login.
+        if (expectedUser && !tabRefreshToken) {
+          return false;
+        }
+
         const csrfToken = getCookie('nexus_csrf_token');
         const headers = { 'Accept': 'application/json', 'Content-Type': 'application/json' };
         if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
 
+        const bodyPayload = tabRefreshToken ? { refresh_token: tabRefreshToken } : {};
         const res = await _nativeFetch(`${API_BASE_URL}/auth/refresh`, {
           method: 'POST',
           credentials: 'include',
           headers,
-          body: JSON.stringify({})
+          body: JSON.stringify(bodyPayload)
         });
         if (!res.ok) return false;
         const data = await res.json();
         if (data && data.success && data.user) {
-          setSessionState(data.user);
+          // Guard against cross-tab identity bleed
+          if (expectedUser && expectedUser.id && data.user.id && String(data.user.id) !== String(expectedUser.id)) {
+            return false;
+          }
+          setSessionState(data.user, data.refresh_token || tabRefreshToken);
           return true;
         }
         return false;
@@ -984,7 +1007,7 @@
           err.detail = 'Invalid email or password';
           throw err;
         }
-        setSessionState(apiRes.user);
+        setSessionState(apiRes.user, apiRes.refresh_token);
         return { success: true, user: apiRes.user };
       },
 
@@ -995,8 +1018,13 @@
 
       async me() {
         try {
+          const expectedUser = this.getStoredUser();
           const user = await request('/auth/me', { method: 'GET' });
           if (user) {
+            if (expectedUser && expectedUser.id && user.id && String(user.id) !== String(expectedUser.id)) {
+              clearSessionState();
+              return null;
+            }
             setSessionState(user);
             return user;
           }
@@ -2587,11 +2615,11 @@
         return await request(url + params.join('&'), { method: 'GET' });
       },
       async getProjectMaterials(poNo, siteId) {
-        let url = '/commercial/projects/materials?';
         const params = [];
         if (poNo) params.push(`po_no=${encodeURIComponent(poNo)}`);
         if (siteId) params.push(`site_id=${encodeURIComponent(siteId)}`);
-        return await request(url + params.join('&'), { method: 'GET' });
+        const url = '/commercial/projects/materials' + (params.length ? '?' + params.join('&') : '');
+        return await request(url, { method: 'GET' });
       },
       async getPoLineItems(poNo, query) {
         let url = `/commercial/projects/po-line-items?po_no=${encodeURIComponent(poNo)}`;

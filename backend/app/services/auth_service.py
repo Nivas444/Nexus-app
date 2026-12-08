@@ -208,6 +208,7 @@ class AuthService:
             success=True,
             message="Authentication successful",
             user=_user_info_from_auth_user(auth_user, access_token=access_token),
+            refresh_token=refresh_token,
         )
 
     def refresh_session(
@@ -217,7 +218,8 @@ class AuthService:
         response: Response,
         body_refresh_token: Optional[str] = None,
     ) -> LoginResponse:
-        raw_token = request.cookies.get(REFRESH_COOKIE_NAME) or body_refresh_token
+        # Prefer per-tab body_refresh_token over shared browser cookie so multiple tabs with different logins stay isolated
+        raw_token = body_refresh_token or request.cookies.get(REFRESH_COOKIE_NAME)
         if not raw_token:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -291,6 +293,7 @@ class AuthService:
             success=True,
             message="Session refreshed",
             user=_user_info_from_auth_user(auth_user, access_token=new_access_token),
+            refresh_token=new_refresh_token,
         )
 
     def logout_user(

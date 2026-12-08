@@ -43,6 +43,7 @@ class LoginResponse(BaseModel):
     success: bool = True
     message: str = "Authentication successful"
     user: UserInfo
+    refresh_token: Optional[str] = None
 
 
 class LogoutResponse(BaseModel):

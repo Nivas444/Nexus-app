@@ -6229,11 +6229,11 @@ function parseActiveProjectAgeingDays(r) {
 
 function generateActiveProjectsPieSvg(slices, totalCount, centerTitle, isClickableStatus) {
   const width = 700;
-  const height = 350;
-  const cx = 240;
+  const height = 380;
+  const cx = 350;
   const cy = 190;
-  const R = 115;
-  const r = 56;
+  const R = 152;
+  const r = 72;
   const polarToCartesian = (centerX, centerY, radius, angleInDegrees) => {
     const angleInRadians = (angleInDegrees - 90) * Math.PI / 180.0;
     return {
@@ -6242,26 +6242,8 @@ function generateActiveProjectsPieSvg(slices, totalCount, centerTitle, isClickab
     };
   };
 
-  const legendElements = [];
   const slicePaths = [];
   const textElements = [];
-
-  const legendX = 430;
-  const legendStep = 34;
-  let legendY = cy - ((slices.length - 1) * legendStep) / 2;
-  slices.forEach(s => {
-    const clickableAttr = (isClickableStatus && s.navView)
-      ? `style="cursor: pointer;" onclick="openPmStatusPageFromDashboard('${s.navView}')"`
-      : '';
-    legendElements.push(`
-      <g ${clickableAttr}>
-        <rect x="${legendX}" y="${(legendY - 7).toFixed(1)}" width="14" height="14" rx="3" fill="${s.color}" />
-        <text x="${legendX + 22}" y="${legendY.toFixed(1)}" dominant-baseline="middle" font-size="13" font-weight="600" fill="#1e293b">${s.label}</text>
-        <text x="${legendX + 165}" y="${legendY.toFixed(1)}" text-anchor="end" dominant-baseline="middle" font-size="13" font-weight="700" fill="#0f172a">${s.count}</text>
-      </g>
-    `);
-    legendY += legendStep;
-  });
 
   const nonZero = slices.filter(s => s.count > 0);
   if (totalCount === 0 || nonZero.length === 0) {
@@ -6272,7 +6254,7 @@ function generateActiveProjectsPieSvg(slices, totalCount, centerTitle, isClickab
       ? `style="cursor: pointer;" onclick="openPmStatusPageFromDashboard('${only.navView}')"`
       : '';
     slicePaths.push(`<circle cx="${cx}" cy="${cy}" r="${R}" fill="${only.color}" ${clickAttr}><title>${only.label}: ${only.count}</title></circle>`);
-    textElements.push(`<text x="${cx}" y="${cy - (R + r) / 2}" text-anchor="middle" dominant-baseline="middle" font-size="13" font-weight="700" fill="#ffffff" pointer-events="none">${only.count}</text>`);
+    textElements.push(`<text x="${cx}" y="${cy - (R + r) / 2}" text-anchor="middle" dominant-baseline="middle" font-size="14" font-weight="700" fill="#ffffff" pointer-events="none">${only.label} (${only.count})</text>`);
   } else {
     let startAngle = 0;
     nonZero.forEach(s => {
@@ -6293,8 +6275,13 @@ function generateActiveProjectsPieSvg(slices, totalCount, centerTitle, isClickab
       const clickAttr = (isClickableStatus && s.navView)
         ? `style="cursor: pointer; transition: opacity 0.15s;" onclick="openPmStatusPageFromDashboard('${s.navView}')"`
         : '';
-      slicePaths.push(`<path d="${d}" fill="${s.color}" stroke="#ffffff" stroke-width="2" ${clickAttr}><title>${s.label}: ${s.count}</title></path>`);
-      if (sliceAngle >= 18) {
+      slicePaths.push(`<path d="${d}" fill="${s.color}" stroke="#ffffff" stroke-width="2.5" ${clickAttr}><title>${s.label}: ${s.count}</title></path>`);
+      if (sliceAngle >= 28) {
+        const midAngle = startAngle + sliceAngle / 2;
+        const labelPos = polarToCartesian(cx, cy, (R + r) / 2, midAngle);
+        textElements.push(`<text x="${labelPos.x.toFixed(2)}" y="${(labelPos.y - 7).toFixed(2)}" text-anchor="middle" dominant-baseline="middle" font-size="12" font-weight="700" fill="#ffffff" pointer-events="none">${s.label}</text>`);
+        textElements.push(`<text x="${labelPos.x.toFixed(2)}" y="${(labelPos.y + 9).toFixed(2)}" text-anchor="middle" dominant-baseline="middle" font-size="13" font-weight="800" fill="#ffffff" pointer-events="none">${s.count}</text>`);
+      } else if (sliceAngle >= 14) {
         const midAngle = startAngle + sliceAngle / 2;
         const labelPos = polarToCartesian(cx, cy, (R + r) / 2, midAngle);
         textElements.push(`<text x="${labelPos.x.toFixed(2)}" y="${labelPos.y.toFixed(2)}" text-anchor="middle" dominant-baseline="middle" font-size="12" font-weight="700" fill="#ffffff" pointer-events="none">${s.count}</text>`);
@@ -6305,13 +6292,12 @@ function generateActiveProjectsPieSvg(slices, totalCount, centerTitle, isClickab
 
   const centerCircle = `
     <circle cx="${cx}" cy="${cy}" r="${r}" fill="#ffffff" stroke="none" />
-    <text x="${cx}" y="${cy - 8}" text-anchor="middle" font-size="11" font-weight="600" fill="#64748b" letter-spacing="0.5">${centerTitle}</text>
-    <text x="${cx}" y="${cy + 16}" text-anchor="middle" font-size="18" font-weight="800" fill="#0057e7">${totalCount}</text>
+    <text x="${cx}" y="${cy - 10}" text-anchor="middle" font-size="12" font-weight="600" fill="#64748b" letter-spacing="0.5">${centerTitle}</text>
+    <text x="${cx}" y="${cy + 16}" text-anchor="middle" font-size="22" font-weight="800" fill="#0057e7">${totalCount}</text>
   `;
 
   return `
-    <svg id="svgCommercialDashboardChart" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; display: block; max-width: 100%; background: #ffffff;">
-      ${legendElements.join('')}
+    <svg id="svgCommercialDashboardChart" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; display: block; margin: 0 auto; max-width: 100%; background: #ffffff;">
       ${slicePaths.join('')}
       ${centerCircle}
       ${textElements.join('')}
@@ -6707,12 +6693,12 @@ window.copyCommercialDashboardChart = async function() {
         ctx.fillRect(0, 0, totalW, totalH);
 
         // Draw Standard Header Ribbon Badge
-        const ribbonW = 250;
+        const ribbonW = 320;
         const ribbonH = 52;
         ctx.beginPath();
         ctx.moveTo(0, 0);
         ctx.lineTo(ribbonW, 0);
-        ctx.lineTo(ribbonW - 36, ribbonH);
+        ctx.lineTo(ribbonW - 40, ribbonH);
         ctx.lineTo(0, ribbonH);
         ctx.closePath();
         ctx.fillStyle = '#00cba0';
@@ -12392,6 +12378,9 @@ window.loadCurrentViewDataFromApi = async function(forceRefresh = false) {
       } else if (currentWorklistView === 'wcc_detail' && typeof loadWccDetailFromApi === 'function' && window.selectedWccPoNo) {
         tasks.push(loadWccDetailFromApi(window.selectedWccPoNo, window.selectedWccSiteId));
       } else if (currentWorklistView === 'materials' && typeof window.loadPmWorklistMaterialsFromApi === 'function') {
+        if (typeof loadCommercialProjectsFromApi === 'function') {
+          tasks.push(loadCommercialProjectsFromApi());
+        }
         tasks.push(window.loadPmWorklistMaterialsFromApi(true));
       } else if (currentWorklistView === 'stn' && typeof loadWorklistStnFromApi === 'function') {
         tasks.push(loadWorklistStnFromApi());
@@ -13840,10 +13829,10 @@ function renderApp() {
           new_project: 'New Project',
           project_update: 'Project Update',
           active_projects: 'Active Projects',
-          yts: 'YTS',
-          wip: 'WIP',
-          hold: 'HOLD',
-          nr: 'NR',
+          yts: 'YTS - Project',
+          wip: 'WIP - Project',
+          hold: 'HOLD - Project',
+          nr: 'NR - Project',
           payment: 'Payment',
           materials: 'Materials',
           jms: 'JMS',
@@ -44110,15 +44099,17 @@ function renderWorklistFooter() {
         if (currentWorklistView !== tab.view) {
           currentWorklistView = tab.view;
           activeColumnFilters = {};
+          updateURL();
+          renderApp();
           if (tab.view === 'srn' && typeof loadWorklistSrnFromApi === 'function') {
             loadWorklistSrnFromApi();
           }
           if (tab.view === 'materials' && typeof window.loadPmWorklistMaterialsFromApi === 'function') {
             window.loadPmWorklistMaterialsFromApi(true);
           }
-          updateURL();
-          renderApp();
           showToast(`Switched to Worklist &bull; ${tab.label}`);
+        } else if (tab.view === 'materials' && !window._pmWorklistMaterialsLoaded && typeof window.loadPmWorklistMaterialsFromApi === 'function') {
+          window.loadPmWorklistMaterialsFromApi(true);
         }
       });
     });
@@ -49322,7 +49313,6 @@ function applyFiltersAndRender() {
     }
 
     if (currentWorklistView === 'materials') {
-      syncPmMaterialsDataWithNewProject();
       currentDataset = pmMaterialsDataStore.map(item => ({ ...item }));
 
       filteredDataset = currentDataset.filter(row => {
@@ -49336,9 +49326,12 @@ function applyFiltersAndRender() {
       });
 
       if (filteredDataset.length === 0) {
+        const emptyMsg = window._fetchingPmWorklistMaterials
+          ? 'Loading materials...'
+          : 'No records match the filter criteria.';
         tbody.innerHTML = `
           <tr>
-            <td colspan="8" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No records match the filter criteria.</td>
+            <td colspan="8" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">${emptyMsg}</td>
           </tr>
         `;
         return;

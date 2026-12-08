@@ -290,9 +290,12 @@ async function loadCommercialProjectsFromApi() {
         currentDataset = [];
       }
       filteredDataset = [...currentDataset];
-    } else if (['yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView)) {
+    } else if (['active_projects', 'yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView)) {
       const statusKey = currentWorklistView.toUpperCase();
       currentDataset = (pmStatusDataStore || []).filter(item => {
+        if (currentWorklistView === 'active_projects') {
+          return ['YTS', 'WIP', 'HOLD', 'NR'].includes(String(item.status || '').trim().toUpperCase());
+        }
         if (currentWorklistView === 'project_update') {
           return item.status === 'Project Update' || item.status === 'WIP' || !['YTS', 'HOLD', 'NR'].includes(item.status);
         }
@@ -6038,12 +6041,17 @@ function generateStnDualPieChartsSvg(ageingCategories, ageingTotal, imapCategori
 function getPmAgeingDashboardData(pageName) {
   const statusKey = String(pageName || currentWorklistView || '').trim().toUpperCase();
   let list = [];
-  if (typeof filteredDataset !== 'undefined' && Array.isArray(filteredDataset) && filteredDataset.length > 0 && ['YTS', 'WIP', 'HOLD', 'NR'].includes(String(currentWorklistView || '').trim().toUpperCase())) {
+  const curViewUp = String(currentWorklistView || '').trim().toUpperCase();
+  if (typeof filteredDataset !== 'undefined' && Array.isArray(filteredDataset) && filteredDataset.length > 0 && ['ACTIVE_PROJECTS', 'YTS', 'WIP', 'HOLD', 'NR'].includes(curViewUp)) {
     list = filteredDataset;
-  } else if (typeof currentDataset !== 'undefined' && Array.isArray(currentDataset) && currentDataset.length > 0 && ['YTS', 'WIP', 'HOLD', 'NR'].includes(String(currentWorklistView || '').trim().toUpperCase())) {
+  } else if (typeof currentDataset !== 'undefined' && Array.isArray(currentDataset) && currentDataset.length > 0 && ['ACTIVE_PROJECTS', 'YTS', 'WIP', 'HOLD', 'NR'].includes(curViewUp)) {
     list = currentDataset;
   } else if (typeof pmStatusDataStore !== 'undefined' && Array.isArray(pmStatusDataStore)) {
-    list = pmStatusDataStore.filter(r => String(r.status || r.projectStatus || '').trim().toUpperCase() === statusKey);
+    if (statusKey === 'ACTIVE_PROJECTS' || statusKey === 'ACTIVE PROJECTS') {
+      list = pmStatusDataStore.filter(r => ['YTS', 'WIP', 'HOLD', 'NR'].includes(String(r.status || r.projectStatus || '').trim().toUpperCase()));
+    } else {
+      list = pmStatusDataStore.filter(r => String(r.status || r.projectStatus || '').trim().toUpperCase() === statusKey);
+    }
   }
 
   let c0_30 = 0;
@@ -6194,12 +6202,362 @@ function generatePmAgeingPieChartSvg(categories, totalCount, pageName) {
   `;
 }
 
+function getActiveProjectsSourceList() {
+  const store = (typeof pmStatusDataStore !== 'undefined' && Array.isArray(pmStatusDataStore)) ? pmStatusDataStore : [];
+  const validStatuses = new Set(['YTS', 'WIP', 'HOLD', 'NR', 'RE-OPEN', 'REOPEN']);
+  const filtered = store.filter(r => validStatuses.has(String(r.status || r.projectStatus || '').trim().toUpperCase()));
+  if (filtered.length > 0) return filtered;
+  if (typeof currentDataset !== 'undefined' && Array.isArray(currentDataset) && currentWorklistView === 'active_projects') {
+    return currentDataset;
+  }
+  return [];
+}
+
+function parseActiveProjectAgeingDays(r) {
+  let days = NaN;
+  if (r && r.ageing !== undefined && r.ageing !== null && String(r.ageing).trim() !== '') {
+    if (typeof r.ageing === 'number') {
+      days = r.ageing;
+    } else {
+      const m = String(r.ageing).match(/\d+/);
+      if (m) days = parseInt(m[0], 10);
+    }
+  }
+  if (isNaN(days)) days = 0;
+  return days;
+}
+
+function generateActiveProjectsPieSvg(slices, totalCount, centerTitle, isClickableStatus) {
+  const width = 700;
+  const height = 350;
+  const cx = 240;
+  const cy = 190;
+  const R = 115;
+  const r = 56;
+  const polarToCartesian = (centerX, centerY, radius, angleInDegrees) => {
+    const angleInRadians = (angleInDegrees - 90) * Math.PI / 180.0;
+    return {
+      x: centerX + (radius * Math.cos(angleInRadians)),
+      y: centerY + (radius * Math.sin(angleInRadians))
+    };
+  };
+
+  const legendElements = [];
+  const slicePaths = [];
+  const textElements = [];
+
+  const legendX = 430;
+  const legendStep = 34;
+  let legendY = cy - ((slices.length - 1) * legendStep) / 2;
+  slices.forEach(s => {
+    const clickableAttr = (isClickableStatus && s.navView)
+      ? `style="cursor: pointer;" onclick="openPmStatusPageFromDashboard('${s.navView}')"`
+      : '';
+    legendElements.push(`
+      <g ${clickableAttr}>
+        <rect x="${legendX}" y="${(legendY - 7).toFixed(1)}" width="14" height="14" rx="3" fill="${s.color}" />
+        <text x="${legendX + 22}" y="${legendY.toFixed(1)}" dominant-baseline="middle" font-size="13" font-weight="600" fill="#1e293b">${s.label}</text>
+        <text x="${legendX + 165}" y="${legendY.toFixed(1)}" text-anchor="end" dominant-baseline="middle" font-size="13" font-weight="700" fill="#0f172a">${s.count}</text>
+      </g>
+    `);
+    legendY += legendStep;
+  });
+
+  const nonZero = slices.filter(s => s.count > 0);
+  if (totalCount === 0 || nonZero.length === 0) {
+    slicePaths.push(`<circle cx="${cx}" cy="${cy}" r="${R}" fill="#e2e8f0" />`);
+  } else if (nonZero.length === 1) {
+    const only = nonZero[0];
+    const clickAttr = (isClickableStatus && only.navView)
+      ? `style="cursor: pointer;" onclick="openPmStatusPageFromDashboard('${only.navView}')"`
+      : '';
+    slicePaths.push(`<circle cx="${cx}" cy="${cy}" r="${R}" fill="${only.color}" ${clickAttr}><title>${only.label}: ${only.count}</title></circle>`);
+    textElements.push(`<text x="${cx}" y="${cy - (R + r) / 2}" text-anchor="middle" dominant-baseline="middle" font-size="13" font-weight="700" fill="#ffffff" pointer-events="none">${only.count}</text>`);
+  } else {
+    let startAngle = 0;
+    nonZero.forEach(s => {
+      const sliceAngle = (s.count / totalCount) * 360;
+      const endAngle = startAngle + sliceAngle;
+      const largeArcFlag = sliceAngle > 180 ? 1 : 0;
+      const outerStart = polarToCartesian(cx, cy, R, startAngle);
+      const outerEnd = polarToCartesian(cx, cy, R, endAngle);
+      const innerEnd = polarToCartesian(cx, cy, r, endAngle);
+      const innerStart = polarToCartesian(cx, cy, r, startAngle);
+      const d = [
+        `M ${outerStart.x.toFixed(2)} ${outerStart.y.toFixed(2)}`,
+        `A ${R} ${R} 0 ${largeArcFlag} 1 ${outerEnd.x.toFixed(2)} ${outerEnd.y.toFixed(2)}`,
+        `L ${innerEnd.x.toFixed(2)} ${innerEnd.y.toFixed(2)}`,
+        `A ${r} ${r} 0 ${largeArcFlag} 0 ${innerStart.x.toFixed(2)} ${innerStart.y.toFixed(2)}`,
+        'Z'
+      ].join(' ');
+      const clickAttr = (isClickableStatus && s.navView)
+        ? `style="cursor: pointer; transition: opacity 0.15s;" onclick="openPmStatusPageFromDashboard('${s.navView}')"`
+        : '';
+      slicePaths.push(`<path d="${d}" fill="${s.color}" stroke="#ffffff" stroke-width="2" ${clickAttr}><title>${s.label}: ${s.count}</title></path>`);
+      if (sliceAngle >= 18) {
+        const midAngle = startAngle + sliceAngle / 2;
+        const labelPos = polarToCartesian(cx, cy, (R + r) / 2, midAngle);
+        textElements.push(`<text x="${labelPos.x.toFixed(2)}" y="${labelPos.y.toFixed(2)}" text-anchor="middle" dominant-baseline="middle" font-size="12" font-weight="700" fill="#ffffff" pointer-events="none">${s.count}</text>`);
+      }
+      startAngle = endAngle;
+    });
+  }
+
+  const centerCircle = `
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="#ffffff" stroke="none" />
+    <text x="${cx}" y="${cy - 8}" text-anchor="middle" font-size="11" font-weight="600" fill="#64748b" letter-spacing="0.5">${centerTitle}</text>
+    <text x="${cx}" y="${cy + 16}" text-anchor="middle" font-size="18" font-weight="800" fill="#0057e7">${totalCount}</text>
+  `;
+
+  return `
+    <svg id="svgCommercialDashboardChart" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; display: block; max-width: 100%; background: #ffffff;">
+      ${legendElements.join('')}
+      ${slicePaths.join('')}
+      ${centerCircle}
+      ${textElements.join('')}
+    </svg>
+  `;
+}
+
+window.toggleActiveProjectsDashboardMenu = function(evt) {
+  if (evt) evt.stopPropagation();
+  const menu = document.getElementById('activeProjectsDashboardMenu');
+  if (!menu) return;
+  menu.style.display = (menu.style.display === 'block') ? 'none' : 'block';
+};
+
+window.switchActiveProjectsDashboardTab = function(tabKey) {
+  window._activeProjectsDashboardTab = (tabKey === 'ageing') ? 'ageing' : 'status';
+  const menu = document.getElementById('activeProjectsDashboardMenu');
+  if (menu) menu.style.display = 'none';
+  renderActiveProjectsDashboard();
+};
+
+window.openPmStatusPageFromDashboard = function(targetView) {
+  if (!['yts', 'wip', 'hold', 'nr'].includes(targetView)) return;
+  if (typeof closeCommercialDashboard === 'function') closeCommercialDashboard();
+  currentModule = 'worklist';
+  currentWorklistView = targetView;
+  activeColumnFilters = {};
+  try {
+    sessionStorage.setItem('nexus_module', 'worklist');
+    sessionStorage.setItem('nexus_worklist_view', targetView);
+    sessionStorage.removeItem('nexus_projects_view');
+    sessionStorage.removeItem('nexus_project_context');
+    sessionStorage.removeItem('nexus_project_worklist_origin');
+  } catch (e) {}
+  if (typeof updateURL === 'function') updateURL();
+  if (typeof loadWorklistDataset === 'function') loadWorklistDataset();
+  if (typeof renderApp === 'function') renderApp();
+  if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
+  if (typeof renderWorklistFooter === 'function') renderWorklistFooter();
+};
+
+window.goBackFromPmStatusToActiveDashboard = function() {
+  currentModule = 'worklist';
+  currentWorklistView = 'active_projects';
+  activeColumnFilters = {};
+  try {
+    sessionStorage.setItem('nexus_module', 'worklist');
+    sessionStorage.setItem('nexus_worklist_view', 'active_projects');
+    sessionStorage.removeItem('nexus_projects_view');
+    sessionStorage.removeItem('nexus_project_context');
+    sessionStorage.removeItem('nexus_project_worklist_origin');
+  } catch (e) {}
+  if (typeof updateURL === 'function') updateURL();
+  if (typeof loadWorklistDataset === 'function') loadWorklistDataset();
+  if (typeof renderApp === 'function') renderApp();
+  if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
+  if (typeof renderWorklistFooter === 'function') renderWorklistFooter();
+  if (typeof openCommercialDashboard === 'function') {
+    window._lastCommercialDashboardOpenTime = 0;
+    openCommercialDashboard('Active Projects');
+  }
+};
+
+function renderActiveProjectsDashboard() {
+  const tab = window._activeProjectsDashboardTab || 'status';
+  const titleEl = document.getElementById('lblCommercialDashboardTitle');
+  const wrapEl = document.getElementById('commercialDashboardSvgWrap');
+  const tableWrap = document.getElementById('commercialDashboardTableWrap');
+  const panel = document.getElementById('commercialDashboardModal');
+
+  if (panel) {
+    panel.style.width = '780px';
+    panel.style.maxWidth = '96vw';
+  }
+
+  if (titleEl) {
+    titleEl.style.cursor = 'pointer';
+    titleEl.onclick = null;
+    titleEl.innerHTML = `
+      <div style="position: relative; display: inline-flex; align-items: center;">
+        <select id="selActiveProjectsDashboardTab" onchange="switchActiveProjectsDashboardTab(this.value)"
+          style="appearance: none; -webkit-appearance: none; -moz-appearance: none; background: transparent; border: none; color: #ffffff; font-family: inherit; font-weight: 700; font-size: 1.12rem; padding: 4px 26px 4px 0; cursor: pointer; outline: none; line-height: 1.2;">
+          <option value="status" ${tab === 'status' ? 'selected' : ''} style="color: #0f172a; background: #ffffff;">Project Status</option>
+          <option value="ageing" ${tab === 'ageing' ? 'selected' : ''} style="color: #0f172a; background: #ffffff;">Project Ageing</option>
+        </select>
+        <span style="position: absolute; right: 4px; pointer-events: none; font-size: 0.78rem; color: #ffffff; opacity: 0.95;">&#9660;</span>
+      </div>
+    `;
+  }
+
+  const list = getActiveProjectsSourceList();
+
+  if (tab === 'status') {
+    let yts = 0, wip = 0, hold = 0, nr = 0, reopen = 0;
+    list.forEach(r => {
+      const s = String(r.status || r.projectStatus || '').trim().toUpperCase();
+      if (s === 'YTS') yts++;
+      else if (s === 'WIP') wip++;
+      else if (s === 'HOLD') hold++;
+      else if (s === 'NR') nr++;
+      else if (s === 'RE-OPEN' || s === 'REOPEN') reopen++;
+    });
+    const total = yts + wip + hold + nr + reopen;
+    const slices = [
+      { label: 'YTS', count: yts, color: '#2563eb', navView: 'yts' },
+      { label: 'WIP', count: wip, color: '#16a34a', navView: 'wip' },
+      { label: 'HOLD', count: hold, color: '#f59e0b', navView: 'hold' },
+      { label: 'NR', count: nr, color: '#dc2626', navView: 'nr' },
+      { label: 'Re-Open', count: reopen, color: '#8b5cf6', navView: null }
+    ];
+    if (wrapEl) {
+      wrapEl.innerHTML = generateActiveProjectsPieSvg(slices, total, 'TOTAL', true);
+    }
+    if (tableWrap) {
+      tableWrap.style.display = 'block';
+      tableWrap.innerHTML = `
+        <table id="tblCommercialDashboardSummary" style="width: 100%; border-collapse: collapse; font-family: 'Outfit', sans-serif; font-size: 0.92rem;">
+          <thead>
+            <tr style="background-color: #8c9399; color: #ffffff;">
+              <th style="padding: 9px 10px; border: 1px solid #ffffff; text-align: center; font-weight: 700;">YTS</th>
+              <th style="padding: 9px 10px; border: 1px solid #ffffff; text-align: center; font-weight: 700;">WIP</th>
+              <th style="padding: 9px 10px; border: 1px solid #ffffff; text-align: center; font-weight: 700;">HOLD</th>
+              <th style="padding: 9px 10px; border: 1px solid #ffffff; text-align: center; font-weight: 700;">NR</th>
+              <th style="padding: 9px 10px; border: 1px solid #ffffff; text-align: center; font-weight: 700;">Re-Open</th>
+              <th style="padding: 9px 10px; border: 1px solid #ffffff; text-align: center; font-weight: 700;">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr style="background-color: #ffffff; color: #0f172a; font-weight: 600;">
+              <td style="padding: 9px 10px; border: 1px solid #e2e8f0; text-align: center; color: #2563eb; cursor: pointer;" onclick="openPmStatusPageFromDashboard('yts')">${yts}</td>
+              <td style="padding: 9px 10px; border: 1px solid #e2e8f0; text-align: center; color: #16a34a; cursor: pointer;" onclick="openPmStatusPageFromDashboard('wip')">${wip}</td>
+              <td style="padding: 9px 10px; border: 1px solid #e2e8f0; text-align: center; color: #d97706; cursor: pointer;" onclick="openPmStatusPageFromDashboard('hold')">${hold}</td>
+              <td style="padding: 9px 10px; border: 1px solid #e2e8f0; text-align: center; color: #dc2626; cursor: pointer;" onclick="openPmStatusPageFromDashboard('nr')">${nr}</td>
+              <td style="padding: 9px 10px; border: 1px solid #e2e8f0; text-align: center; color: #7c3aed;">${reopen}</td>
+              <td style="padding: 9px 10px; border: 1px solid #e2e8f0; text-align: center; font-weight: 700;">${total}</td>
+            </tr>
+          </tbody>
+        </table>
+      `;
+    }
+  } else {
+    const buckets = [
+      { key: '0-30', label: '0-30', color: '#16a34a', yts: 0, wip: 0, hold: 0, nr: 0 },
+      { key: '31-60', label: '31-60', color: '#2563eb', yts: 0, wip: 0, hold: 0, nr: 0 },
+      { key: '61-90', label: '61-90', color: '#f59e0b', yts: 0, wip: 0, hold: 0, nr: 0 },
+      { key: '>90', label: '>90', color: '#dc2626', yts: 0, wip: 0, hold: 0, nr: 0 }
+    ];
+    list.forEach(r => {
+      const s = String(r.status || r.projectStatus || '').trim().toUpperCase();
+      if (!['YTS', 'WIP', 'HOLD', 'NR'].includes(s)) return;
+      const days = parseActiveProjectAgeingDays(r);
+      let bIdx = 0;
+      if (days <= 30) bIdx = 0;
+      else if (days <= 60) bIdx = 1;
+      else if (days <= 90) bIdx = 2;
+      else bIdx = 3;
+      if (s === 'YTS') buckets[bIdx].yts++;
+      else if (s === 'WIP') buckets[bIdx].wip++;
+      else if (s === 'HOLD') buckets[bIdx].hold++;
+      else if (s === 'NR') buckets[bIdx].nr++;
+    });
+
+    const slices = buckets.map(b => ({
+      label: b.label,
+      count: b.yts + b.wip + b.hold + b.nr,
+      color: b.color,
+      navView: null
+    }));
+    const grandYts = buckets.reduce((a, b) => a + b.yts, 0);
+    const grandWip = buckets.reduce((a, b) => a + b.wip, 0);
+    const grandHold = buckets.reduce((a, b) => a + b.hold, 0);
+    const grandNr = buckets.reduce((a, b) => a + b.nr, 0);
+    const grandTotal = grandYts + grandWip + grandHold + grandNr;
+
+    if (wrapEl) {
+      wrapEl.innerHTML = generateActiveProjectsPieSvg(slices, grandTotal, 'TOTAL', false);
+    }
+    if (tableWrap) {
+      tableWrap.style.display = 'block';
+      const rowsHtml = buckets.map((b, i) => {
+        const rowTot = b.yts + b.wip + b.hold + b.nr;
+        return `
+          <tr style="background-color: ${i % 2 === 0 ? '#ffffff' : '#f8fafc'}; color: #0f172a; font-weight: 500;">
+            <td style="padding: 8px 10px; border: 1px solid #e2e8f0; text-align: center; font-weight: 600;">${b.label}</td>
+            <td style="padding: 8px 10px; border: 1px solid #e2e8f0; text-align: center;">${b.yts}</td>
+            <td style="padding: 8px 10px; border: 1px solid #e2e8f0; text-align: center;">${b.wip}</td>
+            <td style="padding: 8px 10px; border: 1px solid #e2e8f0; text-align: center;">${b.hold}</td>
+            <td style="padding: 8px 10px; border: 1px solid #e2e8f0; text-align: center;">${b.nr}</td>
+            <td style="padding: 8px 10px; border: 1px solid #e2e8f0; text-align: center; font-weight: 700;">${rowTot}</td>
+          </tr>
+        `;
+      }).join('');
+      tableWrap.innerHTML = `
+        <table id="tblCommercialDashboardSummary" style="width: 100%; border-collapse: collapse; font-family: 'Outfit', sans-serif; font-size: 0.92rem;">
+          <thead>
+            <tr style="background-color: #8c9399; color: #ffffff;">
+              <th style="padding: 9px 10px; border: 1px solid #ffffff; text-align: center; font-weight: 700;">Ageing</th>
+              <th style="padding: 9px 10px; border: 1px solid #ffffff; text-align: center; font-weight: 700;">YTS</th>
+              <th style="padding: 9px 10px; border: 1px solid #ffffff; text-align: center; font-weight: 700;">WIP</th>
+              <th style="padding: 9px 10px; border: 1px solid #ffffff; text-align: center; font-weight: 700;">HOLD</th>
+              <th style="padding: 9px 10px; border: 1px solid #ffffff; text-align: center; font-weight: 700;">NR</th>
+              <th style="padding: 9px 10px; border: 1px solid #ffffff; text-align: center; font-weight: 700;">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+            <tr style="background-color: #f1f5f9; color: #0f172a; font-weight: 700;">
+              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center;">Total</td>
+              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center;">${grandYts}</td>
+              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center;">${grandWip}</td>
+              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center;">${grandHold}</td>
+              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center;">${grandNr}</td>
+              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center;">${grandTotal}</td>
+            </tr>
+          </tbody>
+        </table>
+      `;
+    }
+  }
+}
+
 function renderCommercialDashboardChart(pageName) {
   const pName = pageName || window._currentCommercialDashboardPage || 'Commercial';
   const wrapEl = document.getElementById('commercialDashboardSvgWrap');
+  const tableWrap = document.getElementById('commercialDashboardTableWrap');
+  const menu = document.getElementById('activeProjectsDashboardMenu');
+  const titleEl = document.getElementById('lblCommercialDashboardTitle');
   const panel = document.getElementById('commercialDashboardModal');
+  if (menu) menu.style.display = 'none';
 
   const pNorm = String(pName).trim().toUpperCase();
+  if (pNorm === 'ACTIVE PROJECTS' || pNorm === 'ACTIVE_PROJECTS') {
+    window._activeProjectsDashboardTab = window._activeProjectsDashboardTab || 'status';
+    renderActiveProjectsDashboard();
+    return;
+  }
+
+  if (tableWrap) {
+    tableWrap.style.display = 'none';
+    tableWrap.innerHTML = '';
+  }
+  if (titleEl) {
+    titleEl.style.cursor = 'default';
+    titleEl.onclick = null;
+  }
+
   const isPmAgeingView = ['YTS', 'WIP', 'HOLD', 'NR'].includes(pNorm);
   if (isPmAgeingView) {
     if (panel) {
@@ -6259,6 +6617,9 @@ window.openCommercialDashboard = function(pageName) {
   cards.forEach(c => { c.style.display = 'none'; });
 
   window._currentCommercialDashboardPage = pageName || 'Commercial';
+  if (String(pageName || '').trim().toUpperCase() === 'ACTIVE PROJECTS' || String(pageName || '').trim().toUpperCase() === 'ACTIVE_PROJECTS') {
+    window._activeProjectsDashboardTab = 'status';
+  }
 
   const titleEl = document.getElementById('lblCommercialDashboardTitle');
   if (titleEl) {
@@ -6285,7 +6646,21 @@ window.copyCommercialDashboardChart = async function() {
   }
 
   try {
-    const pageTitle = (document.getElementById('lblCommercialDashboardTitle') ? document.getElementById('lblCommercialDashboardTitle').textContent.trim() : (window._currentCommercialDashboardPage || 'Commercial'));
+    const activeSel = document.getElementById('selActiveProjectsDashboardTab');
+    const pageTitle = activeSel
+      ? (activeSel.value === 'ageing' ? 'Project Ageing' : 'Project Status')
+      : (document.getElementById('lblCommercialDashboardTitle') ? document.getElementById('lblCommercialDashboardTitle').textContent.replace(/▼/g, '').trim() : (window._currentCommercialDashboardPage || 'Commercial'));
+
+    // Extract optional summary table below the pie chart so it is also copied into the PNG
+    const summaryTable = document.querySelector('#commercialDashboardTableWrap table');
+    let tableHeaders = [];
+    let tableRows = [];
+    if (summaryTable && document.getElementById('commercialDashboardTableWrap')?.style.display !== 'none') {
+      tableHeaders = Array.from(summaryTable.querySelectorAll('thead th')).map(th => th.textContent.trim());
+      tableRows = Array.from(summaryTable.querySelectorAll('tbody tr')).map(tr =>
+        Array.from(tr.querySelectorAll('td')).map(td => td.textContent.trim())
+      );
+    }
 
     const serializer = new XMLSerializer();
     let svgString = serializer.serializeToString(svgEl);
@@ -6307,8 +6682,13 @@ window.copyCommercialDashboardChart = async function() {
         const chartWidth = (svgEl.viewBox && svgEl.viewBox.baseVal && svgEl.viewBox.baseVal.width) ? svgEl.viewBox.baseVal.width : 700;
         const chartHeight = (svgEl.viewBox && svgEl.viewBox.baseVal && svgEl.viewBox.baseVal.height) ? svgEl.viewBox.baseVal.height : 420;
         const headerH = 60;
+        const hasTable = tableHeaders.length > 0 && tableRows.length > 0;
+        const tblRowH = 34;
+        const tblPadX = 24;
+        const tblTopGap = 10;
+        const tblHeight = hasTable ? (tblTopGap + (tableRows.length + 1) * tblRowH + 20) : 0;
         const totalW = chartWidth;
-        const totalH = headerH + chartHeight;
+        const totalH = headerH + chartHeight + tblHeight;
 
         const canvas = document.createElement('canvas');
         canvas.width = totalW * scale;
@@ -6327,7 +6707,7 @@ window.copyCommercialDashboardChart = async function() {
         ctx.fillRect(0, 0, totalW, totalH);
 
         // Draw Standard Header Ribbon Badge
-        const ribbonW = 240;
+        const ribbonW = 250;
         const ribbonH = 52;
         ctx.beginPath();
         ctx.moveTo(0, 0);
@@ -6348,6 +6728,59 @@ window.copyCommercialDashboardChart = async function() {
         // Draw Chart below the Header Design
         ctx.drawImage(img, 0, headerH, chartWidth, chartHeight);
         URL.revokeObjectURL(url);
+
+        // Draw Summary Table below the Chart when present
+        if (hasTable) {
+          const tblX = tblPadX;
+          const tblY = headerH + chartHeight + tblTopGap;
+          const tblW = totalW - tblPadX * 2;
+          const colW = tblW / tableHeaders.length;
+
+          // Header row
+          ctx.fillStyle = '#8c9399';
+          ctx.fillRect(tblX, tblY, tblW, tblRowH);
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1;
+          ctx.font = '700 13px -apple-system, BlinkMacSystemFont, "Outfit", "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          tableHeaders.forEach((hText, ci) => {
+            const cxCell = tblX + ci * colW;
+            if (ci > 0) {
+              ctx.beginPath();
+              ctx.moveTo(cxCell, tblY);
+              ctx.lineTo(cxCell, tblY + tblRowH);
+              ctx.stroke();
+            }
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(hText, cxCell + colW / 2, tblY + tblRowH / 2);
+          });
+
+          // Body rows
+          tableRows.forEach((rowCells, ri) => {
+            const ry = tblY + (ri + 1) * tblRowH;
+            const isLastTotal = (tableRows.length > 1 && ri === tableRows.length - 1 && String(rowCells[0] || '').toLowerCase() === 'total');
+            ctx.fillStyle = isLastTotal ? '#f1f5f9' : (ri % 2 === 0 ? '#ffffff' : '#f8fafc');
+            ctx.fillRect(tblX, ry, tblW, tblRowH);
+            ctx.strokeStyle = '#e2e8f0';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(tblX, ry, tblW, tblRowH);
+            rowCells.forEach((cellVal, ci) => {
+              const cxCell = tblX + ci * colW;
+              if (ci > 0) {
+                ctx.beginPath();
+                ctx.moveTo(cxCell, ry);
+                ctx.lineTo(cxCell, ry + tblRowH);
+                ctx.stroke();
+              }
+              ctx.fillStyle = '#0f172a';
+              ctx.font = (isLastTotal || ci === rowCells.length - 1)
+                ? '700 13px -apple-system, BlinkMacSystemFont, "Outfit", "Segoe UI", Roboto, Helvetica, Arial, sans-serif'
+                : '600 13px -apple-system, BlinkMacSystemFont, "Outfit", "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+              ctx.fillText(cellVal, cxCell + colW / 2, ry + tblRowH / 2);
+            });
+          });
+        }
 
         canvas.toBlob(async function(blob) {
           if (!blob) {
@@ -11562,7 +11995,7 @@ function parseUrlAndApplyState() {
     savedProjectsView = sessionStorage.getItem('nexus_projects_view');
     savedWorklistView = sessionStorage.getItem('nexus_worklist_view');
   } catch(e) {}
-  const isWorklistViewParam = ['srn', 'stn', 'jms', 'materials', 'payment', 'project_update', 'yts', 'wip', 'hold', 'nr', 'new_project', 'pr', 'min', 'mrn', 'mtn'].includes(viewParam);
+  const isWorklistViewParam = ['srn', 'stn', 'jms', 'materials', 'payment', 'project_update', 'active_projects', 'yts', 'wip', 'hold', 'nr', 'new_project', 'pr', 'min', 'mrn', 'mtn'].includes(viewParam);
   const effectiveModule = moduleParam || (isWorklistViewParam ? 'worklist' : (savedModule === 'projects' || savedProjectsView === 'project_material' || savedProjectsView === 'project_expenses' ? 'projects' : (savedModule === 'worklist' ? 'worklist' : null)));
   const effectiveView = viewParam || (effectiveModule === 'projects' ? savedProjectsView : (effectiveModule === 'worklist' ? savedWorklistView : null));
 
@@ -11592,7 +12025,7 @@ function parseUrlAndApplyState() {
     const contextParam = params.get('context');
     const originParam = params.get('origin');
     const siteIdParam = params.get('site_id');
-    const validOrigins = ['yts', 'wip', 'hold', 'nr'];
+    const validOrigins = ['active_projects', 'yts', 'wip', 'hold', 'nr'];
 
     let savedCtx = null;
     let savedOrigin = null;
@@ -11779,7 +12212,7 @@ function parseUrlAndApplyState() {
     } catch(e) {}
     const role = getAuthenticatedUserRole();
     if (role === 'Project Manager') {
-      const pmViews = ['new_project', 'project_update', 'yts', 'wip', 'hold', 'nr', 'payment', 'project_payment', 'purchase_payment', 'employee_payment', 'transport_payment', 'accounts_payment', 'admin_payment', 'statutory_payment', 'materials', 'jms', 'jms_detail', 'stn', 'srn', 'email'];
+      const pmViews = ['new_project', 'active_projects', 'project_update', 'yts', 'wip', 'hold', 'nr', 'payment', 'project_payment', 'purchase_payment', 'employee_payment', 'transport_payment', 'accounts_payment', 'admin_payment', 'statutory_payment', 'materials', 'jms', 'jms_detail', 'stn', 'srn', 'email'];
       const activeWorklistView = effectiveView || viewParam;
       currentWorklistView = pmViews.includes(activeWorklistView) ? activeWorklistView : 'new_project';
       if (viewParam === 'jms_detail') {
@@ -12876,7 +13309,7 @@ function goBackSubpage() {
       currentProjectsSubpage = 'supply';
       showToast('Returned to Supply Page');
     } else if (currentProjectsView === 'details') {
-      if (window.projectNavigationContext === 'worklist' || (window.lastPmWorklistView && ['yts', 'wip', 'hold', 'nr'].includes(window.lastPmWorklistView))) {
+      if (window.projectNavigationContext === 'worklist' || (window.lastPmWorklistView && ['active_projects', 'yts', 'wip', 'hold', 'nr'].includes(window.lastPmWorklistView))) {
         const origin = window.projectWorklistOrigin || window.lastPmWorklistView || 'wip';
         currentModule = 'worklist';
         currentWorklistView = origin;
@@ -12895,7 +13328,7 @@ function goBackSubpage() {
         currentProjectsSubpage = 'projects';
         showToast('Returned to Projects List');
       }
-    } else if (window.lastPmWorklistView && ['yts', 'wip', 'hold', 'nr'].includes(window.lastPmWorklistView)) {
+    } else if (window.lastPmWorklistView && ['active_projects', 'yts', 'wip', 'hold', 'nr'].includes(window.lastPmWorklistView)) {
       currentModule = 'worklist';
       currentWorklistView = window.lastPmWorklistView;
       const targetView = window.lastPmWorklistView.toUpperCase();
@@ -12996,7 +13429,7 @@ function goBackSubpage() {
       } else if (currentWorklistView === 'jms_detail') {
         currentWorklistView = 'jms';
         showToast('Returned to JMS list');
-      } else if (['yts', 'wip', 'hold', 'nr'].includes(currentWorklistView)) {
+      } else if (['active_projects', 'yts', 'wip', 'hold', 'nr'].includes(currentWorklistView)) {
         currentWorklistView = 'new_project';
         showToast('Returned to New project');
       } else {
@@ -13060,7 +13493,7 @@ function renderApp() {
 
   const pmSubmitArea = document.getElementById('pmStatusSubmitArea');
   if (pmSubmitArea) {
-    const isPmStatusView = (currentModule === 'worklist' && role === 'Project Manager' && ['yts', 'wip', 'hold', 'nr'].includes(currentWorklistView));
+    const isPmStatusView = (currentModule === 'worklist' && role === 'Project Manager' && ['active_projects', 'yts', 'wip', 'hold', 'nr'].includes(currentWorklistView));
     if (!isPmStatusView) {
       pmSubmitArea.style.display = 'none';
     }
@@ -13113,7 +13546,7 @@ function renderApp() {
 
   const isWorklistProjectsFlow = (currentModule === 'projects') && (
     window.projectNavigationContext === 'worklist' ||
-    Boolean(window.lastPmWorklistView && ['yts', 'wip', 'hold', 'nr'].includes(window.lastPmWorklistView))
+    Boolean(window.lastPmWorklistView && ['active_projects', 'yts', 'wip', 'hold', 'nr'].includes(window.lastPmWorklistView))
   );
 
   // In Flow B (Worklist flow), the Home (Projects) icon must NOT glow/highlight at any point
@@ -13400,6 +13833,7 @@ function renderApp() {
         const pmTitles = {
           new_project: 'New Project',
           project_update: 'Project Update',
+          active_projects: 'Active Projects',
           yts: 'YTS',
           wip: 'WIP',
           hold: 'HOLD',
@@ -15947,7 +16381,7 @@ window.savePmProjectDetails = async function() {
 
   const role = getAuthenticatedUserRole();
   if (role === 'Project Manager') {
-    currentWorklistView = isStnOrCam ? 'yts' : 'wip';
+    currentWorklistView = 'active_projects';
     updateURL();
   }
 
@@ -18087,6 +18521,7 @@ window.closePmMaterialItemDetailModal = function() {
 window.renderPmMaterialItemDetailTable = function() {
   const tbody = document.getElementById('tblPmMatItemDetailsBody');
   const tickBtn = document.getElementById('btnPmMatItemDetailTick');
+  const submitWrap = document.getElementById('pmMatItemSubmitContainer');
   if (!tbody) return;
 
   const targetName = String(window.activePmMaterialItemName || '').trim().toLowerCase();
@@ -18099,6 +18534,11 @@ window.renderPmMaterialItemDetailTable = function() {
     tickBtn.style.display = hasSelected ? 'inline-flex' : 'none';
   }
 
+  const allHighlighted = itemRows.length > 0 && itemRows.every(it => !!it.highlighted);
+  if (submitWrap) {
+    submitWrap.style.display = allHighlighted ? 'flex' : 'none';
+  }
+
   if (itemRows.length === 0) {
     tbody.innerHTML = `<tr><td colspan="4" style="text-align: center; padding: 28px; color: #64748b;">No details available for this item.</td></tr>`;
     return;
@@ -18109,19 +18549,19 @@ window.renderPmMaterialItemDetailTable = function() {
     const rawQty = parseFloat(item.qty);
     const formattedQty = !isNaN(rawQty) ? rawQty.toFixed(2) : (item.qty || '0.00');
     const isSelected = !!item.selected;
-    const isSent = !!item.highlighted;
+    const isHighlighted = !!item.highlighted;
     const desc = item.materialsDescription || item.materialName || '';
-    const rowBg = isSent
+    const rowBg = isHighlighted
       ? 'background-color: #dcfce7 !important;'
       : (isSelected ? 'background-color: rgba(0, 203, 160, 0.08) !important;' : 'background-color: #ffffff;');
     return `
-      <tr class="${isSelected ? 'row-selected' : ''} ${isSent ? 'row-highlighted' : ''}" style="border-bottom: 1px solid #e2e8f0; ${rowBg}">
-        <td class="td-select" style="width: 8ch; min-width: 8ch; max-width: 8ch; text-align: center !important; vertical-align: middle; padding: 10px 6px;">
-          ${isSent ? '' : `<div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="togglePmMaterialItemRowSelect('${String(item.id).replace(/'/g, "\\'")}')" aria-label="Select row" style="margin: 0 auto; cursor: pointer;"></div>`}
+      <tr class="${isSelected ? 'row-selected' : ''} ${isHighlighted ? 'row-highlighted' : ''}" style="border-bottom: 1px solid #e2e8f0; ${rowBg}">
+        <td class="td-select" style="width: 10%; text-align: center !important; vertical-align: middle; padding: 10px 6px;">
+          ${isHighlighted ? '' : `<div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="togglePmMaterialItemRowSelect('${String(item.id).replace(/'/g, "\\'")}')" aria-label="Select row" style="margin: 0 auto; cursor: pointer;"></div>`}
         </td>
-        <td style="text-align: left !important; vertical-align: middle; padding: 10px 10px; font-weight: 500; color: #1e293b;" title="${esc(desc)}">${esc(desc)}</td>
-        <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: #334155;">${esc(item.uom || '')}</td>
-        <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: right !important; vertical-align: middle; padding: 10px 8px; font-weight: 600; color: #0f172a;">${formattedQty}</td>
+        <td style="width: 62%; text-align: left !important; vertical-align: middle; padding: 10px 10px; font-weight: 500; color: #1e293b; white-space: normal; word-break: break-word;" title="${esc(desc)}">${esc(desc)}</td>
+        <td style="width: 14%; text-align: center !important; vertical-align: middle; padding: 10px 6px; color: #334155;">${esc(item.uom || '')}</td>
+        <td style="width: 14%; text-align: right !important; vertical-align: middle; padding: 10px 8px; font-weight: 600; color: #0f172a;">${formattedQty}</td>
       </tr>
     `;
   }).join('');
@@ -18147,16 +18587,61 @@ window.confirmPmMaterialItemSelection = function() {
     it.selected = false;
   });
 
-  // Send all approved/highlighted rows for this site (aggregated by item code / material description) to WH login
-  const modalRow = window.activePmMaterialModalRow;
-  const allApprovedForSite = (window.currentPmMaterialItems || []).filter(it => !!it.highlighted);
-  if (modalRow && typeof window.syncPmApprovedMaterialsToMin === 'function') {
-    window.syncPmApprovedMaterialsToMin(modalRow, allApprovedForSite);
-  }
-
   renderPmMaterialItemDetailTable();
   if (typeof showToast === 'function') {
-    showToast(`${selectedRows.length} material row${selectedRows.length > 1 ? 's' : ''} moved to Warehouse (MIN)`);
+    showToast(`${selectedRows.length} row${selectedRows.length > 1 ? 's' : ''} highlighted`);
+  }
+};
+
+window.submitPmMaterialItemToWarehouse = function() {
+  const targetName = String(window.activePmMaterialItemName || '').trim().toLowerCase();
+  const modalRow = window.activePmMaterialModalRow;
+  const approvedRows = (window.currentPmMaterialItems || []).filter(
+    it => String(it.materialName || '').trim().toLowerCase() === targetName && !!it.highlighted
+  );
+  if (approvedRows.length === 0) return;
+
+  // Track already-submitted rows for this site so multiple item submissions merge cleanly in WH MIN
+  if (modalRow) {
+    window._pmSubmittedMaterialsBySite = window._pmSubmittedMaterialsBySite || {};
+    const siteKey = String(modalRow.id || modalRow.siteId || 'site');
+    const prevSubmitted = Array.isArray(window._pmSubmittedMaterialsBySite[siteKey]) ? window._pmSubmittedMaterialsBySite[siteKey] : [];
+    const combinedApproved = [...prevSubmitted, ...approvedRows];
+    window._pmSubmittedMaterialsBySite[siteKey] = combinedApproved;
+
+    if (typeof window.syncPmApprovedMaterialsToMin === 'function') {
+      window.syncPmApprovedMaterialsToMin(modalRow, combinedApproved);
+    }
+
+    // Remove submitted rows from current site's material items
+    const approvedIds = new Set(approvedRows.map(r => String(r.id)));
+    window.currentPmMaterialItems = (window.currentPmMaterialItems || []).filter(it => !approvedIds.has(String(it.id)));
+    if (typeof pmMaterialsDetailStore !== 'undefined' && modalRow.id) {
+      pmMaterialsDetailStore[modalRow.id] = window.currentPmMaterialItems;
+    }
+
+    // Remove row from Materials page if no items remain for this site
+    if (window.currentPmMaterialItems.length === 0) {
+      if (typeof pmMaterialsDataStore !== 'undefined' && Array.isArray(pmMaterialsDataStore)) {
+        const idx = pmMaterialsDataStore.findIndex(r => String(r.id) === String(modalRow.id));
+        if (idx >= 0) pmMaterialsDataStore.splice(idx, 1);
+      }
+      if (typeof currentDataset !== 'undefined' && Array.isArray(currentDataset)) {
+        currentDataset = currentDataset.filter(r => String(r.id) !== String(modalRow.id));
+      }
+      closePmMaterialsDetailModal();
+      if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+      if (typeof showToast === 'function') {
+        showToast('Approved materials submitted to Warehouse (MIN) and removed from Materials page');
+      }
+      return;
+    }
+  }
+
+  // Otherwise return to parent Item Name list (which no longer shows the submitted Item Name)
+  closePmMaterialItemDetailModal();
+  if (typeof showToast === 'function') {
+    showToast(`${approvedRows.length} approved row${approvedRows.length > 1 ? 's' : ''} moved to Warehouse (MIN)`);
   }
 };
 
@@ -19340,52 +19825,57 @@ window.openPmTaskCalendar = function(inputEl, evt) {
 };
 
 window.getDprPtwOptions = async function(type) {
-  if (!projectDprData || projectDprData.length === 0) {
+  let eshList = Array.isArray(window._pmTaskEshListCache) ? window._pmTaskEshListCache : null;
+  if (!eshList) {
+    eshList = [];
     try {
-      const res = await fetch('/api/v1/commercial/dpr');
-      if (res.ok) {
-        const json = await res.json();
-        if (Array.isArray(json.data) && json.data.length > 0) {
-          projectDprData = json.data;
+      if (typeof NexusApi !== 'undefined' && NexusApi.indusEsh && typeof NexusApi.indusEsh.getAll === 'function') {
+        const resp = await NexusApi.indusEsh.getAll({ page: 1, page_size: 500 });
+        eshList = Array.isArray(resp) ? resp : (Array.isArray(resp && resp.items) ? resp.items : (Array.isArray(resp && resp.data) ? resp.data : []));
+      } else {
+        const res = await fetch('/api/v1/customer/indus/esh?page=1&page_size=500');
+        if (res.ok) {
+          const json = await res.json();
+          eshList = Array.isArray(json) ? json : (Array.isArray(json && json.items) ? json.items : (Array.isArray(json && json.data) ? json.data : []));
         }
       }
-    } catch(e) {}
+      window._pmTaskEshListCache = eshList;
+    } catch (e) {
+      console.warn('Failed to load ESH records for PTW dropdown:', e);
+    }
   }
 
-  const ptwSet = new Set();
-  const dprList = Array.isArray(projectDprData) ? projectDprData : [];
-  dprList.forEach(item => {
-    let ptwVal = '';
-    if (type === 'E') {
-      ptwVal = item.ePtwNo || item.e_ptw_number || item.ePtwNumber || '';
-    } else if (type === 'H') {
-      ptwVal = item.hPtwNo || item.h_ptw_number || item.hPtwNumber || '';
-    } else if (type === 'M') {
-      ptwVal = item.mPtwNo || item.m_ptw_number || item.mPtwNumber || '';
-    }
-    const clean = String(ptwVal || '').trim();
-    if (clean && clean !== '-' && clean.toLowerCase() !== 'null' && clean.toLowerCase() !== 'undefined') {
-      ptwSet.add(clean);
-    }
+  const normType = (row) => String(row.training_type || row.trainingType || '').trim().toLowerCase().replace(/\s+/g, '');
+  const isEStag = (row) => {
+    const tt = normType(row);
+    return tt === 'e-stag' || tt === 'estag';
+  };
+  const isHStag = (row) => {
+    const tt = normType(row);
+    return tt === 'h-stag' || tt === 'hstag';
+  };
+  const isActive = (row) => String(row.status || 'Active').trim().toLowerCase() !== 'inactive';
+
+  const eNames = new Set();
+  const hNames = new Set();
+  eshList.forEach(row => {
+    if (!isActive(row)) return;
+    const nm = String(row.name || row.employee_name || row.employeeName || '').trim();
+    if (!nm) return;
+    if (isEStag(row)) eNames.add(nm);
+    if (isHStag(row)) hNames.add(nm);
   });
 
-  if (ptwSet.size === 0) {
-    if (type === 'E') {
-      ptwSet.add('E-PTW-2026-001');
-      ptwSet.add('E-PTW-2026-002');
-      ptwSet.add('E-PTW-2026-003');
-    } else if (type === 'H') {
-      ptwSet.add('H-PTW-2026-001');
-      ptwSet.add('H-PTW-2026-002');
-      ptwSet.add('H-PTW-2026-003');
-    } else if (type === 'M') {
-      ptwSet.add('M-PTW-2026-001');
-      ptwSet.add('M-PTW-2026-002');
-      ptwSet.add('M-PTW-2026-003');
-    }
+  if (type === 'E') {
+    return Array.from(eNames).sort((a, b) => a.localeCompare(b));
   }
-
-  return Array.from(ptwSet);
+  if (type === 'H') {
+    return Array.from(hNames).sort((a, b) => a.localeCompare(b));
+  }
+  if (type === 'M') {
+    return Array.from(new Set([...eNames, ...hNames])).sort((a, b) => a.localeCompare(b));
+  }
+  return [];
 };
 
 window.togglePmTaskPtwDropdown = async function(type, isEnabled) {
@@ -19398,8 +19888,14 @@ window.togglePmTaskPtwDropdown = async function(type, isEnabled) {
     if (container) container.style.justifyContent = 'flex-start';
     row.style.display = 'block';
     row.style.flex = '1';
+    sel.innerHTML = '<option value="">Loading...</option>';
     const options = await window.getDprPtwOptions(type);
-    sel.innerHTML = options.map((opt, idx) => `<option value="${opt}" ${idx === 0 ? 'selected' : ''}>${opt}</option>`).join('');
+    const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    if (options.length > 0) {
+      sel.innerHTML = '<option value="">Select Name</option>' + options.map(opt => `<option value="${esc(opt)}">${esc(opt)}</option>`).join('');
+    } else {
+      sel.innerHTML = '<option value="">No records found</option>';
+    }
   } else {
     if (container) container.style.justifyContent = 'center';
     row.style.display = 'none';
@@ -20604,7 +21100,11 @@ window.openProjectExpenseRequestByModal = function(rowId) {
   overlay.querySelectorAll('.side-form-card, .side-contact-popup').forEach(c => {
     if (c.id !== 'projectExpenseRequestByModal') c.style.display = 'none';
   });
-  modal.style.display = 'flex';
+  if (modal.parentElement !== overlay) {
+    overlay.appendChild(modal);
+  }
+  modal.style.display = 'block';
+  overlay.style.display = 'flex';
   overlay.classList.add('open');
   overlay.setAttribute('aria-hidden', 'false');
 };
@@ -20614,6 +21114,7 @@ window.closeProjectExpenseRequestByModal = function() {
   const modal = document.getElementById('projectExpenseRequestByModal');
   if (modal) modal.style.display = 'none';
   if (overlay) {
+    overlay.style.display = 'none';
     overlay.classList.remove('open');
     overlay.setAttribute('aria-hidden', 'true');
   }
@@ -20685,7 +21186,7 @@ window.openProjectDprPage = async function() {
 };
 
 function isPmYtsWipHoldNrFlow() {
-  const validStatusViews = ['yts', 'wip', 'hold', 'nr', 'project_update', 'new_project', 'new'];
+  const validStatusViews = ['active_projects', 'yts', 'wip', 'hold', 'nr', 'project_update', 'new_project', 'new'];
   if (currentModule === 'worklist' && validStatusViews.includes(String(currentWorklistView || '').toLowerCase())) {
     return true;
   }
@@ -21415,12 +21916,13 @@ window.getExpenseItemsList = function() {
     { id: 'exp-item-po', itemName: 'PO Expense' }
   ];
 
-  // Include any custom or DB saved expense heads (excluding Non-standard Expenses)
+  // Include any custom or DB saved expense heads (excluding Non-standard Expenses, BOQ, Opex)
+  const isExcludedExpItem = (lower) => !lower || lower === 'boq' || lower === 'opex' || lower.includes('non-standard') || lower.includes('non standard');
   const existingNames = new Set(items.map(it => it.itemName.toLowerCase()));
   if (window.customExpenseItemNames && Array.isArray(window.customExpenseItemNames)) {
     window.customExpenseItemNames.forEach((name, idx) => {
       const lower = String(name || '').trim().toLowerCase();
-      if (name && !lower.includes('non-standard') && !lower.includes('non standard') && !existingNames.has(lower)) {
+      if (name && !isExcludedExpItem(lower) && !existingNames.has(lower)) {
         items.push({ id: `exp-item-custom-${idx + 1}`, itemName: name });
         existingNames.add(lower);
       }
@@ -21431,7 +21933,7 @@ window.getExpenseItemsList = function() {
     window.pmCurrentProjectExpenses.forEach((exp, idx) => {
       const hName = exp.expenseHead || exp.expenseName || exp.expenseType;
       const lower = String(hName || '').trim().toLowerCase();
-      if (hName && !lower.includes('non-standard') && !lower.includes('non standard') && !existingNames.has(lower)) {
+      if (hName && !isExcludedExpItem(lower) && !existingNames.has(lower)) {
         items.push({ id: `exp-item-db-${idx + 1}`, itemName: hName });
         existingNames.add(lower);
       }
@@ -24266,7 +24768,7 @@ function renderProjectsTableHead() {
         <th style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
           <span>Qty</span>
         </th>
-        <th style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
+        <th style="width: 24ch; min-width: 24ch; max-width: 24ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
           <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: center; gap: 6px;">
             <span>Status</span>
             <button type="button" class="filter-funnel-btn ${activeColumnFilters['status'] ? 'has-active-filter' : ''}" data-filter-col="status" title="Filter Status">&#9660;</button>
@@ -38327,7 +38829,7 @@ function loadWorklistDataset() {
   }
 
   if (role === 'Project Manager') {
-    const isPmProjectListView = ['new_project', 'yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView);
+    const isPmProjectListView = ['new_project', 'active_projects', 'yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView);
     if (isPmProjectListView && typeof loadCommercialProjectsFromApi === 'function' && !window._fetchingCommercialProjects) {
       const lastFetch = window._commercialProjectsLastFetchedAt || 0;
       if (!window._commercialProjectsLoadedFromApi || (Date.now() - lastFetch) > 1000) {
@@ -38347,9 +38849,12 @@ function loadWorklistDataset() {
         submitDate: item.submitDate || item.date || ''
       }));
       filteredDataset = [...currentDataset];
-    } else if (['yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView)) {
+    } else if (['active_projects', 'yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView)) {
       let statusKey = currentWorklistView.toUpperCase();
       currentDataset = (pmStatusDataStore || []).filter(item => {
+        if (currentWorklistView === 'active_projects') {
+          return ['YTS', 'WIP', 'HOLD', 'NR'].includes(String(item.status || '').trim().toUpperCase());
+        }
         if (currentWorklistView === 'project_update') {
           return item.status === 'Project Update' || item.status === 'WIP' || !['YTS', 'HOLD', 'NR'].includes(item.status);
         }
@@ -41616,6 +42121,9 @@ window.openProjectBoqSubTable = function(boqName) {
   }
 
   if (overlay) {
+    if (modal && modal.parentElement !== overlay) {
+      overlay.appendChild(modal);
+    }
     const cards = overlay.querySelectorAll('.side-form-card, .side-contact-popup');
     cards.forEach(card => {
       if (card.id !== 'projectBoqSubTableModal') card.style.display = 'none';
@@ -41769,7 +42277,7 @@ window.exportPmWorklistToCsv = async function() {
   const baseData = (Array.isArray(filteredDataset) && filteredDataset.length > 0)
     ? filteredDataset
     : (Array.isArray(pmStatusDataStore)
-      ? pmStatusDataStore.filter(r => !activeView || ['YTS', 'WIP', 'HOLD', 'NR'].includes(activeView) ? String(r.status || r.projectStatus || '').trim().toUpperCase() === activeView : true)
+      ? pmStatusDataStore.filter(r => activeView === 'ACTIVE_PROJECTS' ? ['YTS', 'WIP', 'HOLD', 'NR'].includes(String(r.status || r.projectStatus || '').trim().toUpperCase()) : (!activeView || ['YTS', 'WIP', 'HOLD', 'NR'].includes(activeView) ? String(r.status || r.projectStatus || '').trim().toUpperCase() === activeView : true))
       : []);
 
   const headers = [
@@ -42418,11 +42926,18 @@ function renderWorklistToolbar() {
   }
 
   if (role === 'Project Manager') {
-    if (['yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView)) {
+    if (['active_projects', 'yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView)) {
       const hasSelected = currentDataset.some(r => r.selected);
-      const viewUpper = currentWorklistView.toUpperCase();
+      const viewUpper = currentWorklistView === 'active_projects' ? 'Active Projects' : currentWorklistView.toUpperCase();
+      const showBackToDashboard = ['yts', 'wip', 'hold', 'nr'].includes(currentWorklistView);
       toolbar.innerHTML = `
-        <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;"></div>
+        <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;">
+          ${showBackToDashboard ? `
+          <button type="button" class="toolbar-icon-btn btn-back-action" id="btnPmStatusBackToDashboard" onclick="goBackFromPmStatusToActiveDashboard()" data-tooltip="Go Back" title="Go Back to Dashboard" aria-label="Go Back" style="cursor: pointer; background: transparent; border: none; padding: 2px; display: inline-flex; align-items: center; justify-content: center;">
+            <img src="icons/Backward.svg" alt="Back" class="toolbar-icon-img" width="30" height="30">
+          </button>
+          ` : ''}
+        </div>
         <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px;">
           <button type="button" class="toolbar-icon-btn btn-edit-action" id="btnPmWorklistEdit" data-tooltip="Edit Selected" aria-label="Edit Selected" style="cursor: pointer; display: ${hasSelected ? 'inline-flex' : 'none'};" onclick="editSelectedPmRow()">
             <img src="icons/Edit.svg" alt="Edit" class="toolbar-icon-img" width="28" height="28">
@@ -42436,12 +42951,14 @@ function renderWorklistToolbar() {
           <button type="button" class="toolbar-icon-btn" id="btnPmWorklistDashboard" data-tooltip="Dashboard" title="Dashboard" aria-label="Dashboard" style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center;" onclick="event.stopPropagation(); openCommercialDashboard('${viewUpper}')">
             <img src="icons/Dash board.svg" alt="Dashboard" class="toolbar-icon-img" width="28" height="28">
           </button>
+          ${currentWorklistView === 'active_projects' ? '' : `
           <button type="button" class="toolbar-icon-btn" id="btnPmWorklistCsvDownload" data-tooltip="Download CSV" title="Download Excel / CSV" aria-label="Download CSV" style="cursor: pointer;" onclick="event.stopPropagation(); exportPmWorklistToCsv()">
             <img src="icons/CSV download.svg" alt="Download CSV" class="toolbar-icon-img" width="28" height="28">
           </button>
           <button type="button" class="toolbar-icon-btn btn-doc-upload-action" id="btnPmWorklistBulkUpload" data-tooltip="Bulk Upload" aria-label="Bulk Upload" style="cursor: pointer;" onclick="openBulkUploadModal('${viewUpper}')">
             <img src="icons/Bulk Upload.svg" alt="Bulk Upload" class="toolbar-icon-img" width="28" height="28">
           </button>
+          `}
           <button type="button" class="toolbar-icon-btn btn-collapse-action" id="btnPmToggleColumns" data-tooltip="${isPmColumnsExpanded ? 'Hide Extra Columns' : 'Show Extra Columns'}" aria-label="Toggle Columns" style="cursor: pointer;" onclick="togglePmExtraColumns()">
             <img src="icons/Collapse.svg" alt="Toggle Columns" class="toolbar-icon-img" id="imgPmCollapseIcon" width="28" height="28" style="transform: ${isPmColumnsExpanded ? 'rotate(-90deg)' : 'rotate(90deg)'}; transition: transform 0.2s ease;">
           </button>
@@ -42910,6 +43427,7 @@ function renderWorklistToolbar() {
     const strPaid = worklistProjectPaymentItems.length > 0 ? formatStat(statPaid) : "0.00";
     const strPayable = worklistProjectPaymentItems.length > 0 ? formatStat(statPayable) : "0.00";
 
+    const isPmPaymentSubpageToolbar = (typeof getAuthenticatedUserRole === 'function' && getAuthenticatedUserRole() === 'Project Manager');
     toolbar.innerHTML = `
       <div class="toolbar-left" style="display: flex; align-items: center; gap: 24px;">
         <div style="display: inline-flex; align-items: center;">
@@ -42922,6 +43440,7 @@ function renderWorklistToolbar() {
           <span style="font-size: 15px; font-weight: 700; color: #0454e4; letter-spacing: 0.3px;">${strTotal}</span>
         </div>
 
+        ${isPmPaymentSubpageToolbar ? '' : `
         <!-- Stat 2: Validated / Paid -->
         <div class="metric-item metric-validated" style="display: flex; align-items: center; gap: 8px;">
           <img src="icons/Paid _ Received.svg" alt="Paid" width="28" height="28" style="vertical-align: middle;">
@@ -42933,6 +43452,7 @@ function renderWorklistToolbar() {
           <img src="icons/Payable.svg" alt="Payable" width="28" height="28" style="vertical-align: middle;">
           <span style="font-size: 15px; font-weight: 700; color: #dc2626; letter-spacing: 0.3px;">${strPayable}</span>
         </div>
+        `}
       </div>
 
       <!-- Right Action Icons Group: Bank icon static, and when row selected: Edit, Approve, Notes -->
@@ -43542,20 +44062,13 @@ function renderWorklistFooter() {
         })
       : [];
     const newProjectCount = pendingProjects.length;
-    const ytsCount = (typeof pmStatusDataStore !== 'undefined' && Array.isArray(pmStatusDataStore)) ? pmStatusDataStore.filter(r => r.status === 'YTS').length : 0;
-    const wipCount = (typeof pmStatusDataStore !== 'undefined' && Array.isArray(pmStatusDataStore)) ? pmStatusDataStore.filter(r => r.status === 'WIP').length : 0;
-    const holdCount = (typeof pmStatusDataStore !== 'undefined' && Array.isArray(pmStatusDataStore)) ? pmStatusDataStore.filter(r => r.status === 'HOLD').length : 0;
-    const nrCount = (typeof pmStatusDataStore !== 'undefined' && Array.isArray(pmStatusDataStore)) ? pmStatusDataStore.filter(r => r.status === 'NR').length : 0;
-    const projectUpdateCount = (typeof pmStatusDataStore !== 'undefined' && Array.isArray(pmStatusDataStore))
-      ? pmStatusDataStore.filter(r => r.status === 'Project Update' || r.status === 'WIP' || !['YTS', 'HOLD', 'NR'].includes(r.status)).length
+    const activeProjectsCount = (typeof pmStatusDataStore !== 'undefined' && Array.isArray(pmStatusDataStore))
+      ? pmStatusDataStore.filter(r => ['YTS', 'WIP', 'HOLD', 'NR'].includes(String(r.status || '').trim().toUpperCase())).length
       : 0;
 
     const pmTabs = [
       { id: 'btnTogglePmNewProject', view: 'new_project', label: `New project (${newProjectCount})` },
-      { id: 'btnTogglePmYts', view: 'yts', label: `YTS (${ytsCount})` },
-      { id: 'btnTogglePmWip', view: 'wip', label: `WIP (${wipCount})` },
-      { id: 'btnTogglePmHold', view: 'hold', label: `HOLD (${holdCount})` },
-      { id: 'btnTogglePmNr', view: 'nr', label: `NR (${nrCount})` }
+      { id: 'btnTogglePmActiveProjects', view: 'active_projects', label: `Active Projects (${activeProjectsCount})` }
     ];
 
     pmTabs.push(
@@ -44330,7 +44843,7 @@ function renderWorklistTableHead() {
       tableEl.style.width = '100%';
       tableEl.style.tableLayout = '';
       if (containerEl) containerEl.style.overflowX = 'auto';
-    } else if (role === 'Project Manager' && ['yts', 'wip', 'hold', 'nr'].includes(currentWorklistView)) {
+    } else if (role === 'Project Manager' && ['active_projects', 'yts', 'wip', 'hold', 'nr'].includes(currentWorklistView)) {
       tableEl.style.minWidth = isPmColumnsExpanded ? '2300px' : '1600px';
       tableEl.style.width = '100%';
       tableEl.style.tableLayout = '';
@@ -45221,15 +45734,18 @@ function renderWorklistTableHead() {
       `;
       rebindFilterButtons();
       return;
-    } else if (['yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView)) {
+    } else if (['active_projects', 'yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView)) {
+      const isActiveProjectsView = (currentWorklistView === 'active_projects');
       thead.innerHTML = `
         <tr class="master-view-header">
+          ${isActiveProjectsView ? '' : `
           <!-- 1. Select: 60px, center, no filter -->
           <th class="th-select" style="width: 60px; min-width: 60px; max-width: 60px; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px; cursor: pointer;" onclick="togglePmSelectAllRows()" title="Select / Deselect All">
             <div class="th-content-wrap" style="justify-content: center; text-align: center;">
               <span>Select</span>
             </div>
           </th>
+          `}
           <!-- 2. Site Name: 25ch, center header, filterable -->
           <th style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
@@ -45444,18 +45960,11 @@ function renderWorklistTableHead() {
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['status'] ? 'has-active-filter' : ''}" data-filter-col="status" title="Filter Status">&#9660;</button>
             </div>
           </th>
-          <!-- 9. Dispatched Location: 22ch, left content, center header, filterable -->
+          <!-- 9. Responsible: 22ch, left content, center header, filterable -->
           <th style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
-              <span>Dispatched Location</span>
-              <button type="button" class="filter-funnel-btn ${activeColumnFilters['receivedLocation'] ? 'has-active-filter' : ''}" data-filter-col="receivedLocation" title="Filter Dispatched Location">&#9660;</button>
-            </div>
-          </th>
-          <!-- 10. Received By: 18ch, left content, center header, filterable -->
-          <th style="width: 18ch; min-width: 18ch; max-width: 18ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
-            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
-              <span>Received By</span>
-              <button type="button" class="filter-funnel-btn ${activeColumnFilters['receivedBy'] ? 'has-active-filter' : ''}" data-filter-col="receivedBy" title="Filter Received By">&#9660;</button>
+              <span>Responsible</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['receivedLocation'] ? 'has-active-filter' : ''}" data-filter-col="receivedLocation" title="Filter Responsible">&#9660;</button>
             </div>
           </th>
           <!-- 11. Ageing: 10ch, center, filterable -->
@@ -48673,9 +49182,12 @@ function applyFiltersAndRender() {
         `;
       }).join('');
       return;
-    } else if (['yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView)) {
+    } else if (['active_projects', 'yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView)) {
       const targetStatus = currentWorklistView.toUpperCase();
       currentDataset = (pmStatusDataStore || []).filter(r => {
+        if (currentWorklistView === 'active_projects') {
+          return ['YTS', 'WIP', 'HOLD', 'NR'].includes(String(r.status || '').trim().toUpperCase());
+        }
         if (currentWorklistView === 'project_update') {
           return r.status === 'Project Update' || r.status === 'WIP' || !['YTS', 'HOLD', 'NR'].includes(r.status);
         }
@@ -48692,9 +49204,10 @@ function applyFiltersAndRender() {
         return true;
       });
 
-      const colsCount = isPmColumnsExpanded ? 14 : 11;
+      const isActiveProjectsView = (currentWorklistView === 'active_projects');
+      const colsCount = isActiveProjectsView ? (isPmColumnsExpanded ? 13 : 10) : (isPmColumnsExpanded ? 14 : 11);
 
-      const isTargetView = ['yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView);
+      const isTargetView = ['active_projects', 'yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView);
 
       if (filteredDataset.length === 0) {
         tbody.innerHTML = `
@@ -48708,15 +49221,20 @@ function applyFiltersAndRender() {
       const rowsHtml = filteredDataset.map(row => {
         return `
           <tr class="${row.selected ? 'row-selected' : ''}" data-row-id="${row.id}" style="${row.selected ? 'background: rgba(0, 203, 160, 0.08);' : ''}">
+            ${isActiveProjectsView ? '' : `
             <!-- 1. Select: 60px & center (Green marker) -->
             <td class="td-select" onclick="togglePmStatusRowSelect('${row.id}')" style="width: 60px; min-width: 60px; max-width: 60px; text-align: center !important; vertical-align: middle; padding: 10px 6px; cursor: pointer;">
               <div class="circular-radio-btn" style="width: 18px; height: 18px; border-radius: 50%; border: 2px solid ${row.selected ? '#008744' : '#94a3b8'}; background: ${row.selected ? '#008744' : '#ffffff'}; margin: 0 auto; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.15s ease; pointer-events: none;" title="${row.selected ? 'Unselect' : 'Select'}">
                 ${row.selected ? '<div style="width: 6px; height: 6px; border-radius: 50%; background: #ffffff;"></div>' : ''}
               </div>
             </td>
-            <!-- 2. Site Name: 25ch & left (Clickable to open PM Project Landing Page) -->
+            `}
+            <!-- 2. Site Name: 25ch & left (Plain text on Active Projects; clickable link on YTS/WIP/HOLD/NR) -->
             <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; padding: 10px 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${(row.siteName || '').replace(/"/g, '&quot;')}">
-              <a href="#" class="site-name-modal-trigger clickable-project-link" onclick="openPmSiteProjectLandingPage('${row.id}'); return false;" style="color: #0454e4; text-decoration: none !important; font-weight: 500; cursor: pointer;">${row.siteName || ''}</a>
+              ${isActiveProjectsView
+                ? `${row.siteName || ''}`
+                : `<a href="#" class="site-name-modal-trigger clickable-project-link" onclick="openPmSiteProjectLandingPage('${row.id}'); return false;" style="color: #0454e4; text-decoration: none !important; font-weight: 500; cursor: pointer;">${row.siteName || ''}</a>`
+              }
             </td>
             <!-- 3. Status: 10ch & center -->
             <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 14px; white-space: nowrap; color: #1e293b; font-weight: 500;">
@@ -48939,13 +49457,9 @@ function applyFiltersAndRender() {
               const rawLoc = String(row.receivedLocation || row.received_location || '').trim();
               const dispLoc = rawLoc.toLowerCase() === 'site' ? (row.siteName || 'Site') : (rawLoc.toLowerCase() === 'warehouse' ? 'Warehouse' : rawLoc);
               return `
-            <!-- 9. Dispatched Location: 22ch & left -->
+            <!-- 9. Responsible: 22ch & left -->
             <td style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${dispLoc.replace(/"/g, '&quot;')}">
               ${dispLoc}
-            </td>
-            <!-- 10. Received By: 18ch & left -->
-            <td style="width: 18ch; min-width: 18ch; max-width: 18ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.receivedBy || row.received_by || '').replace(/"/g, '&quot;')}">
-              ${row.receivedBy || row.received_by || ''}
             </td>
             `;
             })() : ''}
@@ -51316,11 +51830,13 @@ function applyFiltersAndRender() {
           <td style="width: 30ch; min-width: 30ch; max-width: 30ch; text-align: left !important; padding: 10px 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${safeCat}">
             <a href="#" class="req-link td-link-blue" onclick="openPmInfraViewEditModal('${safeId}'); return false;" style="color: #0454e4; text-decoration: underline; text-underline-offset: 3px; font-weight: 600; cursor: pointer;">${safeCat}</a>
           </td>
-          <td style="width: 35ch; min-width: 35ch; max-width: 35ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">${safeDesc}</td>
+          <td style="width: 35ch; min-width: 35ch; max-width: 35ch; text-align: left !important; padding: 8px 14px; font-weight: 500; color: #1e293b; white-space: normal !important; word-break: break-word; overflow-wrap: anywhere; overflow: hidden; vertical-align: middle;" title="${safeDesc.replace(/"/g, '&quot;')}">
+            <div style="display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; max-height: 2.7em; white-space: normal; word-break: break-word;">${safeDesc}</div>
+          </td>
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.boqNo || ''}</td>
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.boqDate || ''}</td>
           <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; padding: 10px 14px;">${row.qy || ''}</td>
-          <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; padding: 10px 14px;">${statusHtml}</td>
+          <td style="width: 24ch; min-width: 24ch; max-width: 24ch; text-align: center !important; padding: 10px 14px; white-space: nowrap;">${statusHtml}</td>
         </tr>
       `; }).join('');
     } else if (currentProjectsView === 'project_material') {
@@ -51329,11 +51845,12 @@ function applyFiltersAndRender() {
         return (!isNaN(num) && Math.abs(num) < 0.0001) ? '#16a34a' : '#ef4444';
       };
       tbody.innerHTML = filteredDataset.map(row => {
-        const matTitle = row.materialName || row.boqName || row.materials_name || '';
+        const matTitle = String(row.materialName || row.boqName || row.materials_name || '').trim();
+        const safeMatTitleAttr = matTitle.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         return `
         <tr class="projects-data-row" data-row-id="${row.id}">
           <td style="width: 40ch; min-width: 40ch; max-width: 40ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">
-            <a href="#" class="req-link td-link-blue clickable-boq-item-link" onclick="openProjectBoqSubTable('${matTitle.replace(/'/g, "\\\'")}'); return false;" style="color: #0454e4; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; font-weight: 600;">${matTitle}</a>
+            <a href="#" class="req-link td-link-blue clickable-boq-item-link" data-boq-name="${safeMatTitleAttr}" onclick="openProjectBoqSubTable(this.dataset.boqName); return false;" style="color: #0454e4; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; font-weight: 600;">${safeMatTitleAttr}</a>
           </td>
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.uom || ''}</td>
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: ${getMatQtyColor(row.mir)} !important; font-weight: 600;">${row.mir || '0.00'}</td>
@@ -59298,6 +59815,7 @@ window.openWorklistProjectPayment = async function(reqCode, rowId) {
   let payRecord = (typeof paymentData !== 'undefined' && Array.isArray(paymentData))
     ? paymentData.find(p => p.submitBy === reqCode || p.id === rowId)
     : null;
+  window._activeWorklistProjectPaymentRecord = payRecord || null;
 
   if (!payRecord || !payRecord.items || payRecord.items.length === 0) {
     if (window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.getProjectExpenses === 'function') {
@@ -59312,10 +59830,11 @@ window.openWorklistProjectPayment = async function(reqCode, rowId) {
           });
           const matched = roleData.filter(exp => (exp.requestNumber === reqCode || String(exp.expenseId) === String(rowId) || String(exp.id) === String(rowId)));
           if (matched.length > 0) {
-            payRecord = { items: matched };
+            payRecord = { ...matched[0], items: matched };
           } else {
-            payRecord = { items: roleData };
+            payRecord = { ...(roleData[0] || {}), items: roleData };
           }
+          window._activeWorklistProjectPaymentRecord = payRecord;
         }
       } catch (e) {
         console.error('Error fetching project expenses:', e);
@@ -60161,11 +60680,58 @@ window.openProjectPaymentBankModal = function() {
   const overlay = document.getElementById('sideFormOverlay');
   if (!overlay) return;
 
-  // Hide other sub-panels
-  const allCards = overlay.querySelectorAll('.side-form-card');
-  allCards.forEach(c => c.style.display = 'none');
+  // Populate Bank Details fields from the Transfer To details of the active payment row(s)
+  const rec = window._activeWorklistProjectPaymentRecord
+    || ((typeof paymentData !== 'undefined' && Array.isArray(paymentData))
+      ? paymentData.find(p => p.submitBy === selectedProjectPaymentReq)
+      : null);
+  const firstItem = (rec && Array.isArray(rec.items) && rec.items[0]) ? rec.items[0] : (rec || {});
+  const pick = (...vals) => {
+    for (const v of vals) {
+      if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
+    }
+    return '';
+  };
+
+  const transferTo = pick(rec && rec.transferTo, firstItem.transferTo);
+  const accName = pick(
+    rec && rec.accountName, firstItem.accountName,
+    rec && rec.serviceVendorName, firstItem.serviceVendorName,
+    rec && rec.supplyVendorName, firstItem.supplyVendorName,
+    transferTo
+  );
+  const accNumber = pick(rec && rec.accountNumber, firstItem.accountNumber);
+  const bankName = pick(rec && rec.bankName, firstItem.bankName);
+  const ifscCode = pick(rec && rec.ifscCode, firstItem.ifscCode);
+  const whatsappNo = pick(rec && rec.whatsappNumber, firstItem.whatsappNumber);
+  const gstNumber = pick(rec && rec.gstNumber, firstItem.gstNumber);
+  const legalName = pick(rec && rec.legalName, firstItem.legalName);
+
+  const dynamicFields = [
+    { id: 'transferTo', label: 'Transfer To', value: transferTo },
+    { id: 'accountName', label: 'Account Name', value: accName },
+    { id: 'accountNumber', label: 'Account Number', value: accNumber },
+    { id: 'bankName', label: 'Bank Name', value: bankName },
+    { id: 'ifscCode', label: 'IFSC Code', value: ifscCode },
+    { id: 'whatsappNumber', label: 'WhatsApp Number', value: whatsappNo }
+  ];
+  if (gstNumber || legalName) {
+    dynamicFields.push({ id: 'gstNumber', label: 'GST Number', value: gstNumber });
+    dynamicFields.push({ id: 'legalName', label: 'Legal Name', value: legalName });
+  }
+  projectPaymentBankFields = dynamicFields;
 
   const bankModal = document.getElementById('projectPaymentBankModal');
+  if (bankModal && bankModal.parentElement !== overlay) {
+    overlay.appendChild(bankModal);
+  }
+
+  // Hide other sub-panels
+  const allCards = overlay.querySelectorAll('.side-form-card, .side-contact-popup');
+  allCards.forEach(c => {
+    if (c.id !== 'projectPaymentBankModal') c.style.display = 'none';
+  });
+
   if (bankModal) {
     bankModal.style.display = 'block';
   }
@@ -67331,7 +67897,7 @@ function getCanonicalBulkUploadTabKey(pageName) {
   if (p === 'invoice' || p === 'worklist_invoice') return 'worklist_invoice';
   if (p.includes('receivable')) return 'worklist_receivable';
   if (p === 'po to be open' || p === 'po_to_be_open' || p === 'worklist_po_to_be_open') return 'worklist_po_to_be_open';
-  if (['yts', 'wip', 'hold', 'nr', 'stn', 'srn', 'jms', 'transport'].includes(p)) return `tab_${p}`;
+  if (['active_projects', 'yts', 'wip', 'hold', 'nr', 'stn', 'srn', 'jms', 'transport'].includes(p)) return `tab_${p}`;
   return p.replace(/\s+/g, '_');
 }
 
@@ -67659,6 +68225,8 @@ window.openAddBulkUploadModal = function() {
 
   if (pageNorm === 'receivable' || (isWorklistOrAccounts && activeView === 'receivable')) {
     displayName = 'Receivable';
+  } else if (pageNorm === 'active projects' || pageNorm === 'active_projects' || (isWorklistOrAccounts && activeView === 'active_projects')) {
+    displayName = 'Active Projects';
   } else if (['yts', 'wip', 'hold', 'nr'].includes(pageNorm) || (isWorklistOrAccounts && ['yts', 'wip', 'hold', 'nr'].includes(activeView))) {
     displayName = (['yts', 'wip', 'hold', 'nr'].includes(pageNorm) ? pageNorm : activeView).toUpperCase();
   } else if (pageNorm === 'po amend' || pageNorm === 'po amendment' || (isWorklistOrAccounts && (activeView === 'po_amend' || activeView === 'po_amend_detail'))) {
@@ -67684,7 +68252,7 @@ window.openAddBulkUploadModal = function() {
       if (selUploadType) {
         selUploadType.innerHTML = '';
       }
-    } else if (['YTS', 'WIP', 'HOLD', 'NR'].includes(displayName)) {
+    } else if (['Active Projects', 'YTS', 'WIP', 'HOLD', 'NR'].includes(displayName)) {
       siteTypeRow.style.display = 'block';
       if (selUploadType) {
         selUploadType.innerHTML = `

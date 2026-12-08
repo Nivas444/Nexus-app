@@ -5531,52 +5531,52 @@
 
         <!-- Project Manager: Material Details Modal Tab (Opened when clicking Site Name in Material Worklist) -->
         <div class="side-form-card project-info-modal-card" id="pmMaterialsDetailModal"
-          style="display: none; width: 1260px !important; max-width: 96vw;">
-          <!-- Header Ribbon: Slanted Green Title Badge (Project Info, PO No, Site Info), Summation Icon + Value, Tick & Close Button -->
-          <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
-            <div style="display: flex; align-items: center; gap: 16px; height: 100%;">
+          style="display: none; width: 880px !important; max-width: 96vw;">
+          <!-- Header Ribbon: Slanted Green Title Badge (Project Info, PO No, Site Info) & Close Button -->
+          <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; min-height: 52px; margin-bottom: 12px;">
+            <div style="display: flex; align-items: center; gap: 10px; height: 100%; max-width: 90%; overflow: hidden;">
               <div class="side-form-title-badge" id="lblPmMatHeaderSlantedBadge"
-                style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 0.88rem; padding: 0 42px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 28px) 100%, 0 100%); height: 52px; display: flex; align-items: center; gap: 20px; margin: 0; white-space: nowrap; flex-shrink: 0;">
+                style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 0.85rem; padding: 6px 40px 6px 18px; clip-path: polygon(0 0, 100% 0, calc(100% - 26px) 100%, 0 100%); min-height: 52px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: 0; flex-shrink: 1;">
                 <!-- 1. Project ID / Project Type / Sub-Project Type + Copy Button -->
-                <div style="display: inline-flex; align-items: center; gap: 6px;">
+                <div style="display: inline-flex; align-items: center; gap: 4px;">
                   <span id="lblPmMatHeaderProjectInfo" style="font-weight: 700; color: #ffffff;">Project ID / Project Type / Sub-Project Type</span>
                   <button type="button" class="btn-pm-copy" id="btnPmMatCopyProjectInfo" onclick="copyPmMatHeaderValue('projectInfo', 'Project Info')" title="Copy Project Info" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center; opacity: 0.95;">
-                    <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 16px; height: 16px; display: block;">
+                    <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 14px; height: 14px; display: block;">
                   </button>
                 </div>
                 <!-- 2. PO No (0-Opex) + Copy Button -->
-                <div style="display: inline-flex; align-items: center; gap: 6px;">
+                <div style="display: inline-flex; align-items: center; gap: 4px;">
                   <span id="lblPmMatHeaderPoInfo" onclick="openPoCapexModal(this.textContent)" style="cursor: pointer; text-decoration: none !important; font-weight: 700; color: #ffffff;" title="Open Capex PO Details">PO No (0-Opex)</span>
                   <button type="button" class="btn-pm-copy" id="btnPmMatCopyPoInfo" onclick="copyPmMatHeaderValue('poNo', 'PO No')" title="Copy PO No" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center; opacity: 0.95;">
-                    <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 16px; height: 16px; display: block;">
+                    <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 14px; height: 14px; display: block;">
                   </button>
                 </div>
                 <!-- 3. Site ID / Site Name + Copy Button -->
-                <div style="display: inline-flex; align-items: center; gap: 6px;">
+                <div style="display: inline-flex; align-items: center; gap: 4px;">
                   <span id="lblPmMatHeaderSiteInfo" onclick="openSiteInfoModal(this.textContent)" style="cursor: pointer; text-decoration: none !important; font-weight: 700; color: #ffffff;" title="Open Site Details">Site ID / Site Name</span>
                   <button type="button" class="btn-pm-copy" id="btnPmMatCopySiteInfo" onclick="copyPmMatHeaderValue('siteInfo', 'Site Info')" title="Copy Site Info" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center; opacity: 0.95;">
-                    <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 16px; height: 16px; display: block;">
+                    <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 14px; height: 14px; display: block;">
                   </button>
                 </div>
               </div>
             </div>
 
             <!-- Top Right Icons: Close Button -->
-            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 14px; padding-right: 20px; flex-shrink: 0;">
+            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 14px; padding-right: 16px; flex-shrink: 0;">
               <button type="button" class="side-form-close-btn" id="btnClosePmMaterialsDetailModal" onclick="closePmMaterialsDetailModal()"
                 aria-label="Close" style="color: #ef4444; font-size: 34px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0; display: flex; align-items: center; justify-content: center;">&times;</button>
             </div>
           </div>
 
-          <div style="height: 14px;"></div>
+          <div style="height: 10px;"></div>
 
-          <!-- Table Container with Item Name Column -->
-          <div class="contact-table-wrap" style="padding: 0 28px 24px; overflow-x: hidden;">
+          <!-- Table Container with Extended Item Name Column (no horizontal scroll) -->
+          <div class="contact-table-wrap" style="padding: 0 24px 24px; overflow-x: hidden;">
             <table class="projects-custom-table" id="tblPmMaterialDetails" style="width: 100%; border-collapse: collapse;">
               <thead>
                 <tr style="background-color: #8c9399;">
-                  <!-- Item Name: Centered Header, Filterable -->
-                  <th style="text-align: center !important; vertical-align: middle; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">
+                  <!-- Item Name: Full Width Centered Header, Filterable -->
+                  <th style="width: 100%; min-width: 50ch; text-align: center !important; vertical-align: middle; padding: 10px 12px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">
                     <div style="display: flex; align-items: center; justify-content: center; gap: 4px;">
                       <span>Item Name</span>
                       <button type="button" class="filter-funnel-btn" id="btnFilterPmMatName" onclick="openPmMaterialDetailFilter('materialName', event)" title="Filter Item Name">&#9660;</button>
@@ -5593,15 +5593,15 @@
 
         <!-- PM Material Item Name Details Modal (opened when clicking an Item Name in PM Materials subtab) -->
         <div class="side-form-card project-info-modal-card" id="pmMaterialItemDetailModal"
-          style="display: none; width: 880px; max-width: 94vw;">
+          style="display: none; width: 920px !important; max-width: 96vw;">
           <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
             <div class="side-form-title-badge" id="lblPmMatItemDetailTitle"
-              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap; max-width: 78%; overflow: hidden; text-overflow: ellipsis;">
+              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.0rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap; max-width: 78%; overflow: hidden; text-overflow: ellipsis;">
               Item Details
             </div>
             <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 14px; padding-right: 12px; flex-shrink: 0;">
               <button type="button" class="side-top-icon-btn" id="btnPmMatItemDetailTick" onclick="confirmPmMaterialItemSelection()"
-                title="Send Selected Rows to Warehouse" aria-label="Send to Warehouse"
+                title="Highlight / Approve Selected Rows" aria-label="Approve"
                 style="display: none; background: transparent; border: none; padding: 0; cursor: pointer; align-items: center; justify-content: center;">
                 <img src="icons/Approve.svg" alt="Approve" width="28" height="28" style="display: block;">
               </button>
@@ -5609,24 +5609,31 @@
                 aria-label="Close" style="color: #ef4444; font-size: 34px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0; display: flex; align-items: center; justify-content: center;">&times;</button>
             </div>
           </div>
-          <div class="contact-table-wrap" style="padding: 0 24px 24px; overflow-x: auto;">
-            <table class="projects-custom-table" id="tblPmMatItemDetails" style="width: 100%; border-collapse: collapse;">
+          <div class="contact-table-wrap" style="padding: 0 22px 22px; overflow-x: hidden;">
+            <table class="projects-custom-table" id="tblPmMatItemDetails" style="width: 100%; border-collapse: collapse; table-layout: fixed;">
               <thead>
                 <tr style="background-color: #8c9399;">
-                  <th style="text-align: center !important; vertical-align: middle; width: 8ch; min-width: 8ch; max-width: 8ch; padding: 10px 6px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Select</th>
-                  <th style="text-align: center !important; vertical-align: middle; padding: 10px 10px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Material Description</th>
-                  <th style="text-align: center !important; vertical-align: middle; width: 12ch; min-width: 12ch; max-width: 12ch; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">UoM</th>
-                  <th style="text-align: center !important; vertical-align: middle; width: 12ch; min-width: 12ch; max-width: 12ch; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Qty</th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 10%; padding: 10px 6px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Select</th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 62%; padding: 10px 10px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Material Description</th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 14%; padding: 10px 6px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">UoM</th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 14%; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Qty</th>
                 </tr>
               </thead>
               <tbody id="tblPmMatItemDetailsBody"></tbody>
             </table>
+            <!-- Submit icon appears centered below the last row when all rows are highlighted -->
+            <div id="pmMatItemSubmitContainer" style="display: none; justify-content: center; align-items: center; margin-top: 16px; margin-bottom: 2px;">
+              <button type="button" class="toolbar-icon-btn" id="btnPmMatItemSubmitToWh" onclick="submitPmMaterialItemToWarehouse()"
+                title="Submit to Warehouse" aria-label="Submit" style="background: transparent; border: none; padding: 4px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;">
+                <img src="icons/Submit.svg" alt="Submit" width="36" height="36" style="display: block;">
+              </button>
+            </div>
           </div>
         </div>
 
         <!-- Project Expense Item Details Modal (opened by clicking Request By in Projects -> Expenses) -->
         <div class="side-form-card project-info-modal-card" id="projectExpenseRequestByModal"
-          style="display: none; width: 860px; max-width: 94vw;">
+          style="display: none; width: 680px !important; max-width: 94vw; margin: auto;">
           <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
             <div class="side-form-title-badge" id="lblProjectExpenseRequestByTitle"
               style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap;">
@@ -5637,14 +5644,14 @@
                 aria-label="Close" style="color: #ef4444; font-size: 34px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0; display: flex; align-items: center; justify-content: center;">&times;</button>
             </div>
           </div>
-          <div class="contact-table-wrap" style="padding: 0 24px 24px; overflow-x: auto;">
-            <table class="projects-custom-table" id="tblProjectExpenseRequestBy" style="width: 100%; border-collapse: collapse;">
+          <div class="contact-table-wrap" style="padding: 0 22px 22px; overflow-x: hidden;">
+            <table class="projects-custom-table" id="tblProjectExpenseRequestBy" style="width: 100%; border-collapse: collapse; table-layout: fixed;">
               <thead>
                 <tr style="background-color: #8c9399;">
-                  <th style="text-align: center !important; vertical-align: middle; padding: 10px 10px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Expense Description</th>
-                  <th style="text-align: center !important; vertical-align: middle; width: 12ch; min-width: 12ch; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">UoM</th>
-                  <th style="text-align: center !important; vertical-align: middle; width: 12ch; min-width: 12ch; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Qty</th>
-                  <th style="text-align: center !important; vertical-align: middle; width: 26ch; min-width: 20ch; padding: 10px 10px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Remarks</th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 24ch; min-width: 20ch; max-width: 26ch; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Expense Description</th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 10ch; min-width: 10ch; padding: 10px 6px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">UoM</th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 10ch; min-width: 10ch; padding: 10px 6px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Qty</th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 22ch; min-width: 18ch; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Remarks</th>
                 </tr>
               </thead>
               <tbody id="tblProjectExpenseRequestByBody"></tbody>
@@ -8320,7 +8327,7 @@
         </div>
 
         <!-- Project Payment Bank Details Tab Card (Matching Uploaded Mockup) -->
-        <div class="side-form-card" id="projectPaymentBankModal" style="display: none; width: 480px; max-width: 96vw;">
+        <div class="side-form-card" id="projectPaymentBankModal" style="display: none; width: 480px; max-width: 96vw; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); margin: 0; z-index: 1060;">
           <!-- Header Ribbon Badge: Bank Details + Top Right Icons: Close -->
           <div class="side-form-header">
             <div class="side-form-title-badge" id="lblProjectPaymentBankTitle">Bank Details</div>
@@ -11516,16 +11523,16 @@
         </div>
 
         <!-- Commercial Dashboard Modal (Donut / Pie Chart for Task & Amount) -->
-        <div class="side-form-card" id="commercialDashboardModal" style="display: none; width: 740px; max-width: 96vw; background: #ffffff; border-radius: 12px; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.1), 0 8px 10px -6px rgba(0,0,0,0.1); overflow: hidden; margin: auto; padding: 0 0 12px 0;">
+        <div class="side-form-card" id="commercialDashboardModal" style="display: none; width: 740px; max-width: 96vw; background: #ffffff; border-radius: 12px; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.1), 0 8px 10px -6px rgba(0,0,0,0.1); overflow: visible; margin: auto; padding: 0 0 12px 0;">
           <!-- Header Ribbon Badge: Respective Page Name + Copy Icon Next To Header Design + Close -->
           <div class="side-form-header"
             style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 8px;">
-            <div style="display: flex; align-items: center; gap: 12px; height: 100%;">
+            <div style="display: flex; align-items: center; gap: 12px; height: 100%; position: relative;">
               <div class="side-form-title-badge" id="lblCommercialDashboardTitle"
-                style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.15rem; width: 240px; min-width: 240px; box-sizing: border-box; padding: 0 48px 0 24px; clip-path: polygon(0 0, 100% 0, calc(100% - 36px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap;">
+                style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.15rem; min-width: 250px; box-sizing: border-box; padding: 0 48px 0 24px; clip-path: polygon(0 0, 100% 0, calc(100% - 36px) 100%, 0 100%); height: 52px; display: flex; align-items: center; gap: 8px; margin: 0; white-space: nowrap;">
                 Dashboard
               </div>
-              <button type="button" class="side-top-icon-btn" id="btnCopyCommercialDashboardChart" onclick="copyCommercialDashboardChart()" title="Copy Chart with Legend as PNG"
+              <button type="button" class="side-top-icon-btn" id="btnCopyCommercialDashboardChart" onclick="copyCommercialDashboardChart()" title="Copy Chart and Table as PNG"
                 style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; transition: transform 0.15s ease;">
                 <img src="icons/Copy (1).svg" alt="Copy Chart" width="22" height="22" style="width: 22px; height: 22px; display: block; object-fit: contain;">
               </button>
@@ -11537,10 +11544,13 @@
             </div>
           </div>
 
-          <!-- Body: Chart Container with Donut and Legend -->
-          <div class="side-form-body" id="commercialDashboardBody" style="padding: 10px 20px 20px 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative;">
-            <div id="commercialDashboardSvgWrap" style="width: 100%; display: flex; justify-content: center; align-items: center; min-height: 420px;">
+          <!-- Body: Chart Container with Donut and Legend + Optional Summary Table -->
+          <div class="side-form-body" id="commercialDashboardBody" style="padding: 10px 20px 20px 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; max-height: 82vh; overflow-y: auto;">
+            <div id="commercialDashboardSvgWrap" style="width: 100%; display: flex; justify-content: center; align-items: center; min-height: 360px;">
               <!-- Dynamic SVG Donut Chart rendered here -->
+            </div>
+            <div id="commercialDashboardTableWrap" style="width: 100%; margin-top: 14px; display: none;">
+              <!-- Dynamic Summary Table rendered here for Active Projects Dashboard -->
             </div>
           </div>
         </div>

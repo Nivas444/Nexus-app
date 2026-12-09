@@ -5336,7 +5336,8 @@ class CommercialProjectService:
                 "raw_jms": jms_val,
                 "raw_difference": diff_qty,
                 "raw_rate": rate_val,
-                "raw_amount": amt_val
+                "raw_amount": amt_val,
+                "minStatus": getattr(mat, "min_status", None) or ""
             })
 
         return results

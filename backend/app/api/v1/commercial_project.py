@@ -1013,6 +1013,9 @@ def export_pm_worklist_excel(
     import openpyxl
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
+    status_name = str((payload or {}).get("status_name") or "PM_Worklist").strip()
+    safe_status = re.sub(r"[^A-Za-z0-9_-]+", "_", status_name).strip("_") or "PM_Worklist"
+    exclude_cam = bool((payload or {}).get("exclude_cam")) or (safe_status.upper() == "ACTIVE_PROJECTS")
     headers = [
         "Site Name",
         "PO No",
@@ -1021,17 +1024,17 @@ def export_pm_worklist_excel(
         "Project Type",
         "STN",
         "SRN",
-        "CAM",
+    ]
+    if not exclude_cam:
+        headers.append("CAM")
+    headers.extend([
         "Materials",
         "Project Status",
         "Support Required",
         "Pending With",
         "Remarks",
         "Ageing",
-    ]
-
-    status_name = str((payload or {}).get("status_name") or "PM_Worklist").strip()
-    safe_status = re.sub(r"[^A-Za-z0-9_-]+", "_", status_name).strip("_") or "PM_Worklist"
+    ])
     rows = (payload or {}).get("rows")
     if not isinstance(rows, list):
         rows = []
@@ -1066,14 +1069,17 @@ def export_pm_worklist_excel(
             str(r.get("projectType") or r.get("project_type") or ""),
             str(r.get("stn") or ""),
             str(r.get("srn") or ""),
-            str(r.get("cam") or ""),
+        ]
+        if not exclude_cam:
+            row_vals.append(str(r.get("cam") or ""))
+        row_vals.extend([
             str(r.get("materials") or ""),
             str(r.get("projectStatus") or r.get("project_status") or r.get("status") or ""),
             str(r.get("supportRequired") or r.get("support_required") or ""),
             str(r.get("pendingWith") or r.get("pending_with") or ""),
             str(r.get("remarks") or ""),
             str(r.get("ageing") or ""),
-        ]
+        ])
         ws.append(row_vals)
         cur_row = ws.max_row
         for col_idx in range(1, len(headers) + 1):
@@ -1145,6 +1151,167 @@ def create_project_material(
     service = CommercialProjectService(db)
     res = service.save_project_material(payload)
     return {"success": True, "data": res}
+
+
+@router.post("/projects/materials/submit-to-min", summary="Submit approved PM materials to Warehouse MIN")
+def submit_pm_materials_to_min(
+    payload: dict,
+    db: Session = Depends(get_project_db),
+    _auth: AuthenticatedUser = Depends(get_current_user)
+):
+    """
+    Marks submitted project_materials rows with min_status='To Be Prepare' so they
+    move out of Project Login -> Materials and appear persistently in Warehouse Login -> MIN.
+    """
+    from sqlalchemy import or_
+    from app.models.commercial_project import ProjectMaterial
+
+    po_no = str((payload or {}).get("poNo") or (payload or {}).get("po_no") or "").strip()
+    site_id = str((payload or {}).get("siteId") or (payload or {}).get("site_id") or "").strip()
+    mat_ids_raw = (payload or {}).get("materialManagementIds") or []
+    target_status = str((payload or {}).get("status") or "To Be Prepare").strip() or "To Be Prepare"
+
+    mat_ids = []
+    for mid in mat_ids_raw:
+        try:
+            mat_ids.append(int(mid))
+        except (ValueError, TypeError):
+            pass
+
+    q = db.query(ProjectMaterial)
+    if mat_ids:
+        q = q.filter(ProjectMaterial.material_management_id.in_(mat_ids))
+    elif po_no and site_id:
+        q = q.filter(or_(ProjectMaterial.po_no == po_no, ProjectMaterial.site_id == site_id))
+    elif po_no:
+        q = q.filter(ProjectMaterial.po_no == po_no)
+    elif site_id:
+        q = q.filter(ProjectMaterial.site_id == site_id)
+    else:
+        raise HTTPException(status_code=400, detail="poNo, siteId, or materialManagementIds is required")
+
+    rows = q.all()
+    updated = 0
+    for r in rows:
+        r.min_status = target_status
+        if r.approved_qty is None or float(r.approved_qty or 0) == 0:
+            r.approved_qty = r.request_qty
+        updated += 1
+
+    db.commit()
+    return {"success": True, "updated": updated, "minStatus": target_status}
+
+
+@router.get("/warehouse/min", summary="List Warehouse MIN site records from project_materials")
+def list_warehouse_min_records(
+    db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
+):
+    """
+    Returns site-grouped MIN records whose project_materials rows were submitted to Warehouse
+    (min_status IS NOT NULL), along with their aggregated items and persisted status.
+    """
+    from app.models.commercial_project import ProjectMaterial
+
+    service = CommercialProjectService(db)
+    all_mats = service.get_project_materials(master_db=master_db)
+    submitted_mats = [m for m in all_mats if str(m.get("minStatus") or "").strip() != ""]
+
+    grouped = {}
+    for m in submitted_mats:
+        site_key = str(m.get("siteId") or m.get("poNo") or m.get("id") or "").strip()
+        if not site_key:
+            continue
+        min_id = f"wm-min-{''.join(c for c in site_key if c.isalnum() or c in '_-')}"
+        if site_key not in grouped:
+            grouped[site_key] = {
+                "id": min_id,
+                "selected": False,
+                "isHighlighted": False,
+                "siteId": m.get("siteId") or "",
+                "siteName": m.get("siteName") or m.get("siteId") or "",
+                "requestDate": m.get("requestDate") or "",
+                "requestBy": m.get("requestBy") or "Project Manager",
+                "projectId": m.get("projectId") or "",
+                "projectType": m.get("projectType") or "",
+                "subProjectType": m.get("subProjectType") or "",
+                "poNo": m.get("poNo") or "",
+                "status": str(m.get("minStatus") or "To Be Prepare").strip(),
+                "ageing": m.get("ageing") or "1 Day",
+                "isApprovedFromPm": True,
+                "transport": {},
+                "items": [],
+            }
+        # Prefer Ready to Dispatch if any row reached it
+        row_st = str(m.get("minStatus") or "").strip()
+        if row_st == "Ready to Dispatch":
+            grouped[site_key]["status"] = "Ready to Dispatch"
+
+        gbpa_list = m.get("gbpaMaterials") or []
+        qty_val = float(m.get("raw_mir") or 0)
+        rate_val = float(m.get("raw_rate") or 0)
+        if gbpa_list:
+            for g_idx, gm in enumerate(gbpa_list):
+                grouped[site_key]["items"].append({
+                    "id": f"{m.get('id')}-g{g_idx + 1}",
+                    "itemCode": m.get("itemCode") or gm.get("materialCode") or "",
+                    "materialDescription": gm.get("materialDescription") or m.get("materialsDescription") or m.get("materialName") or "",
+                    "uom": gm.get("uom") or m.get("uom") or "Nos",
+                    "stockQty": 0,
+                    "mirQty": round(qty_val, 2),
+                    "minQty": round(float(m.get("raw_min") or 0), 2),
+                    "rate": rate_val,
+                    "amount": round(float(m.get("raw_amount") or 0), 2),
+                    "selected": False,
+                    "isTicked": False,
+                })
+        else:
+            grouped[site_key]["items"].append({
+                "id": m.get("id"),
+                "itemCode": m.get("itemCode") or "",
+                "materialDescription": m.get("materialsDescription") or m.get("materialName") or "",
+                "uom": m.get("uom") or "Nos",
+                "stockQty": 0,
+                "mirQty": round(qty_val, 2),
+                "minQty": round(float(m.get("raw_min") or 0), 2),
+                "rate": rate_val,
+                "amount": round(float(m.get("raw_amount") or 0), 2),
+                "selected": False,
+                "isTicked": False,
+            })
+
+    return {"success": True, "data": list(grouped.values())}
+
+
+@router.post("/warehouse/min/status", summary="Update Warehouse MIN status in project_materials")
+def update_warehouse_min_status(
+    payload: dict,
+    db: Session = Depends(get_project_db),
+):
+    from sqlalchemy import or_
+    from app.models.commercial_project import ProjectMaterial
+
+    po_no = str((payload or {}).get("poNo") or (payload or {}).get("po_no") or "").strip()
+    site_id = str((payload or {}).get("siteId") or (payload or {}).get("site_id") or "").strip()
+    new_status = str((payload or {}).get("status") or "").strip()
+    if not new_status:
+        raise HTTPException(status_code=400, detail="status is required")
+
+    q = db.query(ProjectMaterial)
+    if po_no and site_id:
+        q = q.filter(or_(ProjectMaterial.po_no == po_no, ProjectMaterial.site_id == site_id))
+    elif po_no:
+        q = q.filter(ProjectMaterial.po_no == po_no)
+    elif site_id:
+        q = q.filter(ProjectMaterial.site_id == site_id)
+    else:
+        return {"success": False, "updated": 0}
+
+    rows = q.all()
+    for r in rows:
+        r.min_status = new_status
+    db.commit()
+    return {"success": True, "updated": len(rows), "status": new_status}
 
 
 # ==========================================================================
@@ -2768,6 +2935,8 @@ def list_stn_infra_items(
             "stnNo": r.document_number or "",
             "boqNo": r.boq_number or "",
             "boqDate": r.boq_date.strftime("%Y-%m-%d") if r.boq_date else "",
+            "poNo": r.po_no or "",
+            "siteId": r.site_id or "",
             "projectId": pinfo.get("project_code") or r.po_no or "",
             "siteName": pinfo.get("site_name") or r.site_id or "",
             "infraCategory": r.infra_category or "",
@@ -2867,6 +3036,8 @@ def list_srn_infra_items(
             "srnNo": r.document_number or "",
             "boqNo": r.boq_number or "",
             "boqDate": r.boq_date.strftime("%Y-%m-%d") if r.boq_date else "",
+            "poNo": r.po_no or "",
+            "siteId": r.site_id or "",
             "projectId": pinfo.get("project_code") or r.po_no or "",
             "siteName": pinfo.get("site_name") or r.site_id or "",
             "infraCategory": r.infra_category or "",
@@ -3039,6 +3210,98 @@ def update_srn_status(
             "responsible": record.responsible or resolved_resp,
             "receivedBy": record.received_by or "",
             "receivedLocation": record.received_location or "",
+        }
+    }
+
+
+@router.post("/infra-task", summary="Add STN/SRN row details to Project DB task table")
+def create_infra_task_record(
+    payload: dict,
+    db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
+):
+    """
+    Inserts STN or SRN row data (boq_no, project_id, infra_category, site_id, po_no,
+    status, responsible, qty, doc_type) into `nexus_project.task` in Project DB.
+    If `updateInfraStatus` is true (e.g. SRN Document Request Pending -> Document To Be Process),
+    also updates the corresponding `indus_project_infra` row's status and responsible.
+    """
+    from datetime import date as _date
+    from app.models.commercial_project import IndusProjectInfra, ProjectTask
+
+    row_id = payload.get("id")
+    doc_type = str(payload.get("docType") or payload.get("doc_type") or "STN").strip().upper()
+    new_status = str(payload.get("status") or "").strip()
+    update_infra = bool(payload.get("updateInfraStatus"))
+
+    infra_rec = None
+    if row_id is not None:
+        try:
+            infra_rec = db.query(IndusProjectInfra).filter(
+                IndusProjectInfra.infrastructure_management_id == int(row_id)
+            ).first()
+        except (ValueError, TypeError):
+            pass
+
+    boq_no = str(payload.get("boqNo") or payload.get("boq_no") or (infra_rec.boq_number if infra_rec else "") or "").strip()
+    po_no = str(payload.get("poNo") or payload.get("po_no") or (infra_rec.po_no if infra_rec else "") or "").strip()
+    site_id = str(payload.get("siteId") or payload.get("site_id") or (infra_rec.site_id if infra_rec else "") or "").strip()
+    project_id = str(payload.get("projectId") or payload.get("project_id") or po_no or "").strip()
+    infra_category = str(payload.get("infraCategory") or payload.get("infra_category") or (infra_rec.infra_category if infra_rec else "") or "").strip()
+
+    qty_raw = payload.get("qty")
+    qty_val = None
+    if qty_raw is not None and str(qty_raw).strip() != "":
+        try:
+            qty_val = float(str(qty_raw).replace(",", "").strip())
+        except Exception:
+            qty_val = None
+    if qty_val is None and infra_rec and infra_rec.qty is not None:
+        qty_val = float(infra_rec.qty)
+
+    final_status = new_status or (infra_rec.status if infra_rec else "") or ""
+    role_names = _build_stn_role_name_map(master_db)
+    resp_input = str(payload.get("responsible") or "").strip()
+    if doc_type == "SRN":
+        resolved_resp = _resolve_srn_responsible(final_status, role_names) or resp_input or (infra_rec.responsible if infra_rec else "") or ""
+    else:
+        resolved_resp = resp_input or _resolve_stn_responsible(final_status, role_names) or (infra_rec.responsible if infra_rec else "") or ""
+
+    if update_infra and infra_rec is not None and final_status:
+        infra_rec.status = final_status
+        if resolved_resp:
+            infra_rec.responsible = resolved_resp
+
+    task_rec = ProjectTask(
+        task_name=f"{doc_type} - {infra_category}" if infra_category else doc_type,
+        activity_date=_date.today(),
+        po_no=po_no or None,
+        site_id=site_id or None,
+        boq_no=boq_no or None,
+        project_id=project_id or None,
+        infra_category=infra_category or None,
+        status=final_status or None,
+        responsible=resolved_resp or None,
+        qty=qty_val,
+        doc_type=doc_type,
+    )
+    db.add(task_rec)
+    db.commit()
+    db.refresh(task_rec)
+
+    return {
+        "success": True,
+        "data": {
+            "taskId": task_rec.id,
+            "boqNo": task_rec.boq_no or "",
+            "projectId": task_rec.project_id or "",
+            "infraCategory": task_rec.infra_category or "",
+            "siteId": task_rec.site_id or "",
+            "poNo": task_rec.po_no or "",
+            "status": task_rec.status or "",
+            "responsible": task_rec.responsible or "",
+            "qty": float(task_rec.qty) if task_rec.qty is not None else None,
+            "docType": task_rec.doc_type or doc_type,
         }
     }
 

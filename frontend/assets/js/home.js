@@ -315,26 +315,33 @@ async function loadCommercialProjectsFromApi() {
       }
       if (role === 'Project Manager') {
         const pmTasks = ["Approval Pending", "Rejected"];
-        currentDataset = visibleData.map((item, idx) => {
-          const rawT = (item.task || '').toLowerCase();
-          let normTask = pmTasks[idx % pmTasks.length];
-          if (item._userModified && (item.task === 'Approval Pending' || item.task === 'Rejected')) {
-            normTask = item.task;
-          } else if (rawT.includes('reject')) {
-            normTask = 'Rejected';
-          } else if (rawT.includes('pending') || rawT.includes('approval')) {
-            normTask = 'Approval Pending';
-          }
-          return {
-            ...item,
-            task: normTask
-          };
-        });
+        currentDataset = visibleData
+          .filter(item => {
+            const rawT = (item.task || '').trim().toLowerCase();
+            // Once PM approves & submits, task becomes 'JMS To Be Process' and moves to Commercial JMS
+            return rawT !== 'jms to be process';
+          })
+          .map((item, idx) => {
+            const rawT = (item.task || '').toLowerCase();
+            let normTask = pmTasks[idx % pmTasks.length];
+            if (item._userModified && (item.task === 'Approval Pending' || item.task === 'Rejected')) {
+              normTask = item.task;
+            } else if (rawT.includes('reject')) {
+              normTask = 'Rejected';
+            } else if (rawT.includes('pending') || rawT.includes('approval')) {
+              normTask = 'Approval Pending';
+            }
+            return {
+              ...item,
+              task: normTask
+            };
+          });
       } else {
         currentDataset = visibleData.map(item => {
-          const rawT = (item.task || '').toLowerCase();
+          const rawT = (item.task || '').trim().toLowerCase();
           let normTask = 'JMS to be validate';
-          if (rawT.includes('reject')) normTask = 'Rejected';
+          if (rawT === 'jms to be process') normTask = 'JMS To Be Process';
+          else if (rawT.includes('reject')) normTask = 'Rejected';
           else if (rawT.includes('pending') || rawT.includes('approval')) normTask = 'Approval Pending';
           return {
             ...item,
@@ -4926,20 +4933,25 @@ window.submitJmsDetail = function() {
     String(r.id) === String(selectedJmsRowId) || (poNo && r.poNo === poNo)
   );
   if (parentRow) {
-    parentRow.task = (role === 'Project Manager') ? "Approved" : "Approval Pending";
+    parentRow.task = (role === 'Project Manager') ? "JMS To Be Process" : "Approval Pending";
     parentRow._userModified = true;
   }
   if (typeof localStorage !== 'undefined') {
     localStorage.setItem('commercialJmsData', JSON.stringify(commercialJmsData));
   }
   if (typeof showSvgSuccessPopup === 'function') {
-    showSvgSuccessPopup('JMS document uploaded and submitted successfully!', 'Task Completed');
+    showSvgSuccessPopup(
+      role === 'Project Manager'
+        ? 'JMS approved and moved to Commercial JMS (JMS To Be Process)!'
+        : 'JMS document uploaded and submitted successfully!',
+      'Task Completed'
+    );
   } else {
-    showToast('Task completed successfully!');
+    showToast(role === 'Project Manager' ? 'Moved to Commercial JMS (JMS To Be Process)' : 'Task completed successfully!');
   }
   setTimeout(() => {
     backToJmsList();
-  }, 1200);
+  }, 900);
 };
 
 window.exportJmsDetailToCsv = function() {
@@ -11421,7 +11433,9 @@ window.loadPmWorklistMaterialsFromApi = async function(forceReload = false) {
   window._fetchingPmWorklistMaterials = true;
   try {
     const res = await window.NexusApi.commercial.getProjectMaterials();
-    const rows = (res && Array.isArray(res.data)) ? res.data : (Array.isArray(res) ? res : []);
+    const allRows = (res && Array.isArray(res.data)) ? res.data : (Array.isArray(res) ? res : []);
+    // Exclude rows already submitted to Warehouse MIN (minStatus populated in DB) so they do not stay in PM Materials after re-login
+    const rows = allRows.filter(m => !String(m.minStatus || '').trim());
     const groupedMap = new Map();
     const nextDetailStore = {};
 
@@ -18697,14 +18711,22 @@ window.renderPmMaterialItemDetailTable = function() {
   }
 
   if (itemRows.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="4" style="text-align: center; padding: 28px; color: #64748b;">No details available for this item.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 28px; color: #64748b;">No details available for this item.</td></tr>`;
     return;
   }
 
   const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const fmtMoney = (n) => {
+    const num = parseFloat(String(n ?? '0').replace(/,/g, '').trim());
+    if (isNaN(num)) return '0.00';
+    return num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
   tbody.innerHTML = itemRows.map(item => {
-    const rawQty = parseFloat(item.qty);
+    const rawQty = parseFloat(String(item.qty ?? '0').replace(/,/g, '').trim());
+    const qtyNum = !isNaN(rawQty) ? rawQty : 0;
     const formattedQty = !isNaN(rawQty) ? rawQty.toFixed(2) : (item.qty || '0.00');
+    const rateNum = parseFloat(String(item.rate ?? '0').replace(/,/g, '').trim()) || 0;
+    const amtNum = qtyNum * rateNum;
     const isSelected = !!item.selected;
     const isHighlighted = !!item.highlighted;
     const desc = item.materialsDescription || item.materialName || '';
@@ -18713,12 +18735,14 @@ window.renderPmMaterialItemDetailTable = function() {
       : (isSelected ? 'background-color: rgba(0, 203, 160, 0.08) !important;' : 'background-color: #ffffff;');
     return `
       <tr class="${isSelected ? 'row-selected' : ''} ${isHighlighted ? 'row-highlighted' : ''}" style="border-bottom: 1px solid #e2e8f0; ${rowBg}">
-        <td class="td-select" style="width: 10%; text-align: center !important; vertical-align: middle; padding: 10px 6px;">
+        <td class="td-select" style="width: 8%; text-align: center !important; vertical-align: middle; padding: 10px 6px;">
           ${isHighlighted ? '' : `<div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="togglePmMaterialItemRowSelect('${String(item.id).replace(/'/g, "\\'")}')" aria-label="Select row" style="margin: 0 auto; cursor: pointer;"></div>`}
         </td>
-        <td style="width: 62%; text-align: left !important; vertical-align: middle; padding: 10px 10px; font-weight: 500; color: #1e293b; white-space: normal; word-break: break-word;" title="${esc(desc)}">${esc(desc)}</td>
-        <td style="width: 14%; text-align: center !important; vertical-align: middle; padding: 10px 6px; color: #334155;">${esc(item.uom || '')}</td>
-        <td style="width: 14%; text-align: right !important; vertical-align: middle; padding: 10px 8px; font-weight: 600; color: #0f172a;">${formattedQty}</td>
+        <td style="width: 42%; text-align: left !important; vertical-align: middle; padding: 10px 10px; font-weight: 500; color: #1e293b; white-space: normal; word-break: break-word;" title="${esc(desc)}">${esc(desc)}</td>
+        <td style="width: 10%; text-align: center !important; vertical-align: middle; padding: 10px 6px; color: #334155;">${esc(item.uom || '')}</td>
+        <td style="width: 12%; text-align: right !important; vertical-align: middle; padding: 10px 8px; font-weight: 600; color: #0f172a;">${formattedQty}</td>
+        <td style="width: 14%; text-align: right !important; vertical-align: middle; padding: 10px 8px; color: #1e293b;">${fmtMoney(rateNum)}</td>
+        <td style="width: 14%; text-align: right !important; vertical-align: middle; padding: 10px 8px; font-weight: 600; color: #0f172a;">${fmtMoney(amtNum)}</td>
       </tr>
     `;
   }).join('');
@@ -18744,29 +18768,47 @@ window.confirmPmMaterialItemSelection = function() {
     it.selected = false;
   });
 
-  renderPmMaterialItemDetailTable();
-  if (typeof renderPmMaterialDetailTable === 'function') {
-    renderPmMaterialDetailTable();
-  }
-  const allForItemHighlighted = (window.currentPmMaterialItems || [])
-    .filter(it => String(it.materialName || '').trim().toLowerCase() === targetName)
-    .every(it => !!it.highlighted);
+  // Automatically return to parent Item Name tab once row(s) are highlighted
+  closePmMaterialItemDetailModal();
   if (typeof showToast === 'function') {
-    showToast(allForItemHighlighted
-      ? 'All rows approved for this Item Name'
-      : `${selectedRows.length} row${selectedRows.length > 1 ? 's' : ''} highlighted`);
+    showToast(`${selectedRows.length} row${selectedRows.length > 1 ? 's' : ''} highlighted`);
   }
 };
 
-window.submitPmSiteMaterialsToWarehouse = function() {
+window.submitPmSiteMaterialsToWarehouse = async function() {
   const modalRow = window.activePmMaterialModalRow;
   const allItems = window.currentPmMaterialItems || [];
   const approvedRows = allItems.filter(it => !!it.highlighted);
   if (!modalRow || approvedRows.length === 0) return;
 
+  // Persist to PostgreSQL project_materials (min_status = 'To Be Prepare') so it moves to WH MIN and stays gone after re-login
+  try {
+    const matIds = Array.from(new Set(approvedRows.map(r => r.materialManagementId).filter(v => v !== undefined && v !== null)));
+    const token = (typeof getAuthToken === 'function' ? getAuthToken() : '') || localStorage.getItem('nexus_token') || sessionStorage.getItem('nexus_token') || '';
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    await fetch('/api/v1/commercial/projects/materials/submit-to-min', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        poNo: modalRow.poNo || '',
+        siteId: modalRow.siteId || '',
+        materialManagementIds: matIds,
+        status: 'To Be Prepare'
+      })
+    });
+  } catch (err) {
+    console.warn('Error persisting PM materials submission to WH MIN:', err);
+  }
+
   if (typeof window.syncPmApprovedMaterialsToMin === 'function') {
     window.syncPmApprovedMaterialsToMin(modalRow, approvedRows);
   }
+
+  // Update WH MIN status map for Active Projects Materials column immediately
+  window._whMinStatusBySite = window._whMinStatusBySite || {};
+  if (modalRow.siteName) window._whMinStatusBySite[String(modalRow.siteName).trim().toLowerCase()] = 'To Be Prepare';
+  if (modalRow.siteId) window._whMinStatusBySite[String(modalRow.siteId).trim().toLowerCase()] = 'To Be Prepare';
 
   // Remove submitted site from Materials worklist
   if (typeof pmMaterialsDetailStore !== 'undefined' && modalRow.id) {
@@ -18785,7 +18827,7 @@ window.submitPmSiteMaterialsToWarehouse = function() {
   if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
   if (typeof renderWorklistFooter === 'function') renderWorklistFooter();
   if (typeof showToast === 'function') {
-    showToast('All approved materials submitted to Warehouse (MIN)!');
+    showToast('All approved materials moved to Warehouse MIN (To Be Prepare)!');
   }
 };
 
@@ -18924,9 +18966,7 @@ window.syncPmApprovedMaterialsToMin = function(pmRow, approvedItems) {
   });
 
   const minItems = Array.from(aggregatedMap.values());
-
-  const isZeroStock = minItems.length === 0 || minItems.every(it => Number(it.stockQty || 0) === 0);
-  const initialStatus = isZeroStock ? 'Stock Not Available' : 'To Be Prepare';
+  const initialStatus = 'To Be Prepare';
 
   const newMinRow = {
     id: minId,
@@ -19002,7 +19042,45 @@ window.submitPmMaterialsCompletion = function() {
   }
 };
 
+window.loadWmMinFromApi = async function() {
+  try {
+    const res = await fetch('/api/v1/commercial/warehouse/min');
+    if (!res.ok) return;
+    const json = await res.json();
+    if (json && json.success && Array.isArray(json.data)) {
+      window._whMinStatusBySite = window._whMinStatusBySite || {};
+      if (!window.wmMinDataStore) window.wmMinDataStore = [];
+      json.data.forEach(dbRow => {
+        if (dbRow.siteName) window._whMinStatusBySite[String(dbRow.siteName).trim().toLowerCase()] = dbRow.status || 'To Be Prepare';
+        if (dbRow.siteId) window._whMinStatusBySite[String(dbRow.siteId).trim().toLowerCase()] = dbRow.status || 'To Be Prepare';
+        const existingIdx = wmMinDataStore.findIndex(r => r.id === dbRow.id || (dbRow.siteId && r.siteId && String(r.siteId).trim().toLowerCase() === String(dbRow.siteId).trim().toLowerCase()));
+        if (existingIdx >= 0) {
+          const prev = wmMinDataStore[existingIdx];
+          if (prev.status === 'Ready to Dispatch') {
+            dbRow.status = 'Ready to Dispatch';
+            dbRow.transport = prev.transport || {};
+          }
+          wmMinDataStore[existingIdx] = dbRow;
+        } else {
+          wmMinDataStore.unshift(dbRow);
+        }
+      });
+      try {
+        sessionStorage.setItem('nexus_wm_min_data', JSON.stringify(wmMinDataStore));
+      } catch (e) {}
+      if (typeof currentWorklistView !== 'undefined' && (currentWorklistView === 'min' || currentWorklistView === 'min_detail' || ['active_projects', 'yts', 'wip', 'hold', 'nr'].includes(currentWorklistView))) {
+        if (typeof renderWorklistTableBody === 'function') renderWorklistTableBody();
+      }
+    }
+  } catch (e) {
+    console.warn('Error loading WH MIN from API:', e);
+  }
+};
+
 window.loadInventoryStockFromApi = async function() {
+  if (typeof window.loadWmMinFromApi === 'function') {
+    await window.loadWmMinFromApi();
+  }
   try {
     const res = await fetch('/api/v1/purchase/inventory/stock-qty');
     const json = await res.json();
@@ -19017,7 +19095,7 @@ window.loadInventoryStockFromApi = async function() {
                 it.stockQty = window._inventoryStockMap[key];
               }
             });
-            if (row.status !== 'Ready to Dispatch') {
+            if (row.status !== 'Ready to Dispatch' && row.status !== 'To Be Prepare' && row.status !== 'To Be Dispatch') {
               const allZero = row.items.every(it => Number(it.stockQty || 0) === 0);
               row.status = allZero ? 'Stock Not Available' : 'To Be Prepare';
             }
@@ -28999,6 +29077,16 @@ let wmSupplyDataStore = [
 ];
 
 window.toggleWmRowSelected = function(rowId, isChecked) {
+  if (currentWorklistView === 'min') {
+    const targetMinRow = (currentDataset || []).find(r => r.id === rowId) || (typeof wmMinDataStore !== 'undefined' && wmMinDataStore.find(r => r.id === rowId));
+    const stLow = targetMinRow ? String(targetMinRow.status || '').trim().toLowerCase() : '';
+    if (stLow !== 'to be dispatch') {
+      if (targetMinRow) targetMinRow.selected = false;
+      renderWorklistTableBody();
+      renderWorklistToolbar();
+      return;
+    }
+  }
   if (['stn', 'srn', 'mtn'].includes(currentWorklistView)) {
     if (isChecked && currentDataset) {
       currentDataset.forEach(r => {
@@ -29167,11 +29255,14 @@ window.handleWmTransferDispatchTick = async function(rowId) {
 };
 
 window.handleWmMinVehicleTickClick = function(rowId) {
-  const row = (currentDataset && currentDataset.find(r => r.id === rowId)) ||
-              (typeof wmMinDataStore !== 'undefined' && wmMinDataStore.find(r => r.id === rowId));
-  if (row) {
-    activeWmMinRowId = row.id;
-    openWmMinTransportModal(row);
+  const selectedRows = (currentDataset || []).filter(r => r.selected && String(r.status || '').trim().toLowerCase() === 'to be dispatch');
+  const fallbackRow = (currentDataset && currentDataset.find(r => r.id === rowId)) ||
+                      (typeof wmMinDataStore !== 'undefined' && wmMinDataStore.find(r => r.id === rowId));
+  const targetRows = selectedRows.length > 0 ? selectedRows : (fallbackRow ? [fallbackRow] : []);
+  if (targetRows.length > 0) {
+    window._wmMinSelectedTransportRows = targetRows;
+    activeWmMinRowId = targetRows[0].id;
+    openWmMinTransportModal(targetRows[0]);
   }
 };
 
@@ -29953,7 +30044,43 @@ window.adjustNexusDcZoom = function(delta) {
   }
 };
 
+window.finishDcActionAndReturnToMin = function() {
+  // Close Delivery Challan preview modal + Transport Details modal + overlay and return to MIN page
+  if (typeof closeNexusDcPdfPreview === 'function') {
+    closeNexusDcPdfPreview();
+  }
+  const transModal = document.getElementById('wmGrnTransportModal');
+  if (transModal) {
+    transModal.style.display = 'none';
+    transModal.classList.remove('card-dimmed-blurred');
+  }
+  const overlay = document.getElementById('sideFormOverlay');
+  if (overlay) {
+    overlay.querySelectorAll('.side-form-card, .side-contact-popup').forEach(c => { c.style.display = 'none'; });
+    overlay.style.display = 'none';
+  }
+  window._wmMinSelectedTransportRows = null;
+  if (Array.isArray(currentDataset)) {
+    currentDataset.forEach(r => { r.selected = false; });
+  }
+  if (typeof wmMinDataStore !== 'undefined' && Array.isArray(wmMinDataStore)) {
+    wmMinDataStore.forEach(r => { r.selected = false; });
+  }
+  currentModule = 'worklist';
+  currentWorklistView = 'min';
+  updateURL();
+  renderApp();
+};
+
 window.printNexusDcPdf = function() {
+  const finishLater = () => {
+    setTimeout(() => {
+      if (typeof window.finishDcActionAndReturnToMin === 'function') {
+        window.finishDcActionAndReturnToMin();
+      }
+    }, 250);
+  };
+
   if (currentNexusDcPages && currentNexusDcPages.length > 0) {
     const printWindow = window.open('', '_blank', 'width=900,height=800');
     if (printWindow) {
@@ -29982,6 +30109,7 @@ window.printNexusDcPdf = function() {
         </html>
       `);
       printWindow.document.close();
+      finishLater();
       return;
     }
   }
@@ -29991,6 +30119,7 @@ window.printNexusDcPdf = function() {
     try {
       iframe.contentWindow.focus();
       iframe.contentWindow.print();
+      finishLater();
       return;
     } catch (e) {
       console.warn('Iframe print access restricted, opening print window:', e);
@@ -30005,6 +30134,7 @@ window.printNexusDcPdf = function() {
       };
     }
   }
+  finishLater();
 };
 
 window.downloadNexusDcPdf = function() {
@@ -30015,15 +30145,19 @@ window.downloadNexusDcPdf = function() {
     document.body.appendChild(a);
     a.click();
     setTimeout(() => a.remove(), 100);
-    return;
+  } else if (currentNexusDcDownloadUrl) {
+    const a = document.createElement('a');
+    a.href = currentNexusDcDownloadUrl;
+    a.download = `Delivery_Challan_${currentNexusDcDocNo}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => a.remove(), 100);
   }
-  if (!currentNexusDcDownloadUrl) return;
-  const a = document.createElement('a');
-  a.href = currentNexusDcDownloadUrl;
-  a.download = `Delivery_Challan_${currentNexusDcDocNo}.pdf`;
-  document.body.appendChild(a);
-  a.click();
-  setTimeout(() => a.remove(), 100);
+  setTimeout(() => {
+    if (typeof window.finishDcActionAndReturnToMin === 'function') {
+      window.finishDcActionAndReturnToMin();
+    }
+  }, 250);
 };
 
 window.handleWmMinTransportPrint = async function(e) {
@@ -30033,16 +30167,22 @@ window.handleWmMinTransportPrint = async function(e) {
   if (e && typeof e.stopPropagation === 'function') {
     e.stopPropagation();
   }
-  const row = (currentDataset && currentDataset.find(r => r.id === activeWmMinRowId)) ||
-              (wmMinDataStore && wmMinDataStore.find(r => r.id === activeWmMinRowId)) ||
-              (currentDataset && currentDataset.find(r => r.selected)) ||
-              (currentDataset && currentDataset.find(r => r.isHighlighted)) ||
-              (wmMinDataStore && wmMinDataStore[0]);
+  const primaryRow = (currentDataset && currentDataset.find(r => r.id === activeWmMinRowId)) ||
+                     (wmMinDataStore && wmMinDataStore.find(r => r.id === activeWmMinRowId)) ||
+                     (currentDataset && currentDataset.find(r => r.selected)) ||
+                     (currentDataset && currentDataset.find(r => r.isHighlighted)) ||
+                     (wmMinDataStore && wmMinDataStore[0]);
 
-  if (!row) {
+  const targetRows = (Array.isArray(window._wmMinSelectedTransportRows) && window._wmMinSelectedTransportRows.length > 0)
+    ? window._wmMinSelectedTransportRows
+    : (primaryRow ? [primaryRow] : []);
+
+  if (targetRows.length === 0) {
     if (typeof showToast === 'function') showToast('No MIN record selected to print.');
     return;
   }
+
+  const row = targetRows[0];
 
   // Check that Transport Details have been submitted
   const isSaved = Boolean(row.transport && (row.transport.isSaved || row.transport.submitted || row.status === 'Ready to Dispatch'));
@@ -30071,54 +30211,65 @@ window.handleWmMinTransportPrint = async function(e) {
   }
 
   if (typeof showToast === 'function') {
-    showToast('Generating Delivery Challan preview...');
+    showToast(targetRows.length > 1
+      ? `Generating merged Delivery Challan for ${targetRows.length} sites...`
+      : 'Generating Delivery Challan preview...');
   }
 
-  try {
-    const minPayload = {
-      id: row.id,
-      min_no: row.minNo || row.id,
-      po_no: row.poNo || '',
-      project_id: row.projectId || 'R/RL-8217348',
-      site_id: row.siteId || 'IIN-1127332',
-      site_name: row.siteName || 'Demo',
-      site_address: row.siteAddress || 'Thuraiyur-600032',
-      vendor_name: row.vendorName || row.supplierName || row.vendor || '',
-      vendor_gst: row.vendorGst || row.gstNo || row.gstNumber || '',
-      gst_type: row.gstType || '',
-      warehouse_manager_name: (function() {
-        try {
-          const u = (typeof window !== 'undefined' && window.sessionStorage) ? JSON.parse(window.sessionStorage.getItem('nexus_user') || '{}') : {};
-          if (u.name && u.name.toLowerCase() !== 'warehouse manager') return u.name;
-        } catch(e) {}
-        return (row.requestBy && row.requestBy.toLowerCase() !== 'warehouse manager') ? row.requestBy : 'Rajesh Sharma';
-      })(),
-      designation: 'Warehouse Manager',
-      document_date: row.documentDate || row.date || new Date().toISOString().split('T')[0],
-      transport: row.transport || {},
-      eway_bill: Boolean((row.transport && row.transport.ewayBill) || row.ewayBill),
-      items: (row.items && Array.isArray(row.items)) ? row.items.map(it => ({
-        item_description: it.materialDescription || it.itemName || it.item_description,
-        hsn_code: it.hsnCode || it.hsn_code || '85369090',
-        uom: it.uom || 'NOS',
-        qty: it.minQty || it.requestQty || it.qty || 1,
-        rate: it.rate || 0,
-        gst_rate: it.gstRate || 0,
-        amount: it.amount || ((it.minQty || it.requestQty || 1) * (it.rate || 0))
-      })) : []
-    };
+  const buildPayloadForRow = (r) => ({
+    id: r.id,
+    min_no: r.minNo || r.id,
+    po_no: r.poNo || '',
+    project_id: r.projectId || 'R/RL-8217348',
+    site_id: r.siteId || 'IIN-1127332',
+    site_name: r.siteName || 'Demo',
+    site_address: r.siteAddress || 'Thuraiyur-600032',
+    vendor_name: r.vendorName || r.supplierName || r.vendor || '',
+    vendor_gst: r.vendorGst || r.gstNo || r.gstNumber || '',
+    gst_type: r.gstType || '',
+    warehouse_manager_name: (function() {
+      try {
+        const u = (typeof window !== 'undefined' && window.sessionStorage) ? JSON.parse(window.sessionStorage.getItem('nexus_user') || '{}') : {};
+        if (u.name && u.name.toLowerCase() !== 'warehouse manager') return u.name;
+      } catch(err) {}
+      return (r.requestBy && r.requestBy.toLowerCase() !== 'warehouse manager') ? r.requestBy : 'Rajesh Sharma';
+    })(),
+    designation: 'Warehouse Manager',
+    document_date: r.documentDate || r.date || new Date().toISOString().split('T')[0],
+    transport: r.transport || row.transport || {},
+    eway_bill: Boolean((r.transport && r.transport.ewayBill) || r.ewayBill),
+    items: (r.items && Array.isArray(r.items)) ? r.items.map(it => ({
+      item_description: it.materialDescription || it.itemName || it.item_description,
+      hsn_code: it.hsnCode || it.hsn_code || '85369090',
+      uom: it.uom || 'NOS',
+      qty: it.minQty || it.requestQty || it.qty || 1,
+      rate: it.rate || 0,
+      gst_rate: it.gstRate || 0,
+      amount: it.amount || ((it.minQty || it.requestQty || 1) * (it.rate || 0))
+    })) : []
+  });
 
+  try {
     const token = (typeof window !== 'undefined' && window.localStorage)
       ? (window.localStorage.getItem('nexus_token') || (window.sessionStorage && window.sessionStorage.getItem('nexus_token')) || window.localStorage.getItem('nxtkn_commercial') || '')
       : '';
     const headers = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
-    const res = await fetch(`${apiBase}/purchase/min/${encodeURIComponent(row.id)}/generate-delivery-challan-pdf?regenerate=true`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(minPayload)
-    });
+    let res;
+    if (targetRows.length > 1) {
+      res = await fetch(`${apiBase}/purchase/min/generate-merged-delivery-challan-pdf`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ records: targetRows.map(buildPayloadForRow) })
+      });
+    } else {
+      res = await fetch(`${apiBase}/purchase/min/${encodeURIComponent(row.id)}/generate-delivery-challan-pdf?regenerate=true`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(buildPayloadForRow(row))
+      });
+    }
 
     const resData = await res.json();
     if (!res.ok) {
@@ -30132,8 +30283,9 @@ window.handleWmMinTransportPrint = async function(e) {
     }
 
     const docNo = resData.document_no || row.minNo || row.id;
-    const fullDownloadUrl = `${apiBase}/purchase/min/${encodeURIComponent(row.id)}/delivery-challan-pdf?doc_no=${encodeURIComponent(docNo)}&download=1`;
-    const fullPreviewUrl = `${apiBase}/purchase/min/${encodeURIComponent(row.id)}/delivery-challan-pdf?doc_no=${encodeURIComponent(docNo)}&t=${Date.now()}`;
+    const pdfKeyId = resData.min_id || row.id;
+    const fullDownloadUrl = `${apiBase}/purchase/min/${encodeURIComponent(pdfKeyId)}/delivery-challan-pdf?doc_no=${encodeURIComponent(docNo)}&download=1`;
+    const fullPreviewUrl = `${apiBase}/purchase/min/${encodeURIComponent(pdfKeyId)}/delivery-challan-pdf?doc_no=${encodeURIComponent(docNo)}&t=${Date.now()}`;
 
     // Cache generated document info
     row.dcPdfUrl = fullPreviewUrl;
@@ -30403,19 +30555,34 @@ window.saveWmTransportDetails = function() {
       row.transport.submitted = true;
 
       // Status becomes 'Ready to Dispatch' upon filling transport details tab and submitting
-      row.status = 'Ready to Dispatch';
-      row.selected = false;
-      row.isHighlighted = true;
-
-      // Sync across stores
-      const storeRow = wmMinDataStore.find(r => r.id === row.id);
-      if (storeRow) {
-        storeRow.status = 'Ready to Dispatch';
-        storeRow.selected = false;
-        storeRow.isHighlighted = true;
-        storeRow.transport = { ...row.transport };
-        storeRow.ewayBill = ewayVal;
-      }
+      const targetMinRows = (Array.isArray(window._wmMinSelectedTransportRows) && window._wmMinSelectedTransportRows.length > 0)
+        ? window._wmMinSelectedTransportRows
+        : [row];
+      window._whMinStatusBySite = window._whMinStatusBySite || {};
+      targetMinRows.forEach(tRow => {
+        tRow.transport = { ...row.transport };
+        tRow.ewayBill = Boolean((tRow.transport && tRow.transport.ewayBill) || tRow.ewayBill);
+        tRow.status = 'Ready to Dispatch';
+        tRow.selected = false;
+        tRow.isHighlighted = true;
+        if (tRow.siteName) window._whMinStatusBySite[String(tRow.siteName).trim().toLowerCase()] = 'Ready to Dispatch';
+        if (tRow.siteId) window._whMinStatusBySite[String(tRow.siteId).trim().toLowerCase()] = 'Ready to Dispatch';
+        const sRow = wmMinDataStore.find(r => r.id === tRow.id);
+        if (sRow) {
+          sRow.status = 'Ready to Dispatch';
+          sRow.selected = false;
+          sRow.isHighlighted = true;
+          sRow.transport = { ...tRow.transport };
+          sRow.ewayBill = tRow.ewayBill;
+        }
+        try {
+          fetch('/api/v1/commercial/warehouse/min/status', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ poNo: tRow.poNo || '', siteId: tRow.siteId || '', status: 'Ready to Dispatch' })
+          }).catch(() => {});
+        } catch (err) {}
+      });
       try {
         sessionStorage.setItem('nexus_wm_min_data', JSON.stringify(wmMinDataStore));
       } catch(e) {}
@@ -32264,6 +32431,7 @@ window.submitWmMinEwayModal = function() {
   const row = wmMinDataStore.find(r => r.id === activeWmMinRowId) || (currentDataset && currentDataset.find(r => r.id === activeWmMinRowId)) || wmMinDataStore[0];
   if (row) {
     row.isHighlighted = true;
+    row.status = 'To Be Dispatch';
     if (row.items && Array.isArray(row.items)) {
       row.items.forEach(it => {
         if (it.isTicked) {
@@ -32271,10 +32439,26 @@ window.submitWmMinEwayModal = function() {
         }
       });
     }
+    window._whMinStatusBySite = window._whMinStatusBySite || {};
+    if (row.siteName) window._whMinStatusBySite[String(row.siteName).trim().toLowerCase()] = 'To Be Dispatch';
+    if (row.siteId) window._whMinStatusBySite[String(row.siteId).trim().toLowerCase()] = 'To Be Dispatch';
+    try {
+      sessionStorage.setItem('nexus_wm_min_data', JSON.stringify(wmMinDataStore));
+    } catch (e) {}
+    try {
+      fetch('/api/v1/commercial/warehouse/min/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ poNo: row.poNo || '', siteId: row.siteId || '', status: 'To Be Dispatch' })
+      }).catch(() => {});
+    } catch (e) {}
   }
   if (currentDataset && Array.isArray(currentDataset)) {
     const cur = currentDataset.find(r => r.id === activeWmMinRowId);
-    if (cur) cur.isHighlighted = true;
+    if (cur) {
+      cur.isHighlighted = true;
+      cur.status = 'To Be Dispatch';
+    }
   }
 
   currentWorklistView = 'min';
@@ -39548,15 +39732,27 @@ window.toggleWorklistRowSelected = function(rowId, isChecked) {
   const isStn = currentWorklistView === 'stn';
   const isSrn = currentWorklistView === 'srn';
   const cleanId = String(rowId || '').trim();
-  if (isStn) {
-    const rowToCheck = (currentDataset || []).find(r => String(r.id) === cleanId || String(r.stnNo) === cleanId);
-    if (rowToCheck && !isSelectableStnStatus(rowToCheck)) {
-      return;
-    }
-  } else if (isSrn) {
-    const rowToCheck = (currentDataset || []).find(r => String(r.id) === cleanId || String(r.srnNo) === cleanId);
-    if (rowToCheck && !isSelectableSrnStatus(rowToCheck)) {
-      return;
+  if (isStn || isSrn) {
+    const rowToCheck = (currentDataset || []).find(r =>
+      String(r.id) === cleanId || (isStn && String(r.stnNo) === cleanId) || (isSrn && String(r.srnNo) === cleanId)
+    );
+    if (rowToCheck) {
+      if (isStn && !isSelectableStnStatus(rowToCheck)) return;
+      if (isSrn && !isSelectableSrnStatus(rowToCheck)) return;
+      const willSelect = isChecked !== undefined ? Boolean(isChecked) : !rowToCheck.selected;
+      if (willSelect) {
+        const existingSelected = (currentDataset || []).find(r => r.selected && String(r.id) !== String(rowToCheck.id));
+        if (existingSelected) {
+          const existingSt = String(existingSelected.status || '').trim().toLowerCase();
+          const targetSt = String(rowToCheck.status || '').trim().toLowerCase();
+          if (existingSt !== targetSt) {
+            if (typeof showToast === 'function') {
+              showToast(`You can only multi-select rows with the same status ("${existingSelected.status || ''}").`);
+            }
+            return;
+          }
+        }
+      }
     }
   }
   if (currentDataset) {
@@ -39577,13 +39773,25 @@ window.toggleSelectAllWorklistRows = function(forceState) {
   const isStn = currentWorklistView === 'stn';
   const isSrn = currentWorklistView === 'srn';
   const data = (filteredDataset && filteredDataset.length > 0) ? filteredDataset : (currentDataset && currentDataset.length > 0 ? currentDataset : []);
-  const selectableData = isStn ? data.filter(r => isSelectableStnStatus(r)) : (isSrn ? data.filter(r => isSelectableSrnStatus(r)) : data);
+  let selectableData = isStn ? data.filter(r => isSelectableStnStatus(r)) : (isSrn ? data.filter(r => isSelectableSrnStatus(r)) : data);
+  // On STN/SRN, multi-select is restricted to rows sharing the same status
+  let allowedStatusLow = null;
+  if (isStn || isSrn) {
+    const firstSelected = selectableData.find(r => r.selected);
+    const anchor = firstSelected || selectableData[0];
+    if (anchor) {
+      allowedStatusLow = String(anchor.status || '').trim().toLowerCase();
+      selectableData = selectableData.filter(r => String(r.status || '').trim().toLowerCase() === allowedStatusLow);
+    }
+  }
   const allSelected = selectableData.length > 0 && selectableData.every(r => r.selected);
   const targetState = forceState !== undefined ? forceState : !allSelected;
   data.forEach(r => {
     if (isStn && !isSelectableStnStatus(r)) {
       r.selected = false;
     } else if (isSrn && !isSelectableSrnStatus(r)) {
+      r.selected = false;
+    } else if (allowedStatusLow !== null && String(r.status || '').trim().toLowerCase() !== allowedStatusLow) {
       r.selected = false;
     } else {
       r.selected = targetState;
@@ -39624,7 +39832,7 @@ function updateWorklistSubmitVisibility() {
 }
 window.updateWorklistSubmitVisibility = updateWorklistSubmitVisibility;
 
-window.handleWorklistStnTickAction = function() {
+window.handleWorklistStnTickAction = async function() {
   const selectedRows = (currentDataset || []).filter(r => r.selected && !r.isPermanentHighlighted);
   if (selectedRows.length === 0) {
     showToast('Please select at least one row.');
@@ -39637,6 +39845,34 @@ window.handleWorklistStnTickAction = function() {
   }
   const dispatchReqRows = selectedRows.filter(r => String(r.status || '').trim().toLowerCase() === 'dispatch request pending');
   if (dispatchReqRows.length > 0) {
+    // If responsible is Project Manager, also add selected row details to Project DB `task` table
+    const pmDispatchRows = dispatchReqRows.filter(r => {
+      const resp = String(resolveStnResponsibleLabel(r) || r.responsible || '').trim().toLowerCase();
+      return resp === 'project manager' || resp.includes('project manager');
+    });
+    for (const row of pmDispatchRows) {
+      try {
+        await fetch('/api/v1/commercial/infra-task', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: row.id,
+            boqNo: row.boqNo || '',
+            projectId: row.projectId || '',
+            infraCategory: row.infraCategory || '',
+            siteId: row.siteId || '',
+            poNo: row.poNo || '',
+            status: row.status || 'Dispatch Request Pending',
+            responsible: resolveStnResponsibleLabel(row) || row.responsible || 'Project Manager',
+            qty: row.qty || '',
+            docType: 'STN',
+            updateInfraStatus: false
+          })
+        });
+      } catch (e) {
+        console.warn('API error adding STN task to Project DB:', e);
+      }
+    }
     openAddStnDispatchModal(dispatchReqRows);
     return;
   }
@@ -39653,6 +39889,57 @@ window.handleWorklistSrnTickAction = async function() {
   if (boqPendingRows.length > 0) {
     window._pendingBoqSrnRows = boqPendingRows;
     openAddStnBoqModal(boqPendingRows);
+    return;
+  }
+  const docReqPendingRows = selectedRows.filter(r => {
+    const s = String(r.status || '').trim().toLowerCase();
+    return s === 'document request pending' || s === 'document req pending';
+  });
+  if (docReqPendingRows.length > 0) {
+    for (const row of docReqPendingRows) {
+      row.status = 'Document To Be Process';
+      row.selected = false;
+      const storeRow = (worklistSrnData || []).find(sr => String(sr.id) === String(row.id));
+      if (storeRow) {
+        storeRow.status = 'Document To Be Process';
+        storeRow.selected = false;
+      }
+      try {
+        const res = await fetch('/api/v1/commercial/infra-task', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: row.id,
+            boqNo: row.boqNo || '',
+            projectId: row.projectId || '',
+            infraCategory: row.infraCategory || '',
+            siteId: row.siteId || '',
+            poNo: row.poNo || '',
+            status: 'Document To Be Process',
+            responsible: resolveSrnResponsibleLabel({ ...row, status: 'Document To Be Process' }) || row.responsible || '',
+            qty: row.qty || '',
+            docType: 'SRN',
+            updateInfraStatus: true
+          })
+        });
+        if (res.ok) {
+          const resJson = await res.json();
+          if (resJson && resJson.data && resJson.data.responsible) {
+            row.responsible = resJson.data.responsible;
+            if (storeRow) storeRow.responsible = resJson.data.responsible;
+          }
+        }
+      } catch (e) {
+        console.warn('API error updating SRN to Document To Be Process & saving task:', e);
+      }
+    }
+    try {
+      localStorage.setItem('worklistSrnData', JSON.stringify(worklistSrnData));
+    } catch (e) {}
+    showToast(`Status updated to Document To Be Process and added to Task for ${docReqPendingRows.length} row(s).`);
+    applyFiltersAndRender();
+    renderWorklistToolbar();
+    updateWorklistSubmitVisibility();
     return;
   }
   const docPendingRows = selectedRows.filter(r => String(r.status || '').trim().toLowerCase() === 'document pending');
@@ -42591,30 +42878,43 @@ window.sendMailPmWorklist = function() {
   showToast(`Mail notification queued for ${selectedRows.length} selected site(s).`);
 };
 
+window.resolveWhMinStatusForSite = function(row) {
+  if (!row) return '';
+  const sName = String(row.siteName || row.site_name || '').trim().toLowerCase();
+  const sId = String(row.siteId || row.site_id || '').trim().toLowerCase();
+  const map = window._whMinStatusBySite || {};
+  if (sName && map[sName]) return map[sName];
+  if (sId && map[sId]) return map[sId];
+  if (typeof wmMinDataStore !== 'undefined' && Array.isArray(wmMinDataStore)) {
+    const match = wmMinDataStore.find(m =>
+      (sName && String(m.siteName || '').trim().toLowerCase() === sName) ||
+      (sId && String(m.siteId || '').trim().toLowerCase() === sId)
+    );
+    if (match && match.status) return match.status;
+  }
+  return row.materials || '';
+};
+
 window.exportPmWorklistToCsv = async function() {
   const activeView = String(currentWorklistView || '').trim().toUpperCase();
+  const isActiveProjectsExport = (activeView === 'ACTIVE_PROJECTS');
   const baseData = (Array.isArray(filteredDataset) && filteredDataset.length > 0)
     ? filteredDataset
     : (Array.isArray(pmStatusDataStore)
       ? pmStatusDataStore.filter(r => activeView === 'ACTIVE_PROJECTS' ? ['YTS', 'WIP', 'HOLD', 'NR'].includes(String(r.status || r.projectStatus || '').trim().toUpperCase()) : (!activeView || ['YTS', 'WIP', 'HOLD', 'NR'].includes(activeView) ? String(r.status || r.projectStatus || '').trim().toUpperCase() === activeView : true))
       : []);
 
-  const headers = [
-    "Site Name",
-    "PO No",
-    "Project ID",
-    "Site ID",
-    "Project Type",
-    "STN",
-    "SRN",
-    "CAM",
-    "Materials",
-    "Project Status",
-    "Support Required",
-    "Pending With",
-    "Remarks",
-    "Ageing"
-  ];
+  const headers = isActiveProjectsExport
+    ? [
+        "Site Name", "PO No", "Project ID", "Site ID", "Project Type",
+        "STN", "SRN", "Materials", "Project Status",
+        "Support Required", "Pending With", "Remarks", "Ageing"
+      ]
+    : [
+        "Site Name", "PO No", "Project ID", "Site ID", "Project Type",
+        "STN", "SRN", "CAM", "Materials", "Project Status",
+        "Support Required", "Pending With", "Remarks", "Ageing"
+      ];
 
   const exportRows = baseData.map(r => ({
     siteName: r.siteName || r.site_name || '',
@@ -42625,7 +42925,7 @@ window.exportPmWorklistToCsv = async function() {
     stn: r.stn || '',
     srn: r.srn || '',
     cam: r.cam || '',
-    materials: r.materials || '',
+    materials: (typeof window.resolveWhMinStatusForSite === 'function' ? window.resolveWhMinStatusForSite(r) : '') || r.materials || '',
     projectStatus: r.projectStatus || r.project_status || r.status || activeView || '',
     supportRequired: r.supportRequired || r.support_required || '',
     pendingWith: r.pendingWith || r.pending_with || '',
@@ -42636,41 +42936,16 @@ window.exportPmWorklistToCsv = async function() {
   const statusName = (currentWorklistView || 'PM_Worklist').toUpperCase();
   const dateStamp = new Date().toISOString().slice(0, 10);
 
-  // For Active Projects page, directly download CSV with the exact YTS 14-column format (incl. Support Required, Pending With, Remarks)
-  if (activeView === 'ACTIVE_PROJECTS') {
-    const escapeCsv = (str) => {
-      if (str === null || str === undefined) return '""';
-      const s = String(str).replace(/"/g, '""');
-      return `"${s}"`;
-    };
-    const csvLines = [headers.map(escapeCsv).join(',')];
-    exportRows.forEach(r => {
-      csvLines.push([
-        r.siteName, r.poNo, r.projectId, r.siteId, r.projectType,
-        r.stn, r.srn, r.cam, r.materials, r.projectStatus,
-        r.supportRequired, r.pendingWith, r.remarks, r.ageing
-      ].map(escapeCsv).join(','));
-    });
-    const csvBlob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(csvBlob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', `Active_Projects_${dateStamp}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    if (typeof showToast === 'function') showToast('Active Projects CSV downloaded successfully.');
-    return;
-  }
-
-  // Generate native Excel (.xlsx) via backend openpyxl endpoint
+  // Generate native styled Excel (.xlsx) with grey headers & auto-adjusted column widths via backend openpyxl endpoint
   try {
     const apiBase = (window.NexusApi && window.NexusApi.baseUrl) ? window.NexusApi.baseUrl : '/api/v1';
+    const token = (typeof getAuthToken === 'function' ? getAuthToken() : '') || localStorage.getItem('nexus_token') || sessionStorage.getItem('nexus_token') || '';
+    const reqHeaders = { 'Content-Type': 'application/json' };
+    if (token) reqHeaders['Authorization'] = `Bearer ${token}`;
     const res = await fetch(`${apiBase}/commercial/projects/export-pm-excel`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status_name: statusName, rows: exportRows })
+      headers: reqHeaders,
+      body: JSON.stringify({ status_name: statusName, exclude_cam: isActiveProjectsExport, rows: exportRows })
     });
     if (res && res.ok) {
       const blob = await res.blob();
@@ -43051,17 +43326,17 @@ function renderWorklistToolbar() {
       return;
     }
     if (currentWorklistView === 'min') {
-      const selectedRow = (currentDataset || []).find(r => r.selected);
-      const isReadyToDispatch = selectedRow && (selectedRow.status || '').toLowerCase().replace(/\s+/g, ' ').trim() === 'ready to dispatch';
+      const selectedToBeDispatch = (currentDataset || []).filter(r => r.selected && String(r.status || '').toLowerCase().replace(/\s+/g, ' ').trim() === 'to be dispatch');
+      const hasToBeDispatchSelected = selectedToBeDispatch.length > 0;
       toolbar.style.display = 'flex';
       toolbar.style.minHeight = '52px';
       toolbar.innerHTML = `
         <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;"></div>
         <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto;">
-          ${isReadyToDispatch ? `
+          ${hasToBeDispatchSelected ? `
             <button type="button" class="toolbar-icon-btn" id="btnWmMinVehicleTick" title="Transport Details" aria-label="Transport Details"
               style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
-              onclick="handleWmMinVehicleTickClick('${selectedRow.id}')">
+              onclick="handleWmMinVehicleTickClick('${selectedToBeDispatch[0].id}')">
               <img src="icons/vehicle tick.svg" alt="Transport Details" width="34" height="34" style="display: block;">
             </button>
           ` : ''}
@@ -43236,7 +43511,7 @@ function renderWorklistToolbar() {
     const hasSrnTickableSelected = isSrn && !hasSrnBoqRequestSelected && (currentDataset || []).some(r => {
       if (!r.selected || r.isPermanentHighlighted) return false;
       const st = String(r.status || '').trim().toLowerCase();
-      return st === 'boq pending' || st === 'document pending';
+      return st === 'boq pending' || st === 'document request pending' || st === 'document req pending' || st === 'document pending';
     });
     const hasStnTakenSelected = isStn && (currentDataset || []).some(r => r.selected && !r.isPermanentHighlighted && String(r.status || '').trim().toLowerCase() === 'taken');
     const hasDispatchedOrCompleteSelected = isStn
@@ -44431,6 +44706,10 @@ function renderWorklistFooter() {
       if (!window._pmWorklistMaterialsLoaded && typeof window.loadPmWorklistMaterialsFromApi === 'function') {
         window.loadPmWorklistMaterialsFromApi(false);
       }
+      if (!window._whMinPreloaded && typeof window.loadWmMinFromApi === 'function') {
+        window._whMinPreloaded = true;
+        window.loadWmMinFromApi();
+      }
       if (!window._stnLoadedFromApi && typeof loadWorklistStnFromApi === 'function') {
         loadWorklistStnFromApi();
       }
@@ -44465,7 +44744,7 @@ function renderWorklistFooter() {
     const pmJmsVisible = (typeof commercialJmsData !== 'undefined' && Array.isArray(commercialJmsData))
       ? commercialJmsData.filter(item => {
           const tLower = (item.task || '').trim().toLowerCase();
-          return !tLower.includes('wcc') && !tLower.includes('po amend') && !tLower.includes('amendment') && !tLower.includes('receivable');
+          return tLower !== 'jms to be process' && !tLower.includes('wcc') && !tLower.includes('po amend') && !tLower.includes('amendment') && !tLower.includes('receivable');
         })
       : [];
     const pmJmsCount = getPmTabCount('jms', pmJmsVisible);
@@ -46791,12 +47070,20 @@ function renderWorklistTableHead() {
       `;
       rebindFilterButtons();
     } else if (currentWorklistView === 'jms_detail') {
+      const jmsRoleHdr = (typeof getAuthenticatedUserRole === 'function') ? getAuthenticatedUserRole() : '';
+      const jmsParentHdr = (typeof commercialJmsData !== 'undefined' ? commercialJmsData : []).find(r =>
+        String(r.id) === String(selectedJmsRowId) || (r.poNo && r.poNo === window.selectedJmsPoNo)
+      );
+      const jmsTaskHdr = String(window.selectedJmsParentTask || (jmsParentHdr && jmsParentHdr.task) || (jmsRoleHdr === 'Project Manager' ? 'Approval Pending' : '')).trim().toLowerCase();
+      const hideJmsSelectCol = (jmsRoleHdr === 'Project Manager') && (jmsTaskHdr.includes('approval') || jmsTaskHdr.includes('pending'));
       thead.innerHTML = `
         <tr class="master-view-header">
+          ${hideJmsSelectCol ? '' : `
           <!-- 1. Select: 60px, center -->
           <th style="width: 60px; min-width: 60px; max-width: 60px; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px; cursor: pointer;" onclick="toggleJmsDetailSelectAll()">
             <span>Select</span>
           </th>
+          `}
           <!-- 2. Line No: 10ch, center -->
           <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
             <span>Line No</span>
@@ -48790,16 +49077,19 @@ function applyFiltersAndRender() {
       }
 
       const rowsHtml = filteredDataset.map(row => {
-        const isRowSelected = !!row.selected;
+        const isToBeDispatch = String(row.status || '').toLowerCase().replace(/\s+/g, ' ').trim() === 'to be dispatch';
+        const isRowSelected = isToBeDispatch && !!row.selected;
         const isHighlighted = !!row.isHighlighted;
         const rowBg = isHighlighted ? '#dcfce7 !important' : (isRowSelected ? '#f0fdf4' : '#ffffff');
         const rowBorder = isHighlighted ? 'border-left: 4px solid #10b981; font-weight: 600;' : '';
 
         return `
           <tr data-row-id="${row.id}" style="border-bottom: 1px solid #e2e8f0; background-color: ${rowBg}; ${rowBorder}">
-            <!-- 1. Select: circle radio, multiselect, green marker -->
+            <!-- 1. Select: enabled ONLY when status is To Be Dispatch -->
             <td style="width: 70px; min-width: 70px; max-width: 70px; text-align: center !important; vertical-align: middle; padding: 10px 6px;">
-              <input type="checkbox" class="pm-circle-radio" data-row-id="${row.id}" ${isRowSelected ? 'checked' : ''} onchange="toggleWmRowSelected('${row.id}', this.checked)">
+              ${isToBeDispatch
+                ? `<input type="checkbox" class="pm-circle-radio" data-row-id="${row.id}" ${isRowSelected ? 'checked' : ''} onchange="toggleWmRowSelected('${row.id}', this.checked)">`
+                : `<input type="checkbox" class="pm-circle-radio" data-row-id="${row.id}" disabled title="Selectable only when status is To Be Dispatch" style="opacity: 0.35; cursor: not-allowed; pointer-events: none;">`}
             </td>
             <!-- 2. Site Name: 25ch & left, clickable to open MIN detail page -->
             <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; vertical-align: middle; padding: 10px 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
@@ -48839,20 +49129,7 @@ function applyFiltersAndRender() {
         `;
       }).join('');
 
-      const selectedRow = (currentDataset || []).find(r => r.selected);
-      const isReadyToDispatch = selectedRow && (selectedRow.status || '').toLowerCase().replace(/\s+/g, ' ').trim() === 'ready to dispatch';
-      const hasSelected = (currentDataset || []).some(r => r.selected);
-      const submitRowHtml = (hasSelected && !isReadyToDispatch) ? `
-        <tr id="wmMinSubmitRow" style="background: transparent !important; border: none !important;">
-          <td colspan="9" style="text-align: center !important; vertical-align: middle; padding: 20px 0 14px 0; border: none !important; background: transparent !important;">
-            <button type="button" id="btnWmMinMainSubmitRow" onclick="handleWmMinMainSubmit()" title="Proceed to Transport Details" aria-label="Submit" style="background: transparent; border: none; padding: 4px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.15s ease;">
-              <img src="icons/Submit.svg" alt="Submit" width="34" height="34" style="display: block;">
-            </button>
-          </td>
-        </tr>
-      ` : '';
-
-      tbody.innerHTML = rowsHtml + submitRowHtml;
+      tbody.innerHTML = rowsHtml;
 
       const minSubmitArea = document.getElementById('wmMinSubmitArea');
       if (minSubmitArea) {
@@ -49686,9 +49963,9 @@ function applyFiltersAndRender() {
             <td style="width: 24ch; min-width: 24ch; max-width: 24ch; text-align: center !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${(row.srn || '').replace(/"/g, '&quot;')}">
               ${row.srn || ''}
             </td>
-            <!-- 10. Materials: 20ch & center -->
-            <td style="width: 20ch; min-width: 20ch; max-width: 20ch; text-align: center !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${(row.materials || '').replace(/"/g, '&quot;')}">
-              ${row.materials || ''}
+            <!-- 10. Materials: 20ch & center (Status from WH MIN page by Site Name) -->
+            <td style="width: 20ch; min-width: 20ch; max-width: 20ch; text-align: center !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${((typeof window.resolveWhMinStatusForSite === 'function' ? window.resolveWhMinStatusForSite(row) : (row.materials || '')) || '').replace(/"/g, '&quot;')}">
+              ${(typeof window.resolveWhMinStatusForSite === 'function' ? window.resolveWhMinStatusForSite(row) : (row.materials || '')) || ''}
             </td>
             ${isPmColumnsExpanded ? `
             <!-- 12. Support Required: 35ch & center -->
@@ -50332,10 +50609,20 @@ function applyFiltersAndRender() {
         totalAmountEl.textContent = formatJmsSum(calculateJmsTotalSum(filteredDataset));
       }
 
+      const currentRole = (typeof getAuthenticatedUserRole === 'function') ? getAuthenticatedUserRole() : '';
+      const parentRow = (typeof commercialJmsData !== 'undefined' ? commercialJmsData : []).find(r => 
+        String(r.id) === String(selectedJmsRowId) || (r.poNo && r.poNo === window.selectedJmsPoNo)
+      );
+      const currentTaskStr = String(window.selectedJmsParentTask || (parentRow && parentRow.task) || (currentRole === 'Project Manager' ? 'Approval Pending' : '')).trim().toLowerCase();
+      const isApprovalPending = currentTaskStr.includes('pending') || currentTaskStr.includes('approval');
+      const isRejected = currentTaskStr.includes('reject');
+      const hideJmsSelectCol = (currentRole === 'Project Manager') && isApprovalPending;
+      const jmsColCount = hideJmsSelectCol ? 7 : 8;
+
       if (filteredDataset.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="8" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No records match the filter criteria.</td>
+            <td colspan="${jmsColCount}" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No records match the filter criteria.</td>
           </tr>
         `;
         return;
@@ -50370,12 +50657,14 @@ function applyFiltersAndRender() {
 
         return `
           <tr data-row-id="${row.id}" style="${rowBgStyle}">
+            ${hideJmsSelectCol ? '' : `
             <!-- 1. Select: Circle radio button (Green when checked) -->
             <td style="width: 60px; min-width: 60px; max-width: 60px; text-align: center !important; vertical-align: middle; padding: 10px 6px;">
               <div class="circular-radio-btn" onclick="toggleJmsDetailRowSelect('${row.id}')" style="width: 18px; height: 18px; border-radius: 50%; border: 2px solid ${isChecked ? '#10b981' : '#94a3b8'}; background: ${isChecked ? '#10b981' : '#ffffff'}; margin: 0 auto; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.15s ease;" title="${isChecked ? 'Unselect' : 'Select'}">
                 ${isChecked ? '<div style="width: 6px; height: 6px; border-radius: 50%; background: #ffffff;"></div>' : ''}
               </div>
             </td>
+            `}
             <!-- 2. Line No: 10ch & center -->
             <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; white-space: nowrap; vertical-align: middle; padding: 10px 6px;">
               ${row.lineNo || ''}
@@ -50408,18 +50697,10 @@ function applyFiltersAndRender() {
         `;
       }).join('');
 
-      const currentRole = (typeof getAuthenticatedUserRole === 'function') ? getAuthenticatedUserRole() : '';
-      const parentRow = (typeof commercialJmsData !== 'undefined' ? commercialJmsData : []).find(r => 
-        String(r.id) === String(selectedJmsRowId) || (r.poNo && r.poNo === window.selectedJmsPoNo)
-      );
-      const currentTaskStr = String(window.selectedJmsParentTask || (parentRow && parentRow.task) || (currentRole === 'Project Manager' ? 'Approval Pending' : '')).trim().toLowerCase();
-      const isApprovalPending = currentTaskStr.includes('pending') || currentTaskStr.includes('approval');
-      const isRejected = currentTaskStr.includes('reject');
-
       if (allHighlighted || isApprovalPending) {
         rowsHtml += `
           <tr id="rowJmsDetailSubmitAction" style="background: transparent; border: none !important; border-bottom: none !important;">
-            <td colspan="8" style="text-align: center; padding: 24px 0 16px 0; border: none !important; border-bottom: none !important; border-top: none !important; background: transparent !important; text-decoration: none !important;">
+            <td colspan="${jmsColCount}" style="text-align: center; padding: 24px 0 16px 0; border: none !important; border-bottom: none !important; border-top: none !important; background: transparent !important; text-decoration: none !important;">
               ${isApprovalPending ? `
                 <div style="display: flex; align-items: center; justify-content: center; gap: 24px; margin: 0 auto;">
                   <button type="button" class="toolbar-icon-btn btn-submit-action" id="btnJmsDetailSubmit" aria-label="Submit" onclick="handleJmsDetailSubmitClick()" style="cursor: pointer; background: transparent; border: none !important; outline: none !important; text-decoration: none !important; padding: 6px; display: inline-flex; align-items: center; justify-content: center; box-shadow: none !important;" title="Upload Signed PDF Document">

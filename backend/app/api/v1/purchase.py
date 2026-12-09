@@ -391,6 +391,32 @@ def list_account_purchases(db: Session = Depends(get_db)):
     return {"success": True, "total": len(items), "items": items}
 
 
+@router.post("/min/generate-merged-delivery-challan-pdf", summary="Generate Merged Delivery Challan PDF for Multiple MIN Rows")
+def generate_merged_delivery_challan_pdf(
+    payload: Dict[str, Any],
+    db: Session = Depends(get_db)
+):
+    """
+    Generates individual Delivery Challan (and conditional E-Way Bill) PDFs for each
+    selected MIN row and merges them into one combined PDF.
+    """
+    from app.services.delivery_challan_pdf_service import DeliveryChallanPdfService
+    records = (payload or {}).get("records") or []
+    if not isinstance(records, list) or len(records) == 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="records list is required")
+    try:
+        service = DeliveryChallanPdfService(db)
+        return service.generate_merged_delivery_challans(records)
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+    except Exception as e:
+        logger.error(f"Error generating merged delivery challan PDF: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to generate merged delivery challan PDF: {str(e)}"
+        )
+
+
 @router.post("/min/{min_id}/generate-delivery-challan-pdf", summary="Generate Delivery Challan & E-Way Bill PDF")
 def generate_delivery_challan_pdf(
     min_id: str,

@@ -1393,3 +1393,77 @@ class DeliveryChallanPdfService:
             "download_url": f"/api/v1/purchase/min/{min_id}/delivery-challan-pdf",
             "pages": page_images
         }
+
+    def generate_merged_delivery_challans(
+        self,
+        min_records: List[Dict[str, Any]]
+    ) -> Dict[str, Any]:
+        """
+        Generates an individual Delivery Challan (and E-Way Bill if enabled) for each
+        selected MIN row, merges all generated PDFs into a single combined PDF, caches it,
+        and returns rendered preview pages + download metadata.
+        """
+        if not min_records:
+            raise ValueError("At least one MIN record is required to generate Delivery Challan.")
+
+        writer = pypdf.PdfWriter()
+        doc_nos = []
+
+        for idx, rec in enumerate(min_records):
+            min_info = dict(rec or {})
+            rec_id = str(min_info.get("id") or f"min-{idx + 1}")
+            min_info["id"] = rec_id
+
+            doc_no = min_info.get("document_no") or min_info.get("min_no") or min_info.get("minNo")
+            if not doc_no:
+                po_digits = re.sub(r'[^0-9]', '', str(min_info.get("po_no") or min_info.get("poNo") or ""))
+                doc_no = f"MIN-{po_digits or f'BATCH-{idx + 1}'}"
+                min_info["document_no"] = doc_no
+            doc_nos.append(str(doc_no))
+
+            dc_bytes = self.generate_delivery_challan_bytes(min_info)
+            reader_dc = pypdf.PdfReader(io.BytesIO(dc_bytes))
+            for page in reader_dc.pages:
+                writer.add_page(page)
+
+            has_eway = bool(
+                min_info.get("eway_bill")
+                or min_info.get("ewayBill")
+                or (min_info.get("transport") and (min_info["transport"].get("eway_bill") or min_info["transport"].get("ewayBill")))
+            )
+            if has_eway:
+                po_no = min_info.get("po_no") or min_info.get("poNo")
+                ewb_record = self._load_ewaybill_record(document_no=doc_no, po_no=po_no, min_id=rec_id)
+                if ewb_record:
+                    ewb_bytes = self.generate_ewaybill_bytes(ewb_record, min_info)
+                    reader_ewb = pypdf.PdfReader(io.BytesIO(ewb_bytes))
+                    for page in reader_ewb.pages:
+                        writer.add_page(page)
+
+        out_buf = io.BytesIO()
+        writer.write(out_buf)
+        merged_bytes = out_buf.getvalue()
+
+        merged_id = f"merged-{len(min_records)}-{int(datetime.now().timestamp())}"
+        merged_doc_no = f"MIN-MERGED-{len(min_records)}"
+        out_dir = os.path.join(tempfile.gettempdir(), "nexus_generated_pdfs")
+        os.makedirs(out_dir, exist_ok=True)
+        pdf_filename = f"Delivery_Challan_{merged_doc_no}.pdf"
+        target_path = os.path.join(out_dir, pdf_filename)
+        with open(target_path, "wb") as f_out:
+            f_out.write(merged_bytes)
+
+        _DC_PDF_CACHE[merged_doc_no] = merged_bytes
+        _DC_PDF_CACHE[merged_id] = merged_bytes
+
+        page_images = _render_pdf_to_base64_pngs(merged_bytes, dpi=144)
+        return {
+            "success": True,
+            "cached": False,
+            "min_id": merged_id,
+            "document_no": merged_doc_no,
+            "merged_count": len(min_records),
+            "document_nos": doc_nos,
+            "download_url": f"/api/v1/purchase/min/{merged_id}/delivery-challan-pdf",
+            "pages": page_images
+        }

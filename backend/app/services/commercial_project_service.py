@@ -5044,7 +5044,7 @@ class CommercialProjectService:
 
 
 
-    def get_project_materials(self, po_no: Optional[str] = None, site_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    def get_project_materials(self, po_no: Optional[str] = None, site_id: Optional[str] = None, master_db: Optional[Session] = None) -> List[Dict[str, Any]]:
 
         """
 
@@ -5141,26 +5141,148 @@ class CommercialProjectService:
             if p.site_id:
                 proj_by_site[str(p.site_id).strip()] = p
 
-        # Pre-fetch telecom_indus_po items for jms_qty mapping
-        po_items_map = {}
-        if po_no:
-            po_rows = self.db.query(TelecomIndusPo).filter(TelecomIndusPo.po_no == str(po_no).strip()).all()
+        # Pre-fetch telecom_indus_po items across all POs present in materials
+        po_items_by_po = {}
+        po_items_global = {}
+        po_nos_needed = list({str(m.po_no).strip() for m in materials if m.po_no and str(m.po_no).strip()})
+        if po_no and str(po_no).strip() not in po_nos_needed:
+            po_nos_needed.append(str(po_no).strip())
+        if po_nos_needed:
+            po_rows = self.db.query(TelecomIndusPo).filter(TelecomIndusPo.po_no.in_(po_nos_needed)).all()
             for r in po_rows:
+                p_key = str(r.po_no or "").strip()
+                bucket = po_items_by_po.setdefault(p_key, {})
                 if r.item_description:
-                    po_items_map[r.item_description.strip().lower()] = r
+                    d_k = r.item_description.strip().lower()
+                    bucket[d_k] = r
+                    po_items_global.setdefault(d_k, r)
                 if r.item_code:
-                    po_items_map[r.item_code.strip().lower()] = r
+                    c_k = r.item_code.strip().lower()
+                    bucket[c_k] = r
+                    po_items_global.setdefault(c_k, r)
+
+        # Pre-fetch GBPA Item Name & GBPA Material Descriptions from Master DB
+        gbpa_name_by_code = {}
+        gbpa_name_by_desc = {}
+        gbpa_desc_by_name = {}
+        gbpa_code_by_name = {}
+        gbpa_mats_by_code = {}
+        gbpa_mats_by_name = {}
+        _opened_master = False
+        _mdb = master_db
+        try:
+            if _mdb is None:
+                from app.db.session import SessionLocal
+                _mdb = SessionLocal()
+                _opened_master = True
+            from app.models.indus_gbpa import IndusCustomerGbpa
+            from app.models.indus_gbpa_material import IndusCustomerGbpaMaterial
+
+            for g in _mdb.query(
+                IndusCustomerGbpa.item_code,
+                IndusCustomerGbpa.item_name,
+                IndusCustomerGbpa.item_description,
+            ).all():
+                g_name = str(g.item_name or "").strip()
+                g_code = str(g.item_code or "").strip()
+                g_desc = str(g.item_description or "").strip()
+                if g_name:
+                    if g_code:
+                        gbpa_name_by_code.setdefault(g_code.lower(), g_name)
+                        gbpa_code_by_name.setdefault(g_name.lower(), g_code)
+                    if g_desc:
+                        gbpa_name_by_desc.setdefault(g_desc.lower(), g_name)
+                        gbpa_desc_by_name.setdefault(g_name.lower(), g_desc)
+
+            for gm in _mdb.query(
+                IndusCustomerGbpaMaterial.item_code,
+                IndusCustomerGbpaMaterial.item_name,
+                IndusCustomerGbpaMaterial.material_code,
+                IndusCustomerGbpaMaterial.material_description,
+                IndusCustomerGbpaMaterial.material_type,
+                IndusCustomerGbpaMaterial.uom,
+            ).all():
+                m_desc = str(gm.material_description or "").strip()
+                if not m_desc:
+                    continue
+                entry = {
+                    "materialCode": str(gm.material_code or "").strip(),
+                    "materialDescription": m_desc,
+                    "materialType": str(gm.material_type or "").strip(),
+                    "uom": str(gm.uom or "").strip(),
+                }
+                gm_code = str(gm.item_code or "").strip().lower()
+                gm_name = str(gm.item_name or "").strip().lower()
+                if gm_code:
+                    gbpa_mats_by_code.setdefault(gm_code, []).append(entry)
+                if gm_name:
+                    gbpa_mats_by_name.setdefault(gm_name, []).append(entry)
+        except Exception:
+            pass
+        finally:
+            if _opened_master and _mdb is not None:
+                try:
+                    _mdb.close()
+                except Exception:
+                    pass
 
         results = []
         for mat in materials:
-            proj = proj_by_po.get((mat.po_no or "").strip()) or proj_by_site.get((mat.site_id or "").strip())
-            desc_key = (mat.materials_name or "").strip().lower()
-            po_item = po_items_map.get(desc_key)
-            if not po_item and mat.materials_name:
-                for k, v in po_items_map.items():
-                    if k in desc_key or desc_key in k:
+            pno_str = (mat.po_no or "").strip()
+            proj = proj_by_po.get(pno_str) or proj_by_site.get((mat.site_id or "").strip())
+            raw_mat_name = (mat.materials_name or "").strip()
+            raw_mat_desc = (mat.materials_description or "").strip()
+            desc_key = raw_mat_name.lower()
+
+            po_bucket = po_items_by_po.get(pno_str) or po_items_global
+            po_item = po_bucket.get(desc_key) or (po_bucket.get(raw_mat_desc.lower()) if raw_mat_desc else None)
+            if not po_item and desc_key:
+                for k, v in po_bucket.items():
+                    if k and (k in desc_key or desc_key in k):
                         po_item = v
                         break
+
+            # Resolve GBPA Item Name (never show raw PO description when GBPA item_name is mapped)
+            po_code = str(po_item.item_code or "").strip() if po_item else ""
+            po_desc = str(po_item.item_description or "").strip() if po_item else ""
+            resolved_item_name = (
+                (gbpa_name_by_code.get(po_code.lower()) if po_code else None)
+                or gbpa_name_by_desc.get(desc_key)
+                or gbpa_name_by_code.get(desc_key)
+                or (gbpa_name_by_desc.get(raw_mat_desc.lower()) if raw_mat_desc else None)
+                or (gbpa_name_by_desc.get(po_desc.lower()) if po_desc else None)
+                or raw_mat_name
+            )
+            resolved_item_code = po_code or gbpa_code_by_name.get(resolved_item_name.lower(), "")
+
+            # Resolve mapped GBPA Material Descriptions for this Item Name / Code
+            gbpa_mats = (
+                (gbpa_mats_by_code.get(resolved_item_code.lower()) if resolved_item_code else None)
+                or gbpa_mats_by_name.get(resolved_item_name.lower())
+                or []
+            )
+            # Deduplicate mapped child materials by materialDescription
+            seen_gm = set()
+            dedup_gbpa_mats = []
+            for gm in gbpa_mats:
+                dk = gm["materialDescription"].lower()
+                if dk not in seen_gm:
+                    seen_gm.add(dk)
+                    dedup_gbpa_mats.append(gm)
+
+            # Ensure Material Description is the actual material description, not the PO description
+            gbpa_po_desc = gbpa_desc_by_name.get(resolved_item_name.lower(), "")
+            is_raw_desc_po_like = (
+                not raw_mat_desc
+                or (po_desc and raw_mat_desc.lower() == po_desc.lower())
+                or (gbpa_po_desc and raw_mat_desc.lower() == gbpa_po_desc.lower())
+                or (raw_mat_name and raw_mat_desc.lower() == raw_mat_name.lower())
+                or (resolved_item_name and raw_mat_desc.lower() == resolved_item_name.lower())
+            )
+            if dedup_gbpa_mats and is_raw_desc_po_like:
+                resolved_mat_desc = dedup_gbpa_mats[0]["materialDescription"]
+            else:
+                resolved_mat_desc = raw_mat_desc or resolved_item_name
 
             req_qty = float(mat.request_qty or 0)
             disp_qty = float(mat.dispatched_qty or 0)
@@ -5188,10 +5310,13 @@ class CommercialProjectService:
                 "requestDate": req_date_str,
                 "ageing": ageing_val,
                 "materialType": mat.materials_type or "",
-                "materialName": mat.materials_name or "",
-                "boqName": mat.materials_name or "",
-                "itemCode": (po_item.item_code if po_item and po_item.item_code else ""),
-                "materialsDescription": mat.materials_description or "",
+                "itemName": resolved_item_name,
+                "materialName": resolved_item_name,
+                "boqName": resolved_item_name,
+                "itemCode": resolved_item_code,
+                "materialsDescription": resolved_mat_desc,
+                "poDescription": po_desc or gbpa_po_desc,
+                "gbpaMaterials": dedup_gbpa_mats,
                 "uom": (mat.uom or (po_item.uom if po_item else "Set")).upper(),
                 "qty": _fmt_num(req_qty),
                 "mir": _fmt_num(req_qty),

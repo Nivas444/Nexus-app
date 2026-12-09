@@ -5588,6 +5588,13 @@
                 <!-- Dynamically populated rows -->
               </tbody>
             </table>
+            <!-- Submit icon appears centered below the last row ONLY when ALL Item Name rows are highlighted -->
+            <div id="pmMatDetailSubmitContainer" style="display: none; justify-content: center; align-items: center; margin-top: 16px; margin-bottom: 2px;">
+              <button type="button" class="toolbar-icon-btn" id="btnPmMatDetailSubmitToWh" onclick="submitPmSiteMaterialsToWarehouse()"
+                title="Submit to Warehouse (MIN)" aria-label="Submit" style="background: transparent; border: none; padding: 4px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;">
+                <img src="icons/Submit.svg" alt="Submit" width="36" height="36" style="display: block;">
+              </button>
+            </div>
           </div>
         </div>
 
@@ -5621,13 +5628,6 @@
               </thead>
               <tbody id="tblPmMatItemDetailsBody"></tbody>
             </table>
-            <!-- Submit icon appears centered below the last row when all rows are highlighted -->
-            <div id="pmMatItemSubmitContainer" style="display: none; justify-content: center; align-items: center; margin-top: 16px; margin-bottom: 2px;">
-              <button type="button" class="toolbar-icon-btn" id="btnPmMatItemSubmitToWh" onclick="submitPmMaterialItemToWarehouse()"
-                title="Submit to Warehouse" aria-label="Submit" style="background: transparent; border: none; padding: 4px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;">
-                <img src="icons/Submit.svg" alt="Submit" width="36" height="36" style="display: block;">
-              </button>
-            </div>
           </div>
         </div>
 
@@ -8264,12 +8264,12 @@
           </div>
         </div>
 
-        <!-- Project Payment Notes & Remarks Popup Tab (Matching Uploaded Mockup) -->
+        <!-- Project Payment Notes & Remarks Popup Tab (Only Remarks Column) -->
         <div class="side-form-card side-contact-popup" id="projectPaymentNotesModal"
-          style="display: none; width: 880px; max-width: 96vw;">
-          <!-- Header Ribbon Badge: Notes & Remarks + Close Button -->
+          style="display: none; width: 560px; max-width: 94vw; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); margin: 0; z-index: 1060;">
+          <!-- Header Ribbon Badge: Remarks + Close Button -->
           <div class="side-form-header">
-            <div class="side-form-title-badge" id="lblProjectPaymentNotesTitle">Notes &amp; Remarks</div>
+            <div class="side-form-title-badge" id="lblProjectPaymentNotesTitle">Remarks</div>
             <div class="side-header-top-icons">
               <button type="button" class="side-top-icon-btn" id="btnProjectNotesEditToggle" title="Edit Details"
                 aria-label="Edit Details" onclick="toggleProjectPaymentNotesEditMode()" style="display: none;">
@@ -8280,26 +8280,14 @@
             </div>
           </div>
 
-          <!-- Table Body Matching Uploaded Mockup -->
-          <div class="contact-table-wrap" style="padding: 0;">
-            <table class="contact-custom-table" id="tblProjectPaymentNotes">
+          <!-- Single Remarks Column Table -->
+          <div class="contact-table-wrap" style="padding: 0 20px 20px;">
+            <table class="contact-custom-table" id="tblProjectPaymentNotes" style="width: 100%; border-collapse: collapse;">
               <thead>
                 <tr>
                   <th
-                    style="width: 120px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center; border: 1px solid #ffffff;">
-                    <span>Date</span>
-                  </th>
-                  <th
-                    style="width: 150px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center; border: 1px solid #ffffff;">
-                    <span>Name</span>
-                  </th>
-                  <th
-                    style="width: 50ch; min-width: 450px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center; border: 1px solid #ffffff;">
+                    style="width: 100%; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center; border: 1px solid #ffffff; padding: 10px 12px;">
                     <span>Remarks</span>
-                  </th>
-                  <th
-                    style="width: 140px; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; text-align: center; border: 1px solid #ffffff;">
-                    <span>Status</span>
                   </th>
                 </tr>
               </thead>
@@ -8336,6 +8324,104 @@
               <!-- Dynamically rendered fields -->
             </div>
           </form>
+        </div>
+
+        <!-- Transfer Details Modal (Opened from Master Payment subpages Submit icon) -->
+        <div class="side-form-card side-contact-popup" id="transferDetailsModal"
+          style="display: none; width: 480px; max-width: 95vw; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); margin: 0; z-index: 1060; background: #ffffff; border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18); overflow: hidden;">
+          <!-- Header Ribbon Badge: Transfer Details + Red Close Button -->
+          <div class="side-form-header">
+            <div class="side-form-title-badge">Transfer Details</div>
+            <div class="side-header-top-icons">
+              <button type="button" class="side-form-close-btn" id="btnCloseTransferDetailsModal"
+                onclick="closePaymentTransferDetailsModal()" aria-label="Close transfer details">&times;</button>
+            </div>
+          </div>
+
+          <!-- Modal Form Body -->
+          <div class="transfer-details-body" style="padding: 28px 28px 20px 28px;">
+            <!-- 1. Select Bank -->
+            <div class="transfer-form-row"
+              style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 22px;">
+              <label class="transfer-form-label" for="selTransferBank"
+                style="font-size: 0.96rem; font-weight: 500; color: #475569; margin: 0;">Select Bank</label>
+              <div style="width: 230px; position: relative;">
+                <select class="form-input-control" id="selTransferBank"
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 4px 30px 4px 12px; font-size: 0.9rem; font-family: inherit; color: #1e293b; background: #ffffff; cursor: pointer; appearance: none; -webkit-appearance: none;">
+                  <option value="" disabled selected>Select Bank</option>
+                  <option value="hdfc">HDFC Bank - 0987</option>
+                  <option value="icici">ICICI Bank - 4321</option>
+                  <option value="sbi">State Bank of India - 5678</option>
+                  <option value="axis">Axis Bank - 1122</option>
+                  <option value="kotak">Kotak Mahindra Bank - 3344</option>
+                </select>
+                <span
+                  style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; display: flex; align-items: center; justify-content: center;">
+                  <img src="icons/dropdown-arrow.svg" alt="Select" width="16" height="16">
+                </span>
+              </div>
+            </div>
+
+            <!-- 2. IMPS Transfer Toggle -->
+            <div class="transfer-form-row"
+              style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 22px;">
+              <label class="transfer-form-label"
+                style="font-size: 0.96rem; font-weight: 500; color: #475569; margin: 0;">IMPS Transfer</label>
+              <div style="width: auto;">
+                <label class="toggle-slide-switch">
+                  <input type="checkbox" id="chkImpsTransfer">
+                  <span class="toggle-slide-slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <!-- 3. Partial Payment Toggle -->
+            <div class="transfer-form-row"
+              style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 22px;">
+              <label class="transfer-form-label"
+                style="font-size: 0.96rem; font-weight: 500; color: #475569; margin: 0;">Partial Payment</label>
+              <div style="width: auto;">
+                <label class="toggle-slide-switch">
+                  <input type="checkbox" id="chkPartialPayment" onchange="togglePartialPaymentField(this.checked)">
+                  <span class="toggle-slide-slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <!-- 4. Process payment (Dynamically displayed when Partial Payment is ON) -->
+            <div class="transfer-form-row" id="rowProcessPayment"
+              style="display: none; align-items: center; justify-content: space-between; margin-bottom: 22px;">
+              <label class="transfer-form-label" for="inpProcessPayment"
+                style="font-size: 0.96rem; font-weight: 500; color: #475569; margin: 0;">Process payment</label>
+              <div style="width: 230px;">
+                <input type="text" class="form-input-control" id="inpProcessPayment" placeholder="Enter amount"
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 4px 12px; font-size: 0.9rem; font-family: inherit; color: #1e293b; box-sizing: border-box;">
+              </div>
+            </div>
+
+            <!-- 5. Whatsapp receipt Toggle -->
+            <div class="transfer-form-row"
+              style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 26px;">
+              <label class="transfer-form-label"
+                style="font-size: 0.96rem; font-weight: 500; color: #475569; margin: 0;">Whatsapp receipt</label>
+              <div style="width: auto;">
+                <label class="toggle-slide-switch">
+                  <input type="checkbox" id="chkWhatsappReceipt">
+                  <span class="toggle-slide-slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Submit Icon Button Inside Tab Centered -->
+            <div
+              style="display: flex; justify-content: center; align-items: center; margin-top: 10px; margin-bottom: 6px;">
+              <button type="button" class="toolbar-icon-btn btn-submit-action" id="btnTransferDetailsSubmit"
+                onclick="submitPaymentTransferDetails()" aria-label="Submit"
+                style="cursor: pointer; background: transparent; border: none; padding: 6px; display: inline-flex; align-items: center; justify-content: center;">
+                <img src="icons/Submit.svg" alt="Submit" width="36" height="36">
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- Project Payment History Report Tab Card (Matching Uploaded Mockup) -->

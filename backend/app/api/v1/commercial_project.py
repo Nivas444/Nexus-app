@@ -1121,13 +1121,15 @@ def get_project_materials(
     po_no: Optional[str] = Query(None, description="PO Number to filter materials"),
     site_id: Optional[str] = Query(None, description="Site ID to filter materials"),
     db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
     _auth: AuthenticatedUser = Depends(get_current_user)
 ):
     """
-    Returns materials from project_materials table mapped with telecom_indus_po.
+    Returns materials from project_materials table mapped with telecom_indus_po,
+    indus_customer_gbpa (Item Name), and indus_customer_gpba_materials (Material Description).
     """
     service = CommercialProjectService(db)
-    items = service.get_project_materials(po_no=po_no, site_id=site_id)
+    items = service.get_project_materials(po_no=po_no, site_id=site_id, master_db=master_db)
     return {"success": True, "count": len(items), "data": items}
 
 
@@ -2648,6 +2650,74 @@ def _build_project_lookup_maps(db: Session):
     return by_po_site, by_po
 
 
+def _build_stn_role_name_map(master_db: Optional[Session]) -> Dict[str, str]:
+    """
+    Looks up active employee names from Master `company_employees` by designation/role
+    for STN Responsible column resolution.
+    """
+    role_names: Dict[str, str] = {}
+    if master_db is None:
+        return role_names
+    try:
+        from app.models.employee import CompanyEmployee
+        emps = master_db.query(
+            CompanyEmployee.employee_name,
+            CompanyEmployee.designation,
+            CompanyEmployee.department,
+        ).all()
+        for e in emps:
+            name = str(e.employee_name or "").strip()
+            if not name:
+                continue
+            desig = f"{e.designation or ''} {e.department or ''}".strip().lower()
+            if ("i-warehouse" in desig or "i warehouse" in desig or "indus warehouse" in desig) and "i_warehouse_manager" not in role_names:
+                role_names["i_warehouse_manager"] = name
+            elif "warehouse manager" in desig and "warehouse_manager" not in role_names:
+                role_names["warehouse_manager"] = name
+            elif "project manager" in desig and "project_manager" not in role_names:
+                role_names["project_manager"] = name
+            elif "supervisor" in desig and "supervisor" not in role_names:
+                role_names["supervisor"] = name
+    except Exception:
+        pass
+    return role_names
+
+
+def _resolve_stn_responsible(
+    status_val: Optional[str],
+    role_names: Optional[Dict[str, str]] = None,
+    project_manager_name: Optional[str] = None,
+) -> str:
+    """
+    Resolves the STN Responsible column value strictly according to status rules:
+      - BOQ Request Pending / BOQ Pending / Dispatch Pending -> Project Manager name or 'Project Manager'
+      - Dispatch Request Pending / Dispatch Approval Pending / Dispatch Planned -> I-Warehouse Manager name or 'I-Warehouse Manager'
+      - To be receive -> Supervisor / Warehouse Manager name or 'Supervisor / Warehouse Manager'
+      - Taken -> Warehouse Manager name or 'Warehouse Manager'
+      - I-map pending -> Supervisor name or 'Supervisor'
+    """
+    st = str(status_val or "").strip().lower()
+    rn = role_names or {}
+    pm_name = str(project_manager_name or "").strip() or rn.get("project_manager") or ""
+    iwh_name = rn.get("i_warehouse_manager") or ""
+    wh_name = rn.get("warehouse_manager") or ""
+    sup_name = rn.get("supervisor") or ""
+
+    if st in ("boq request pending", "boq pending", "dispatch pending"):
+        return pm_name or "Project Manager"
+    if st in ("dispatch request pending", "dispatch approval pending", "dispatch planned"):
+        return iwh_name or "I-Warehouse Manager"
+    if st in ("to be receive", "to be received"):
+        if sup_name and wh_name and sup_name.lower() != wh_name.lower():
+            return f"{sup_name} / {wh_name}"
+        return sup_name or wh_name or "Supervisor / Warehouse Manager"
+    if st == "taken":
+        return wh_name or "Warehouse Manager"
+    if st in ("i-map pending", "imap pending", "i map pending"):
+        return sup_name or "Supervisor"
+    return ""
+
+
 @router.get("/stn", summary="List STN items from indus_project_infra synced with GBPA infra_type=STN")
 def list_stn_infra_items(
     po_no: Optional[str] = Query(None),
@@ -2670,7 +2740,9 @@ def list_stn_infra_items(
 
     rows = q.order_by(IndusProjectInfra.infrastructure_management_id.asc()).all()
     by_po_site, by_po = _build_project_lookup_maps(db)
+    role_names = _build_stn_role_name_map(master_db)
 
+    dirty_commit = False
     result = []
     for r in rows:
         # Rule: when row contains no boq no and boq date and no set status, status is BOQ Request Pending
@@ -2679,16 +2751,13 @@ def list_stn_infra_items(
             st = r.status if r.status in ("BOQ Pending", "BOQ Request Pending") else "BOQ Request Pending"
         else:
             st = r.status or "Dispatch Request Pending"
-        if st == "Dispatch Pending":
-            st = "Dispatch Planned"
-            try:
-                r.status = "Dispatch Planned"
-                db.commit()
-            except Exception:
-                pass
         pk = str(r.po_no or "").strip().lower()
         sk = str(r.site_id or "").strip().lower()
         pinfo = by_po_site.get((pk, sk)) or by_po.get(pk) or {}
+        resolved_resp = _resolve_stn_responsible(st, role_names, pinfo.get("project_manager"))
+        if resolved_resp and (r.responsible or "").strip() != resolved_resp:
+            r.responsible = resolved_resp
+            dirty_commit = True
         ageing_str = ""
         if r.boq_date:
             from datetime import date as _date
@@ -2706,13 +2775,52 @@ def list_stn_infra_items(
             "installationType": r.installation_type or "",
             "qty": f"{float(r.qty):.2f}" if r.qty is not None else "",
             "status": st,
+            "responsible": resolved_resp or r.responsible or "",
             "ageing": ageing_str,
             "remarks": r.remarks or "",
             "documents": r.documents or None,
             "receivedLocation": r.received_location or "",
             "receivedBy": r.received_by or ""
         })
+    if dirty_commit:
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
     return {"success": True, "data": result}
+
+
+def _resolve_srn_responsible(
+    status_val: Optional[str],
+    role_names: Optional[Dict[str, str]] = None,
+    project_manager_name: Optional[str] = None,
+) -> str:
+    """
+    Resolves the SRN Responsible column value strictly according to status rules:
+      - BOQ Request Pending / BOQ Pending / Document Request Pending -> Project Manager name or 'Project Manager'
+      - Document Pending -> I-Warehouse Manager name or 'I-Warehouse Manager'
+      - To Be Complete -> Supervisor name or 'Supervisor'
+      - E-Way Bill To Be Process -> I-Warehouse Manager name or 'I-Warehouse Manager'
+      - To Be Return -> Warehouse / I-Warehouse Manager name or 'Warehouse / I-Warehouse Manager'
+    """
+    st = str(status_val or "").strip().lower()
+    rn = role_names or {}
+    pm_name = str(project_manager_name or "").strip() or rn.get("project_manager") or ""
+    iwh_name = rn.get("i_warehouse_manager") or ""
+    wh_name = rn.get("warehouse_manager") or ""
+    sup_name = rn.get("supervisor") or ""
+
+    if st in ("boq request pending", "boq pending", "document request pending"):
+        return pm_name or "Project Manager"
+    if st in ("document pending", "e-way bill to be process", "eway bill to be process", "e-way bill to be processed"):
+        return iwh_name or "I-Warehouse Manager"
+    if st in ("to be complete", "to be completed"):
+        return sup_name or "Supervisor"
+    if st in ("to be return", "to be returned"):
+        if wh_name and iwh_name and wh_name.lower() != iwh_name.lower():
+            return f"{wh_name} / {iwh_name}"
+        return wh_name or iwh_name or "Warehouse / I-Warehouse Manager"
+    return ""
 
 
 @router.get("/srn", summary="List SRN items from indus_project_infra synced with GBPA infra_type=SRN")
@@ -2737,17 +2845,23 @@ def list_srn_infra_items(
 
     rows = q.order_by(IndusProjectInfra.infrastructure_management_id.asc()).all()
     by_po_site, by_po = _build_project_lookup_maps(db)
+    role_names = _build_stn_role_name_map(master_db)
 
+    dirty_commit = False
     result = []
     for r in rows:
         has_no_boq = (not r.boq_number or not str(r.boq_number).strip()) and not r.boq_date
         if has_no_boq:
             st = r.status if r.status in ("BOQ Pending", "BOQ Request Pending") else "BOQ Request Pending"
         else:
-            st = r.status or "BOQ Request Pending"
+            st = r.status or "Document Request Pending"
         pk = str(r.po_no or "").strip().lower()
         sk = str(r.site_id or "").strip().lower()
         pinfo = by_po_site.get((pk, sk)) or by_po.get(pk) or {}
+        resolved_resp = _resolve_srn_responsible(st, role_names, pinfo.get("project_manager"))
+        if resolved_resp and (r.responsible or "").strip() != resolved_resp:
+            r.responsible = resolved_resp
+            dirty_commit = True
         result.append({
             "id": r.infrastructure_management_id,
             "srnNo": r.document_number or "",
@@ -2759,19 +2873,26 @@ def list_srn_infra_items(
             "infraDescription": r.infra_description or "",
             "qty": f"{float(r.qty):.2f}" if r.qty is not None else "",
             "status": st,
+            "responsible": resolved_resp or r.responsible or "",
             "ageing": f"{r.boq_ageing} Days" if r.boq_ageing is not None else "",
             "remarks": r.remarks or "",
             "documents": r.documents or None,
             "materialDispatchDate": r.document_date.strftime("%Y-%m-%d") if r.document_date else "",
             "dispatchDate": r.document_date.strftime("%Y-%m-%d") if r.document_date else ""
         })
+    if dirty_commit:
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
     return {"success": True, "data": result}
 
 
 @router.post("/srn/boq", summary="Update BOQ details for SRN row in indus_project_infra")
 def update_srn_boq_details(
     payload: dict,
-    db: Session = Depends(get_project_db)
+    db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
 ):
     from app.models.commercial_project import IndusProjectInfra
     from datetime import datetime
@@ -2810,6 +2931,9 @@ def update_srn_boq_details(
     if not record and srn_no:
         record = db.query(IndusProjectInfra).filter(IndusProjectInfra.document_number == str(srn_no).strip()).first()
 
+    role_names = _build_stn_role_name_map(master_db)
+    resolved_resp = _resolve_srn_responsible("Document Request Pending", role_names)
+
     if not record:
         record = IndusProjectInfra(
             company_name="Nexus",
@@ -2819,7 +2943,8 @@ def update_srn_boq_details(
             boq_date=boq_date,
             infra_description=str(infra_desc).strip() if infra_desc else None,
             qty=qty_val,
-            status="Document Pending"
+            status="Document Request Pending",
+            responsible=resolved_resp,
         )
         db.add(record)
     else:
@@ -2829,7 +2954,8 @@ def update_srn_boq_details(
             record.infra_description = str(infra_desc).strip()
         if qty_val is not None:
             record.qty = qty_val
-        record.status = "Document Pending"
+        record.status = "Document Request Pending"
+        record.responsible = resolved_resp
 
     db.commit()
     db.refresh(record)
@@ -2843,7 +2969,8 @@ def update_srn_boq_details(
             "boqDate": record.boq_date.strftime("%Y-%m-%d") if record.boq_date else "",
             "infraDescription": record.infra_description or "",
             "qty": f"{float(record.qty):.2f}" if record.qty is not None else "",
-            "status": record.status
+            "status": record.status,
+            "responsible": record.responsible or resolved_resp,
         }
     }
 
@@ -2851,7 +2978,8 @@ def update_srn_boq_details(
 @router.post("/srn/status", summary="Update status for SRN row in indus_project_infra")
 def update_srn_status(
     payload: dict,
-    db: Session = Depends(get_project_db)
+    db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
 ):
     from app.models.commercial_project import IndusProjectInfra
 
@@ -2873,12 +3001,16 @@ def update_srn_status(
     if not record and srn_no:
         record = db.query(IndusProjectInfra).filter(IndusProjectInfra.document_number == str(srn_no).strip()).first()
 
+    role_names = _build_stn_role_name_map(master_db)
+    resolved_resp = _resolve_srn_responsible(req_status, role_names)
+
     if not record:
         record = IndusProjectInfra(
             company_name="Nexus",
             document_type="SRN",
             document_number=str(srn_no or "SRN-2026-001").strip(),
-            status=str(req_status).strip()
+            status=str(req_status).strip(),
+            responsible=resolved_resp,
         )
         if received_by is not None:
             record.received_by = str(received_by).strip()
@@ -2887,6 +3019,8 @@ def update_srn_status(
         db.add(record)
     else:
         record.status = str(req_status).strip()
+        if resolved_resp:
+            record.responsible = resolved_resp
         if received_by is not None:
             record.received_by = str(received_by).strip()
         if received_location is not None:
@@ -2900,10 +3034,11 @@ def update_srn_status(
         "success": True,
         "data": {
             "id": record.infrastructure_management_id,
-            "srnNo": record.document_number,
+            "srnNo": record.document_number or "",
             "status": record.status,
+            "responsible": record.responsible or resolved_resp,
             "receivedBy": record.received_by or "",
-            "receivedLocation": record.received_location or ""
+            "receivedLocation": record.received_location or "",
         }
     }
 
@@ -2911,7 +3046,8 @@ def update_srn_status(
 @router.post("/stn/boq", summary="Update BOQ details for STN row in indus_project_infra")
 def update_stn_boq_details(
     payload: dict,
-    db: Session = Depends(get_project_db)
+    db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
 ):
     from app.models.commercial_project import IndusProjectInfra
     from datetime import datetime
@@ -2951,6 +3087,9 @@ def update_stn_boq_details(
     if not record and stn_no:
         record = db.query(IndusProjectInfra).filter(IndusProjectInfra.document_number == str(stn_no).strip()).first()
 
+    role_names = _build_stn_role_name_map(master_db)
+    resolved_resp = _resolve_stn_responsible("Dispatch Request Pending", role_names)
+
     if not record:
         record = IndusProjectInfra(
             company_name="Nexus",
@@ -2961,7 +3100,8 @@ def update_stn_boq_details(
             infra_description=str(infra_desc).strip() if infra_desc else None,
             installation_type=str(install_type).strip() if install_type else None,
             qty=qty_val,
-            status="Dispatch Request Pending"
+            status="Dispatch Request Pending",
+            responsible=resolved_resp,
         )
         db.add(record)
     else:
@@ -2974,6 +3114,7 @@ def update_stn_boq_details(
         if qty_val is not None:
             record.qty = qty_val
         record.status = "Dispatch Request Pending"
+        record.responsible = resolved_resp
 
     db.commit()
     db.refresh(record)
@@ -2988,7 +3129,8 @@ def update_stn_boq_details(
             "infraDescription": record.infra_description or "",
             "installationType": record.installation_type or "",
             "qty": f"{float(record.qty):.2f}" if record.qty is not None else "",
-            "status": record.status
+            "status": record.status,
+            "responsible": record.responsible or resolved_resp,
         }
     }
 
@@ -2996,7 +3138,8 @@ def update_stn_boq_details(
 @router.post("/stn/dispatch", summary="Update dispatch details for STN row in indus_project_infra")
 def update_stn_dispatch_details(
     payload: dict,
-    db: Session = Depends(get_project_db)
+    db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
 ):
     from app.models.commercial_project import IndusProjectInfra
 
@@ -3021,6 +3164,9 @@ def update_stn_dispatch_details(
     if not record and stn_no:
         record = db.query(IndusProjectInfra).filter(IndusProjectInfra.document_number == str(stn_no).strip()).first()
 
+    role_names = _build_stn_role_name_map(master_db)
+    resolved_resp = _resolve_stn_responsible(final_status, role_names)
+
     if not record:
         record = IndusProjectInfra(
             company_name="Nexus",
@@ -3028,7 +3174,8 @@ def update_stn_dispatch_details(
             document_number=str(stn_no or "STN-2026-001").strip(),
             received_location=final_location,
             received_by=final_receipt_name,
-            status=final_status
+            status=final_status,
+            responsible=resolved_resp,
         )
         db.add(record)
     else:
@@ -3036,6 +3183,7 @@ def update_stn_dispatch_details(
             record.received_location = final_location
             record.received_by = final_receipt_name
         record.status = final_status
+        record.responsible = resolved_resp
 
     db.commit()
     db.refresh(record)
@@ -3047,7 +3195,8 @@ def update_stn_dispatch_details(
             "stnNo": record.document_number,
             "receivedLocation": record.received_location,
             "receivedBy": record.received_by or "",
-            "status": record.status
+            "status": record.status,
+            "responsible": record.responsible or resolved_resp,
         }
     }
 

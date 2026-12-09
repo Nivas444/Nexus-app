@@ -248,6 +248,7 @@ class IndusProjectInfra(Base):
     srn_ge_number = Column(String(100), nullable=True)
     srn_ge_date = Column(Date, nullable=True)
     status = Column(String(50), nullable=True)
+    responsible = Column(String(255), nullable=True)
     dispatch_to = Column(String(255), nullable=True)
     dispatch_by = Column(String(255), nullable=True)
     transport_type = Column(String(100), nullable=True)

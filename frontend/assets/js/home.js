@@ -11446,18 +11446,45 @@ window.loadPmWorklistMaterialsFromApi = async function(forceReload = false) {
         });
         nextDetailStore[rowId] = [];
       }
-      nextDetailStore[rowId].push({
-        id: m.id || `pmat-${rowId}-${nextDetailStore[rowId].length + 1}`,
-        materialManagementId: m.materialManagementId,
-        materialType: m.materialType || '',
-        materialName: m.materialName || m.boqName || '',
-        itemCode: m.itemCode || '',
-        materialsDescription: m.materialsDescription || m.materialName || m.boqName || '',
-        uom: m.uom || '',
-        qty: m.qty || m.mir || '0.00',
-        selected: false,
-        highlighted: false
-      });
+      const resolvedItemName = String(m.itemName || m.materialName || m.boqName || '').trim();
+      const gbpaList = Array.isArray(m.gbpaMaterials) ? m.gbpaMaterials : [];
+      const rawDesc = String(m.materialsDescription || '').trim();
+      const poDesc = String(m.poDescription || '').trim();
+      const isDescPoLike = !rawDesc ||
+        (poDesc && rawDesc.toLowerCase() === poDesc.toLowerCase()) ||
+        (resolvedItemName && rawDesc.toLowerCase() === resolvedItemName.toLowerCase());
+      if (gbpaList.length > 0 && (isDescPoLike || gbpaList.some(gm => String(gm.materialDescription || '').trim().toLowerCase() === rawDesc.toLowerCase()))) {
+        gbpaList.forEach((gm, gIdx) => {
+          nextDetailStore[rowId].push({
+            id: `${m.id || `pmat-${rowId}-${nextDetailStore[rowId].length + 1}`}-g${gIdx + 1}`,
+            materialManagementId: m.materialManagementId,
+            materialType: gm.materialType || m.materialType || '',
+            materialName: resolvedItemName,
+            itemCode: m.itemCode || '',
+            materialCode: gm.materialCode || '',
+            materialsDescription: String(gm.materialDescription || rawDesc || resolvedItemName).trim(),
+            uom: gm.uom || m.uom || '',
+            qty: m.qty || m.mir || '0.00',
+            rate: m.raw_rate || m.rate || 0,
+            selected: false,
+            highlighted: false
+          });
+        });
+      } else {
+        nextDetailStore[rowId].push({
+          id: m.id || `pmat-${rowId}-${nextDetailStore[rowId].length + 1}`,
+          materialManagementId: m.materialManagementId,
+          materialType: m.materialType || '',
+          materialName: resolvedItemName,
+          itemCode: m.itemCode || '',
+          materialsDescription: rawDesc || resolvedItemName,
+          uom: m.uom || '',
+          qty: m.qty || m.mir || '0.00',
+          rate: m.raw_rate || m.rate || 0,
+          selected: false,
+          highlighted: false
+        });
+      }
     });
 
     pmMaterialsDataStore = Array.from(groupedMap.values());
@@ -11472,6 +11499,9 @@ window.loadPmWorklistMaterialsFromApi = async function(forceReload = false) {
       } else if (typeof renderApp === 'function') {
         renderApp();
       }
+    }
+    if (typeof renderWorklistFooter === 'function') {
+      renderWorklistFooter();
     }
   } catch (err) {
     console.warn('Error loading PM Worklist Materials from project_materials:', err);
@@ -11871,6 +11901,7 @@ async function loadWorklistSrnFromApi() {
           filteredDataset = [...currentDataset];
           if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
         }
+        if (typeof renderWorklistFooter === 'function') renderWorklistFooter();
       }
     }
   } catch (err) {
@@ -11915,13 +11946,61 @@ function computeStnAgeingFromBoqDate(boqDateStr) {
   return `${diffDays} Days`;
 }
 
+function resolveSrnResponsibleLabel(row) {
+  if (!row) return '';
+  const st = String(row.status || '').trim().toLowerCase();
+  const savedResp = String(row.responsible || '').trim();
+  const siteLow = String(row.siteName || row.siteId || '').trim().toLowerCase();
+  if (savedResp && savedResp.toLowerCase() !== 'warehouse' && savedResp.toLowerCase() !== 'site' && (!siteLow || savedResp.toLowerCase() !== siteLow)) {
+    return savedResp;
+  }
+  if (st === 'boq request pending' || st === 'boq pending' || st === 'document request pending') {
+    return 'Project Manager';
+  }
+  if (st === 'document pending' || st === 'e-way bill to be process' || st === 'eway bill to be process' || st === 'e-way bill to be processed') {
+    return 'I-Warehouse Manager';
+  }
+  if (st === 'to be complete' || st === 'to be completed') {
+    return 'Supervisor';
+  }
+  if (st === 'to be return' || st === 'to be returned') {
+    return 'Warehouse / I-Warehouse Manager';
+  }
+  return savedResp;
+}
+
+function resolveStnResponsibleLabel(row) {
+  if (!row) return '';
+  const st = String(row.status || '').trim().toLowerCase();
+  const savedResp = String(row.responsible || '').trim();
+  const siteLow = String(row.siteName || row.siteId || '').trim().toLowerCase();
+  // Never display siteName or Warehouse as Responsible
+  if (savedResp && savedResp.toLowerCase() !== 'warehouse' && savedResp.toLowerCase() !== 'site' && (!siteLow || savedResp.toLowerCase() !== siteLow)) {
+    return savedResp;
+  }
+  if (st === 'boq request pending' || st === 'boq pending' || st === 'dispatch pending') {
+    return 'Project Manager';
+  }
+  if (st === 'dispatch request pending' || st === 'dispatch approval pending' || st === 'dispatch planned') {
+    return 'I-Warehouse Manager';
+  }
+  if (st === 'to be receive' || st === 'to be received') {
+    return 'Supervisor / Warehouse Manager';
+  }
+  if (st === 'taken') {
+    return 'Warehouse Manager';
+  }
+  if (st === 'i-map pending' || st === 'imap pending' || st === 'i map pending') {
+    return 'Supervisor';
+  }
+  return savedResp;
+}
+
 function normalizeWorklistStnItem(item, idx = 0) {
   let st = item.status;
   if (!st) {
     const hasNoBoq = (!item.boqNo || !String(item.boqNo).trim()) && (!item.boqDate || !String(item.boqDate).trim());
     st = hasNoBoq ? 'BOQ Request Pending' : 'Dispatch Request Pending';
-  } else if (st === 'Dispatch Pending') {
-    st = 'Dispatch Planned';
   }
   const hasQtyVal = item.qty !== undefined && item.qty !== null && String(item.qty).trim() !== '';
   const stLow = String(st || '').trim().toLowerCase();
@@ -11929,7 +12008,7 @@ function normalizeWorklistStnItem(item, idx = 0) {
   const hasSavedTakenMember = stLow === 'taken' && !!(item.receivedBy || item.received_by);
   const isPerm = !!item.isPermanentHighlighted || hasSavedShipTo || hasSavedTakenMember;
   const computedAgeing = item.boqDate ? computeStnAgeingFromBoqDate(item.boqDate) : '';
-  return {
+  const normalized = {
     ...item,
     status: st,
     stnNo: item.stnNo || '',
@@ -11939,6 +12018,7 @@ function normalizeWorklistStnItem(item, idx = 0) {
     installationType: item.installationType || item.installation_type || '',
     receivedLocation: item.receivedLocation || item.received_location || '',
     receivedBy: item.receivedBy || item.received_by || '',
+    responsible: item.responsible || '',
     dispatchDate: item.dispatchDate || item.materialDispatchDate || item.material_dispatch_date || item.documentDate || '',
     materialDispatchDate: item.materialDispatchDate || item.dispatchDate || item.material_dispatch_date || item.documentDate || '',
     qty: hasQtyVal ? normalizeWorklistQtyVal(item.qty) : '',
@@ -11947,6 +12027,8 @@ function normalizeWorklistStnItem(item, idx = 0) {
     isPermanentHighlighted: isPerm,
     isGreenFont: !!item.isGreenFont || isPerm
   };
+  normalized.responsible = resolveStnResponsibleLabel(normalized);
+  return normalized;
 }
 
 let worklistStnData = [];
@@ -11967,6 +12049,7 @@ async function loadWorklistStnFromApi() {
           filteredDataset = [...currentDataset];
           if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
         }
+        if (typeof renderWorklistFooter === 'function') renderWorklistFooter();
       }
     }
   } catch (err) {
@@ -18422,18 +18505,49 @@ window.openPmMaterialsDetailModal = async function(rowId) {
     try {
       const res = await window.NexusApi.commercial.getProjectMaterials(row.poNo || null, row.siteId || null);
       const rows = (res && Array.isArray(res.data)) ? res.data : (Array.isArray(res) ? res : []);
-      pmMaterialsDetailStore[row.id] = rows.map((m, idx) => ({
-        id: m.id || `pmat-${row.id}-${idx + 1}`,
-        materialManagementId: m.materialManagementId,
-        materialType: m.materialType || '',
-        materialName: m.materialName || m.boqName || '',
-        itemCode: m.itemCode || '',
-        materialsDescription: m.materialsDescription || m.materialName || m.boqName || '',
-        uom: m.uom || '',
-        qty: m.qty || m.mir || '0.00',
-        selected: false,
-        highlighted: false
-      }));
+      const mapped = [];
+      rows.forEach((m, idx) => {
+        const resolvedItemName = String(m.itemName || m.materialName || m.boqName || '').trim();
+        const gbpaList = Array.isArray(m.gbpaMaterials) ? m.gbpaMaterials : [];
+        const rawDesc = String(m.materialsDescription || '').trim();
+        const poDesc = String(m.poDescription || '').trim();
+        const isDescPoLike = !rawDesc ||
+          (poDesc && rawDesc.toLowerCase() === poDesc.toLowerCase()) ||
+          (resolvedItemName && rawDesc.toLowerCase() === resolvedItemName.toLowerCase());
+        if (gbpaList.length > 0 && (isDescPoLike || gbpaList.some(gm => String(gm.materialDescription || '').trim().toLowerCase() === rawDesc.toLowerCase()))) {
+          gbpaList.forEach((gm, gIdx) => {
+            mapped.push({
+              id: `${m.id || `pmat-${row.id}-${idx + 1}`}-g${gIdx + 1}`,
+              materialManagementId: m.materialManagementId,
+              materialType: gm.materialType || m.materialType || '',
+              materialName: resolvedItemName,
+              itemCode: m.itemCode || '',
+              materialCode: gm.materialCode || '',
+              materialsDescription: String(gm.materialDescription || rawDesc || resolvedItemName).trim(),
+              uom: gm.uom || m.uom || '',
+              qty: m.qty || m.mir || '0.00',
+              rate: m.raw_rate || m.rate || 0,
+              selected: false,
+              highlighted: false
+            });
+          });
+        } else {
+          mapped.push({
+            id: m.id || `pmat-${row.id}-${idx + 1}`,
+            materialManagementId: m.materialManagementId,
+            materialType: m.materialType || '',
+            materialName: resolvedItemName,
+            itemCode: m.itemCode || '',
+            materialsDescription: rawDesc || resolvedItemName,
+            uom: m.uom || '',
+            qty: m.qty || m.mir || '0.00',
+            rate: m.raw_rate || m.rate || 0,
+            selected: false,
+            highlighted: false
+          });
+        }
+      });
+      pmMaterialsDetailStore[row.id] = mapped;
     } catch (e) {
       pmMaterialsDetailStore[row.id] = [];
     }
@@ -18503,25 +18617,34 @@ window.renderPmMaterialDetailTable = function() {
     }
   });
 
+  const submitWrap = document.getElementById('pmMatDetailSubmitContainer');
+
   if (uniqueItemNames.length === 0) {
     tbody.innerHTML = `<tr><td style="text-align: center; padding: 32px; color: #64748b; font-size: 0.95rem;">No material items available.</td></tr>`;
+    if (submitWrap) submitWrap.style.display = 'none';
     return;
   }
 
   const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  let allItemNamesHighlighted = uniqueItemNames.length > 0;
   tbody.innerHTML = uniqueItemNames.map(itemName => {
     const groupItems = allItems.filter(it => String(it.materialName || '').trim().toLowerCase() === itemName.toLowerCase());
-    const allSent = groupItems.length > 0 && groupItems.every(it => !!it.highlighted);
-    const rowBgStyle = allSent ? 'background-color: #dcfce7 !important;' : '';
-    const safeArg = itemName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const allApproved = groupItems.length > 0 && groupItems.every(it => !!it.highlighted);
+    if (!allApproved) allItemNamesHighlighted = false;
+    const rowBgStyle = allApproved ? 'background-color: #dcfce7 !important;' : '';
     return `
-      <tr style="border-bottom: 1px solid #e2e8f0; ${rowBgStyle}">
+      <tr data-item-name="${esc(itemName)}" onclick="openPmMaterialItemDetailModal(this.dataset.itemName); return false;" style="border-bottom: 1px solid #e2e8f0; cursor: pointer; ${rowBgStyle}">
         <td style="text-align: left !important; vertical-align: middle; padding: 10px 14px; font-weight: 600; color: #0454e4;" title="${esc(itemName)}">
-          <a href="#" class="clickable-project-link" onclick="openPmMaterialItemDetailModal('${safeArg}'); return false;" style="color: #0454e4; font-weight: 600; text-decoration: none; cursor: pointer;">${esc(itemName)}</a>
+          <a href="#" class="clickable-project-link" data-item-name="${esc(itemName)}" onclick="event.stopPropagation(); openPmMaterialItemDetailModal(this.dataset.itemName); return false;" style="color: #0454e4; font-weight: 600; text-decoration: none; cursor: pointer;">${esc(itemName)}</a>
         </td>
       </tr>
     `;
   }).join('');
+
+  if (submitWrap) {
+    const allSiteItemsHighlighted = allItems.length > 0 && allItems.every(it => !!it.highlighted);
+    submitWrap.style.display = (allItemNamesHighlighted && allSiteItemsHighlighted) ? 'flex' : 'none';
+  }
 };
 
 window.openPmMaterialItemDetailModal = function(itemName) {
@@ -18568,9 +18691,9 @@ window.renderPmMaterialItemDetailTable = function() {
     tickBtn.style.display = hasSelected ? 'inline-flex' : 'none';
   }
 
-  const allHighlighted = itemRows.length > 0 && itemRows.every(it => !!it.highlighted);
+  // Submit icon must NOT appear inside the inner Item Name modal (it appears in the parent Item Name list once all rows are highlighted)
   if (submitWrap) {
-    submitWrap.style.display = allHighlighted ? 'flex' : 'none';
+    submitWrap.style.display = 'none';
   }
 
   if (itemRows.length === 0) {
@@ -18622,8 +18745,47 @@ window.confirmPmMaterialItemSelection = function() {
   });
 
   renderPmMaterialItemDetailTable();
+  if (typeof renderPmMaterialDetailTable === 'function') {
+    renderPmMaterialDetailTable();
+  }
+  const allForItemHighlighted = (window.currentPmMaterialItems || [])
+    .filter(it => String(it.materialName || '').trim().toLowerCase() === targetName)
+    .every(it => !!it.highlighted);
   if (typeof showToast === 'function') {
-    showToast(`${selectedRows.length} row${selectedRows.length > 1 ? 's' : ''} highlighted`);
+    showToast(allForItemHighlighted
+      ? 'All rows approved for this Item Name'
+      : `${selectedRows.length} row${selectedRows.length > 1 ? 's' : ''} highlighted`);
+  }
+};
+
+window.submitPmSiteMaterialsToWarehouse = function() {
+  const modalRow = window.activePmMaterialModalRow;
+  const allItems = window.currentPmMaterialItems || [];
+  const approvedRows = allItems.filter(it => !!it.highlighted);
+  if (!modalRow || approvedRows.length === 0) return;
+
+  if (typeof window.syncPmApprovedMaterialsToMin === 'function') {
+    window.syncPmApprovedMaterialsToMin(modalRow, approvedRows);
+  }
+
+  // Remove submitted site from Materials worklist
+  if (typeof pmMaterialsDetailStore !== 'undefined' && modalRow.id) {
+    delete pmMaterialsDetailStore[modalRow.id];
+  }
+  window.currentPmMaterialItems = [];
+  if (typeof pmMaterialsDataStore !== 'undefined' && Array.isArray(pmMaterialsDataStore)) {
+    const idx = pmMaterialsDataStore.findIndex(r => String(r.id) === String(modalRow.id));
+    if (idx >= 0) pmMaterialsDataStore.splice(idx, 1);
+  }
+  if (typeof currentDataset !== 'undefined' && Array.isArray(currentDataset)) {
+    currentDataset = currentDataset.filter(r => String(r.id) !== String(modalRow.id));
+  }
+
+  closePmMaterialsDetailModal();
+  if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+  if (typeof renderWorklistFooter === 'function') renderWorklistFooter();
+  if (typeof showToast === 'function') {
+    showToast('All approved materials submitted to Warehouse (MIN)!');
   }
 };
 
@@ -23147,6 +23309,9 @@ window.syncProjectExpensesToPaymentData = window.loadMasterPaymentDataFromApi = 
               applyFiltersAndRender();
             }
           }
+        }
+        if (typeof renderWorklistFooter === 'function') {
+          renderWorklistFooter();
         }
       }
     } catch(err) {
@@ -39465,12 +39630,9 @@ window.handleWorklistStnTickAction = function() {
     showToast('Please select at least one row.');
     return;
   }
-  const boqRows = selectedRows.filter(r => {
-    const s = String(r.status || '').trim().toLowerCase();
-    return s === 'boq request pending' || s === 'boq pending';
-  });
-  if (boqRows.length > 0) {
-    openAddStnBoqModal(boqRows);
+  const boqPendingRows = selectedRows.filter(r => String(r.status || '').trim().toLowerCase() === 'boq pending');
+  if (boqPendingRows.length > 0) {
+    openAddStnBoqModal(boqPendingRows);
     return;
   }
   const dispatchReqRows = selectedRows.filter(r => String(r.status || '').trim().toLowerCase() === 'dispatch request pending');
@@ -39478,7 +39640,7 @@ window.handleWorklistStnTickAction = function() {
     openAddStnDispatchModal(dispatchReqRows);
     return;
   }
-  showToast('Please select rows with BOQ Request Pending or Dispatch Request Pending status.');
+  showToast('Please select rows with BOQ Pending or Dispatch Request Pending status.');
 };
 
 window.handleWorklistSrnTickAction = async function() {
@@ -39487,13 +39649,10 @@ window.handleWorklistSrnTickAction = async function() {
     showToast('Please select at least one row.');
     return;
   }
-  const boqRows = selectedRows.filter(r => {
-    const s = String(r.status || '').trim().toLowerCase();
-    return s === 'boq request pending' || s === 'boq pending';
-  });
-  if (boqRows.length > 0) {
-    window._pendingBoqSrnRows = boqRows;
-    openAddStnBoqModal(boqRows);
+  const boqPendingRows = selectedRows.filter(r => String(r.status || '').trim().toLowerCase() === 'boq pending');
+  if (boqPendingRows.length > 0) {
+    window._pendingBoqSrnRows = boqPendingRows;
+    openAddStnBoqModal(boqPendingRows);
     return;
   }
   const docPendingRows = selectedRows.filter(r => String(r.status || '').trim().toLowerCase() === 'document pending');
@@ -39918,7 +40077,7 @@ window.submitAddStnBoqForm = async function() {
     return;
   }
 
-  const nextStatus = isSrn ? 'Document Pending' : 'Dispatch Request Pending';
+  const nextStatus = isSrn ? 'Document Request Pending' : 'Dispatch Request Pending';
 
   for (const row of targetRows) {
     row.boqNo = boqNo;
@@ -39957,13 +40116,20 @@ window.submitAddStnBoqForm = async function() {
         });
         if (res.ok) {
           const resJson = await res.json();
-          if (resJson && resJson.data && resJson.data.id) {
-            row.id = resJson.data.id;
-            if (storeRow) storeRow.id = resJson.data.id;
+          if (resJson && resJson.data) {
+            if (resJson.data.id) {
+              row.id = resJson.data.id;
+              if (storeRow) storeRow.id = resJson.data.id;
+            }
+            const nextResp = resJson.data.responsible || resolveSrnResponsibleLabel({ status: nextStatus });
+            row.responsible = nextResp;
+            if (storeRow) storeRow.responsible = nextResp;
           }
         }
       } catch(e) {
         console.warn('API error saving SRN BOQ:', e);
+        row.responsible = resolveSrnResponsibleLabel({ status: nextStatus });
+        if (storeRow) storeRow.responsible = row.responsible;
       }
     } else {
       const storeRow = worklistStnData.find(sr => String(sr.id) === String(row.id));
@@ -39993,13 +40159,20 @@ window.submitAddStnBoqForm = async function() {
         });
         if (res.ok) {
           const resJson = await res.json();
-          if (resJson && resJson.data && resJson.data.id) {
-            row.id = resJson.data.id;
-            if (storeRow) storeRow.id = resJson.data.id;
+          if (resJson && resJson.data) {
+            if (resJson.data.id) {
+              row.id = resJson.data.id;
+              if (storeRow) storeRow.id = resJson.data.id;
+            }
+            const nextResp = resJson.data.responsible || resolveStnResponsibleLabel({ status: nextStatus });
+            row.responsible = nextResp;
+            if (storeRow) storeRow.responsible = nextResp;
           }
         }
       } catch(e) {
         console.warn('API error saving STN BOQ:', e);
+        row.responsible = resolveStnResponsibleLabel({ status: nextStatus });
+        if (storeRow) storeRow.responsible = row.responsible;
       }
     }
   }
@@ -40029,17 +40202,19 @@ window.sendStnBoqRequestMail = async function() {
   let updatedCount = 0;
   for (const row of selectedRows) {
     row.status = 'BOQ Pending';
+    row.responsible = resolveStnResponsibleLabel({ status: 'BOQ Pending' });
     row.selected = false;
     const storeRow = worklistStnData.find(sr => String(sr.id) === String(row.id) || String(sr.stnNo) === String(row.stnNo));
     if (storeRow) {
       storeRow.status = 'BOQ Pending';
+      storeRow.responsible = row.responsible;
       storeRow.selected = false;
     }
     updatedCount++;
 
     // Persist to indus_project_infra table in Project DB
     try {
-      await fetch('/api/v1/commercial/stn/dispatch', {
+      const res = await fetch('/api/v1/commercial/stn/dispatch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -40048,6 +40223,13 @@ window.sendStnBoqRequestMail = async function() {
           status: 'BOQ Pending'
         })
       });
+      if (res.ok) {
+        const resJson = await res.json();
+        if (resJson && resJson.data && resJson.data.responsible) {
+          row.responsible = resJson.data.responsible;
+          if (storeRow) storeRow.responsible = resJson.data.responsible;
+        }
+      }
     } catch(e) {
       console.warn('API error updating STN status to BOQ Pending:', e);
     }
@@ -40365,13 +40547,20 @@ window.submitAddStnDispatchForm = async function() {
       });
       if (res.ok) {
         const resJson = await res.json();
-        if (resJson && resJson.data && resJson.data.id) {
-          row.id = resJson.data.id;
-          if (storeRow) storeRow.id = resJson.data.id;
+        if (resJson && resJson.data) {
+          if (resJson.data.id) {
+            row.id = resJson.data.id;
+            if (storeRow) storeRow.id = resJson.data.id;
+          }
+          const nextResp = resJson.data.responsible || resolveStnResponsibleLabel({ status: nextStatus });
+          row.responsible = nextResp;
+          if (storeRow) storeRow.responsible = nextResp;
         }
       }
     } catch(e) {
       console.warn('API error saving STN Dispatch:', e);
+      row.responsible = resolveStnResponsibleLabel({ status: nextStatus });
+      if (storeRow) storeRow.responsible = row.responsible;
     }
   }
 
@@ -40596,16 +40785,18 @@ window.sendSrnBoqRequestMail = async function() {
   let updatedCount = 0;
   for (const row of selectedRows) {
     row.status = 'BOQ Pending';
+    row.responsible = resolveSrnResponsibleLabel({ status: 'BOQ Pending' });
     row.selected = false;
     const storeRow = worklistSrnData.find(sr => String(sr.id) === String(row.id) || String(sr.srnNo) === String(row.srnNo));
     if (storeRow) {
       storeRow.status = 'BOQ Pending';
+      storeRow.responsible = row.responsible;
       storeRow.selected = false;
     }
     updatedCount++;
 
     try {
-      await fetch('/api/v1/commercial/srn/status', {
+      const res = await fetch('/api/v1/commercial/srn/status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -40614,6 +40805,13 @@ window.sendSrnBoqRequestMail = async function() {
           status: 'BOQ Pending'
         })
       });
+      if (res.ok) {
+        const resJson = await res.json();
+        if (resJson && resJson.data && resJson.data.responsible) {
+          row.responsible = resJson.data.responsible;
+          if (storeRow) storeRow.responsible = resJson.data.responsible;
+        }
+      }
     } catch(e) {
       console.warn('API error updating SRN status to BOQ Pending:', e);
     }
@@ -42438,6 +42636,34 @@ window.exportPmWorklistToCsv = async function() {
   const statusName = (currentWorklistView || 'PM_Worklist').toUpperCase();
   const dateStamp = new Date().toISOString().slice(0, 10);
 
+  // For Active Projects page, directly download CSV with the exact YTS 14-column format (incl. Support Required, Pending With, Remarks)
+  if (activeView === 'ACTIVE_PROJECTS') {
+    const escapeCsv = (str) => {
+      if (str === null || str === undefined) return '""';
+      const s = String(str).replace(/"/g, '""');
+      return `"${s}"`;
+    };
+    const csvLines = [headers.map(escapeCsv).join(',')];
+    exportRows.forEach(r => {
+      csvLines.push([
+        r.siteName, r.poNo, r.projectId, r.siteId, r.projectType,
+        r.stn, r.srn, r.cam, r.materials, r.projectStatus,
+        r.supportRequired, r.pendingWith, r.remarks, r.ageing
+      ].map(escapeCsv).join(','));
+    });
+    const csvBlob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(csvBlob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', `Active_Projects_${dateStamp}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (typeof showToast === 'function') showToast('Active Projects CSV downloaded successfully.');
+    return;
+  }
+
   // Generate native Excel (.xlsx) via backend openpyxl endpoint
   try {
     const apiBase = (window.NexusApi && window.NexusApi.baseUrl) ? window.NexusApi.baseUrl : '/api/v1';
@@ -42994,15 +43220,23 @@ function renderWorklistToolbar() {
   if (currentWorklistView === 'stn' || currentWorklistView === 'srn') {
     const isStn = currentWorklistView === 'stn';
     const isSrn = currentWorklistView === 'srn';
-    const hasStnTickableSelected = isStn && (currentDataset || []).some(r => {
+    const hasStnBoqRequestSelected = isStn && (currentDataset || []).some(r => {
       if (!r.selected || r.isPermanentHighlighted) return false;
-      const st = String(r.status || '').trim().toLowerCase();
-      return st === 'boq request pending' || st === 'boq pending' || st === 'dispatch request pending';
+      return String(r.status || '').trim().toLowerCase() === 'boq request pending';
     });
-    const hasSrnTickableSelected = isSrn && (currentDataset || []).some(r => {
+    const hasStnTickableSelected = isStn && !hasStnBoqRequestSelected && (currentDataset || []).some(r => {
       if (!r.selected || r.isPermanentHighlighted) return false;
       const st = String(r.status || '').trim().toLowerCase();
-      return st === 'boq request pending' || st === 'boq pending' || st === 'document pending';
+      return st === 'boq pending' || st === 'dispatch request pending';
+    });
+    const hasSrnBoqRequestSelected = isSrn && (currentDataset || []).some(r => {
+      if (!r.selected || r.isPermanentHighlighted) return false;
+      return String(r.status || '').trim().toLowerCase() === 'boq request pending';
+    });
+    const hasSrnTickableSelected = isSrn && !hasSrnBoqRequestSelected && (currentDataset || []).some(r => {
+      if (!r.selected || r.isPermanentHighlighted) return false;
+      const st = String(r.status || '').trim().toLowerCase();
+      return st === 'boq pending' || st === 'document pending';
     });
     const hasStnTakenSelected = isStn && (currentDataset || []).some(r => r.selected && !r.isPermanentHighlighted && String(r.status || '').trim().toLowerCase() === 'taken');
     const hasDispatchedOrCompleteSelected = isStn
@@ -43011,9 +43245,19 @@ function renderWorklistToolbar() {
     toolbar.innerHTML = `
       <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;"></div>
       <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto;">
+        ${hasStnBoqRequestSelected ? `
+        <button type="button" class="toolbar-icon-btn btn-mail-action" id="btnWorklistStnMail" data-tooltip="Send BOQ Request Mail" title="Send BOQ Request Mail" aria-label="Send BOQ Request Mail" style="cursor: pointer; display: inline-flex; align-items: center; justify-content: center;" onclick="sendStnBoqRequestMail()">
+          <img src="icons/mail.svg" alt="Mail" class="toolbar-icon-img" width="28" height="28">
+        </button>
+        ` : ''}
         ${hasStnTickableSelected ? `
         <button type="button" class="toolbar-icon-btn btn-tick-action" id="btnWorklistStnTick" data-tooltip="Proceed" title="Proceed" aria-label="Proceed" style="cursor: pointer; display: inline-flex; align-items: center; justify-content: center;" onclick="handleWorklistStnTickAction()">
           <img src="icons/Approve.svg" alt="Tick" class="toolbar-icon-img" width="28" height="28">
+        </button>
+        ` : ''}
+        ${hasSrnBoqRequestSelected ? `
+        <button type="button" class="toolbar-icon-btn btn-mail-action" id="btnWorklistSrnMail" data-tooltip="Send BOQ Request Mail" title="Send BOQ Request Mail" aria-label="Send BOQ Request Mail" style="cursor: pointer; display: inline-flex; align-items: center; justify-content: center;" onclick="sendSrnBoqRequestMail()">
+          <img src="icons/mail.svg" alt="Mail" class="toolbar-icon-img" width="28" height="28">
         </button>
         ` : ''}
         ${hasSrnTickableSelected ? `
@@ -43069,13 +43313,15 @@ function renderWorklistToolbar() {
           <button type="button" class="toolbar-icon-btn btn-man-action" id="btnPmWorklistMembers" data-tooltip="Members Details" title="Members Details" aria-label="Members Details" style="cursor: pointer; display: ${hasSelected ? 'inline-flex' : 'none'}; align-items: center; justify-content: center; background: transparent; border: none; padding: 2px;" onclick="openPmMembersModal()">
             <img src="icons/man.svg" alt="Members" class="toolbar-icon-img" width="28" height="28" style="background: transparent; border: none;">
           </button>
+          ${['yts', 'wip', 'hold', 'nr'].includes(currentWorklistView) ? '' : `
           <button type="button" class="toolbar-icon-btn" id="btnPmWorklistDashboard" data-tooltip="Dashboard" title="Dashboard" aria-label="Dashboard" style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center;" onclick="event.stopPropagation(); openCommercialDashboard('${viewUpper}')">
             <img src="icons/Dash board.svg" alt="Dashboard" class="toolbar-icon-img" width="28" height="28">
           </button>
-          ${currentWorklistView === 'active_projects' ? '' : `
-          <button type="button" class="toolbar-icon-btn" id="btnPmWorklistCsvDownload" data-tooltip="Download CSV" title="Download Excel / CSV" aria-label="Download CSV" style="cursor: pointer;" onclick="event.stopPropagation(); exportPmWorklistToCsv()">
+          `}
+          <button type="button" class="toolbar-icon-btn" id="btnPmWorklistCsvDownload" data-tooltip="Download CSV" title="Download CSV" aria-label="Download CSV" style="cursor: pointer;" onclick="event.stopPropagation(); exportPmWorklistToCsv()">
             <img src="icons/CSV download.svg" alt="Download CSV" class="toolbar-icon-img" width="28" height="28">
           </button>
+          ${currentWorklistView === 'active_projects' ? '' : `
           <button type="button" class="toolbar-icon-btn btn-doc-upload-action" id="btnPmWorklistBulkUpload" data-tooltip="Bulk Upload" aria-label="Bulk Upload" style="cursor: pointer;" onclick="openBulkUploadModal('${viewUpper}')">
             <img src="icons/Bulk Upload.svg" alt="Bulk Upload" class="toolbar-icon-img" width="28" height="28">
           </button>
@@ -44176,6 +44422,26 @@ function renderWorklistFooter() {
     footer.style.marginTop = 'auto';
     footer.style.padding = '24px';
 
+    if (typeof syncCommercialJmsDataWithNewProject === 'function') syncCommercialJmsDataWithNewProject();
+    if (typeof syncCommercialEmailDataWithNewProject === 'function') syncCommercialEmailDataWithNewProject();
+
+    // Preload PM worklist datasets once in background so tab counts stay accurate on first load
+    if (!window._pmWorklistCountsPreloaded) {
+      window._pmWorklistCountsPreloaded = true;
+      if (!window._pmWorklistMaterialsLoaded && typeof window.loadPmWorklistMaterialsFromApi === 'function') {
+        window.loadPmWorklistMaterialsFromApi(false);
+      }
+      if (!window._stnLoadedFromApi && typeof loadWorklistStnFromApi === 'function') {
+        loadWorklistStnFromApi();
+      }
+      if (!window._srnLoadedFromApi && typeof loadWorklistSrnFromApi === 'function') {
+        loadWorklistSrnFromApi();
+      }
+      if ((!Array.isArray(paymentData) || paymentData.length === 0) && typeof window.loadMasterPaymentDataFromApi === 'function') {
+        window.loadMasterPaymentDataFromApi(false);
+      }
+    }
+
     const pendingProjects = (typeof commercialWorklistData !== 'undefined' && Array.isArray(commercialWorklistData))
       ? commercialWorklistData.filter(item => {
           const s = (item.projectStatus || item.status || '').trim();
@@ -44187,18 +44453,38 @@ function renderWorklistFooter() {
       ? pmStatusDataStore.filter(r => ['YTS', 'WIP', 'HOLD', 'NR'].includes(String(r.status || '').trim().toUpperCase())).length
       : 0;
 
+    const getPmTabCount = (viewKey, fallbackArr) => {
+      if (currentWorklistView === viewKey && typeof currentDataset !== 'undefined' && Array.isArray(currentDataset)) {
+        return currentDataset.length;
+      }
+      return Array.isArray(fallbackArr) ? fallbackArr.length : 0;
+    };
+
+    const pmPaymentCount = getPmTabCount('payment', typeof paymentData !== 'undefined' ? paymentData : []);
+    const pmMaterialsCount = getPmTabCount('materials', typeof pmMaterialsDataStore !== 'undefined' ? pmMaterialsDataStore : []);
+    const pmJmsVisible = (typeof commercialJmsData !== 'undefined' && Array.isArray(commercialJmsData))
+      ? commercialJmsData.filter(item => {
+          const tLower = (item.task || '').trim().toLowerCase();
+          return !tLower.includes('wcc') && !tLower.includes('po amend') && !tLower.includes('amendment') && !tLower.includes('receivable');
+        })
+      : [];
+    const pmJmsCount = getPmTabCount('jms', pmJmsVisible);
+    const pmStnCount = getPmTabCount('stn', typeof worklistStnData !== 'undefined' ? worklistStnData : []);
+    const pmSrnCount = getPmTabCount('srn', typeof worklistSrnData !== 'undefined' ? worklistSrnData : []);
+    const pmEmailCount = getPmTabCount('email', typeof commercialEmailData !== 'undefined' ? commercialEmailData : []);
+
     const pmTabs = [
       { id: 'btnTogglePmNewProject', view: 'new_project', label: `New project (${newProjectCount})` },
       { id: 'btnTogglePmActiveProjects', view: 'active_projects', label: `Active Projects (${activeProjectsCount})` }
     ];
 
     pmTabs.push(
-      { id: 'btnTogglePmPayment', view: 'payment', label: 'Payment' },
-      { id: 'btnTogglePmMaterials', view: 'materials', label: 'Materials' },
-      { id: 'btnTogglePmJms', view: 'jms', label: 'JMS' },
-      { id: 'btnTogglePmStn', view: 'stn', label: 'STN' },
-      { id: 'btnTogglePmSrn', view: 'srn', label: 'SRN' },
-      { id: 'btnTogglePmEmail', view: 'email', label: 'Email' }
+      { id: 'btnTogglePmPayment', view: 'payment', label: `Payment (${pmPaymentCount})` },
+      { id: 'btnTogglePmMaterials', view: 'materials', label: `Materials (${pmMaterialsCount})` },
+      { id: 'btnTogglePmJms', view: 'jms', label: `JMS (${pmJmsCount})` },
+      { id: 'btnTogglePmStn', view: 'stn', label: `STN (${pmStnCount})` },
+      { id: 'btnTogglePmSrn', view: 'srn', label: `SRN (${pmSrnCount})` },
+      { id: 'btnTogglePmEmail', view: 'email', label: `Email (${pmEmailCount})` }
     );
 
     footer.innerHTML = `
@@ -46172,7 +46458,14 @@ function renderWorklistTableHead() {
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['status'] ? 'has-active-filter' : ''}" data-filter-col="status" title="Filter Status">&#9660;</button>
             </div>
           </th>
-          <!-- 8. Ageing: 10ch, center, filterable -->
+          <!-- 8. Responsible: 22ch, left content, center header, filterable -->
+          <th style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Responsible</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['responsible'] ? 'has-active-filter' : ''}" data-filter-col="responsible" title="Filter Responsible">&#9660;</button>
+            </div>
+          </th>
+          <!-- 9. Ageing: 10ch, center, filterable -->
           <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Ageing</span>
@@ -49525,7 +49818,7 @@ function applyFiltersAndRender() {
       if (filteredDataset.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="${isStn ? 12 : 10}" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No ${isStn ? 'STN' : 'SRN'} records match the filter criteria.</td>
+            <td colspan="${isStn ? 12 : 11}" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No ${isStn ? 'STN' : 'SRN'} records match the filter criteria.</td>
           </tr>
         `;
         updateWorklistSubmitVisibility();
@@ -49586,16 +49879,15 @@ function applyFiltersAndRender() {
             <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: ${isGreen ? '#008744 !important' : '#0f172a'}; font-weight: 600;">
               ${row.status || ''}
             </td>
-            ${isStn ? (() => {
-              const rawLoc = String(row.receivedLocation || row.received_location || '').trim();
-              const dispLoc = rawLoc.toLowerCase() === 'site' ? (row.siteName || 'Site') : (rawLoc.toLowerCase() === 'warehouse' ? 'Warehouse' : rawLoc);
+            ${(() => {
+              const dispResp = isStn ? resolveStnResponsibleLabel(row) : resolveSrnResponsibleLabel(row);
               return `
             <!-- 9. Responsible: 22ch & left -->
-            <td style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${dispLoc.replace(/"/g, '&quot;')}">
-              ${dispLoc}
+            <td style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${dispResp.replace(/"/g, '&quot;')}">
+              ${dispResp}
             </td>
             `;
-            })() : ''}
+            })()}
             <!-- Ageing: 10ch & center -->
             <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight};">
               ${row.ageing || ''}
@@ -51450,11 +51742,23 @@ function applyFiltersAndRender() {
         if (currentWorklistView !== 'project_payment') return '';
         const hasApprovedPmRow = (filteredDataset || []).some(r => r.approved);
         if (!hasApprovedPmRow) return '';
+        return `
+          <tr id="masterPaymentSubpageSubmitRow">
+            <td colspan="${colspan}" style="text-align: center !important; padding: 18px 0; border: none !important; background: transparent !important;">
+              <button type="button" class="toolbar-icon-btn btn-submit-action" id="btnPaymentSubpageSubmit" aria-label="Submit" onclick="openRemarksModal()" style="cursor: pointer; background: transparent; border: none; padding: 6px; display: inline-flex; align-items: center; justify-content: center; margin: 0 auto;">
+                <img src="icons/Submit.svg" alt="Submit" width="32" height="32">
+              </button>
+            </td>
+          </tr>
+        `;
       }
+      // Master login: Submit icon appears ONLY when user selects a row and clicks the Tick (Approve) icon
+      const hasApprovedMasterRow = (filteredDataset || []).some(r => !!r.approved && !r.permanentlySubmitted && !r.isPermanentHighlighted);
+      if (!hasApprovedMasterRow) return '';
       return `
         <tr id="masterPaymentSubpageSubmitRow">
           <td colspan="${colspan}" style="text-align: center !important; padding: 18px 0; border: none !important; background: transparent !important;">
-            <button type="button" class="toolbar-icon-btn btn-submit-action" id="btnPaymentSubpageSubmit" aria-label="Submit" onclick="openRemarksModal()" style="cursor: pointer; background: transparent; border: none; padding: 6px; display: inline-flex; align-items: center; justify-content: center; margin: 0 auto;">
+            <button type="button" class="toolbar-icon-btn btn-submit-action" id="btnPaymentSubpageSubmit" aria-label="Submit" onclick="openPaymentTransferDetailsModal()" style="cursor: pointer; background: transparent; border: none; padding: 6px; display: inline-flex; align-items: center; justify-content: center; margin: 0 auto;">
               <img src="icons/Submit.svg" alt="Submit" width="32" height="32">
             </button>
           </td>
@@ -51537,26 +51841,35 @@ function applyFiltersAndRender() {
         }
       } else {
         tbody.innerHTML = filteredDataset.map((row, idx) => {
-          const isSelected = row.selected;
-          const isApproved = row.approved && isSelected;
+          const isPermanentlyLocked = !!(row.permanentlySubmitted || row.isPermanentHighlighted);
+          const isSelected = !isPermanentlyLocked && !!row.selected;
+          const isApproved = isPermanentlyLocked || (!!row.approved && isSelected);
+          const showEditBoxes = isProjectPaymentEditing && isSelected && !isPermanentlyLocked;
           const rowClass = 'project-payment-row' + (isApproved ? ' row-approved-permanently' : (isSelected ? ' row-selected' : ''));
+          const displayApprovedRate = (row._masterEdited || row.approved || isPermanentlyLocked) ? (row.rateApproved || '') : '';
           return `
             <tr class="${rowClass}" data-row-id="${row.id || idx}">
               <td class="td-select td-center">
-                <div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="toggleProjectPaymentRowSelect('${row.id}')" aria-label="Select row"></div>
+                ${isPermanentlyLocked
+                  ? `<div class="radio-select-indicator" aria-label="Approved & locked" aria-disabled="true" style="opacity: 0.35; cursor: not-allowed; pointer-events: none;"></div>`
+                  : `<div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="toggleProjectPaymentRowSelect('${row.id}')" aria-label="Select row"></div>`}
               </td>
               <td class="td-center" style="font-weight: 500;">${row.expenseType || ''}</td>
               <td>
                 ${row.boqName ? `<a href="#" class="boq-link" onclick="showToast('BOQ: ${row.boqName}'); return false;">${row.boqName}</a>` : ''}
               </td>
               <td class="td-center">${row.uom || ''}</td>
-              <td class="td-center" style="padding: 4px 6px;">
-                <input type="text" class="project-table-edit-input" data-row-id="${row.id}" data-field="qty" value="${row.qty || '1.00'}" placeholder="Qty" onchange="updateProjectPaymentDbField('${row.id}', 'qty', this.value)" style="width: 100%; height: 30px; padding: 3px 8px; font-size: 0.88rem; font-family: inherit; color: #000000; background: #ffffff !important; border: 1px solid #cbd5e1 !important; border-radius: 4px !important; outline: none !important; box-shadow: none !important; box-sizing: border-box; text-align: center; cursor: text;">
+              <td class="td-center" style="padding: ${showEditBoxes ? '4px 6px' : '8px 10px'};">
+                ${showEditBoxes ? `
+                  <input type="text" class="project-table-edit-input" data-row-id="${row.id}" data-field="qty" value="${row.qty || '1.00'}" placeholder="Qty" onchange="updateProjectPaymentDbField('${row.id}', 'qty', this.value)" style="width: 100%; height: 30px; padding: 3px 8px; font-size: 0.88rem; font-family: inherit; color: #000000; background: #ffffff !important; border: 1px solid #cbd5e1 !important; border-radius: 4px !important; outline: none !important; box-shadow: none !important; box-sizing: border-box; text-align: center; cursor: text;">
+                ` : `${row.qty || '1.00'}`}
               </td>
               <td class="td-amount">${row.rateRequested || ''}</td>
               <td class="td-amount">${row.rateValidated || ''}</td>
-              <td class="td-amount" style="padding: 4px 6px;">
-                <input type="text" class="project-table-edit-input" data-row-id="${row.id}" data-field="rateApproved" value="${row.rateApproved || ''}" placeholder="0.00" onchange="updateProjectPaymentDbField('${row.id}', 'rateApproved', this.value)" style="width: 100%; height: 30px; padding: 3px 8px; font-size: 0.88rem; font-family: inherit; color: #000000; background: #ffffff !important; border: 1px solid #cbd5e1 !important; border-radius: 4px !important; outline: none !important; box-shadow: none !important; box-sizing: border-box; text-align: right; cursor: text;">
+              <td class="td-amount" style="padding: ${showEditBoxes ? '4px 6px' : '8px 10px'};">
+                ${showEditBoxes ? `
+                  <input type="text" class="project-table-edit-input" data-row-id="${row.id}" data-field="rateApproved" value="${row.rateApproved || ''}" placeholder="0.00" onchange="updateProjectPaymentDbField('${row.id}', 'rateApproved', this.value)" style="width: 100%; height: 30px; padding: 3px 8px; font-size: 0.88rem; font-family: inherit; color: #000000; background: #ffffff !important; border: 1px solid #cbd5e1 !important; border-radius: 4px !important; outline: none !important; box-shadow: none !important; box-sizing: border-box; text-align: right; cursor: text;">
+                ` : `${displayApprovedRate}`}
               </td>
               <td class="td-amount">${row.amountBasic || ''}</td>
               <td class="td-amount">${row.amountGst || ''}</td>
@@ -51595,16 +51908,26 @@ function applyFiltersAndRender() {
         tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; padding: 24px; color: #94a3b8;">No line items available</td></tr>` + buildMasterPaymentSubpageSubmitRow(5);
       } else {
         tbody.innerHTML = empItems.map(item => {
-          const isSelected = item.selected;
+          const isPermanentlyLocked = !!(item.permanentlySubmitted || item.isPermanentHighlighted);
+          const isSelected = !isPermanentlyLocked && !!item.selected;
+          const isApproved = isPermanentlyLocked || (!!item.approved && isSelected);
+          const showEditBoxes = isSubpageEditing && isSelected && !isPermanentlyLocked;
+          const displayAppr = (item._masterEdited || item.approved || isPermanentlyLocked) ? (item.amtApproved || '') : '';
           return `
-          <tr class="${isSelected ? 'row-selected' : ''}" data-row-id="${item.id}">
+          <tr class="${isApproved ? 'row-approved-permanently' : (isSelected ? 'row-selected' : '')}" data-row-id="${item.id}">
             <td class="td-select td-center">
-              <div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="toggleSubpageRowSelect('${item.id}')" aria-label="Select row"></div>
+              ${isPermanentlyLocked
+                ? `<div class="radio-select-indicator" aria-label="Approved & locked" aria-disabled="true" style="opacity: 0.35; cursor: not-allowed; pointer-events: none;"></div>`
+                : `<div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="toggleSubpageRowSelect('${item.id}')" aria-label="Select row"></div>`}
             </td>
             <td style="padding: 8px 12px; font-weight: 500; color: #4338ca; text-align: left;">${item.description || ''}</td>
             <td class="td-amount" style="width: 15ch; max-width: 15ch; min-width: 15ch; padding: 8px 10px; text-align: right !important; white-space: nowrap;">${item.amtRequest || ''}</td>
             <td class="td-amount" style="width: 15ch; max-width: 15ch; min-width: 15ch; padding: 8px 10px; text-align: right !important; white-space: nowrap;">${item.amtValidated || ''}</td>
-            <td class="td-amount" style="width: 15ch; max-width: 15ch; min-width: 15ch; padding: 8px 10px; text-align: right !important; white-space: nowrap;">${item.amtApproved || ''}</td>
+            <td class="td-amount" style="width: 15ch; max-width: 15ch; min-width: 15ch; padding: ${showEditBoxes ? '4px 6px' : '8px 10px'}; text-align: right !important; white-space: nowrap;">
+              ${showEditBoxes
+                ? `<input type="text" class="subpage-table-edit-input" data-row-id="${item.id}" data-field="amtApproved" value="${item.amtApproved || ''}" placeholder="0.00" style="width: 100%; height: 30px; padding: 3px 8px; font-size: 0.88rem; font-family: inherit; color: #000000; background: #ffffff !important; border: 1px solid #cbd5e1 !important; border-radius: 4px !important; box-sizing: border-box; text-align: right;">`
+                : displayAppr}
+            </td>
           </tr>
         `;
         }).join('') + buildMasterPaymentSubpageSubmitRow(5);
@@ -51615,11 +51938,17 @@ function applyFiltersAndRender() {
         tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; padding: 24px; color: #94a3b8;">No line items available</td></tr>` + buildMasterPaymentSubpageSubmitRow(8);
       } else {
         tbody.innerHTML = transItems.map(item => {
-          const isSelected = item.selected;
+          const isPermanentlyLocked = !!(item.permanentlySubmitted || item.isPermanentHighlighted);
+          const isSelected = !isPermanentlyLocked && !!item.selected;
+          const isApproved = isPermanentlyLocked || (!!item.approved && isSelected);
+          const showEditBoxes = isSubpageEditing && isSelected && !isPermanentlyLocked;
+          const displayAppr = (item._masterEdited || item.approved || isPermanentlyLocked) ? (item.amtApproved || '') : '';
           return `
-          <tr class="${isSelected ? 'row-selected' : ''}" data-row-id="${item.id}">
+          <tr class="${isApproved ? 'row-approved-permanently' : (isSelected ? 'row-selected' : '')}" data-row-id="${item.id}">
             <td class="td-select td-center">
-              <div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="toggleSubpageRowSelect('${item.id}')" aria-label="Select row"></div>
+              ${isPermanentlyLocked
+                ? `<div class="radio-select-indicator" aria-label="Approved & locked" aria-disabled="true" style="opacity: 0.35; cursor: not-allowed; pointer-events: none;"></div>`
+                : `<div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="toggleSubpageRowSelect('${item.id}')" aria-label="Select row"></div>`}
             </td>
             <td class="td-center" style="padding: 8px 10px;">${item.vehicleType || ''}</td>
             <td style="padding: 8px 12px; font-weight: 500; color: #4338ca; text-align: left;">${item.description || ''}</td>
@@ -51627,7 +51956,11 @@ function applyFiltersAndRender() {
             <td style="width: 25ch; max-width: 25ch; min-width: 25ch; padding: 8px 10px; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${item.to || ''}</td>
             <td class="td-amount" style="width: 15ch; max-width: 15ch; min-width: 15ch; padding: 8px 10px; text-align: right !important; white-space: nowrap;">${item.amtRequest || ''}</td>
             <td class="td-amount" style="width: 15ch; max-width: 15ch; min-width: 15ch; padding: 8px 10px; text-align: right !important; white-space: nowrap;">${item.amtValidated || ''}</td>
-            <td class="td-amount" style="width: 15ch; max-width: 15ch; min-width: 15ch; padding: 8px 10px; text-align: right !important; white-space: nowrap;">${item.amtApproved || ''}</td>
+            <td class="td-amount" style="width: 15ch; max-width: 15ch; min-width: 15ch; padding: ${showEditBoxes ? '4px 6px' : '8px 10px'}; text-align: right !important; white-space: nowrap;">
+              ${showEditBoxes
+                ? `<input type="text" class="subpage-table-edit-input" data-row-id="${item.id}" data-field="amtApproved" value="${item.amtApproved || ''}" placeholder="0.00" style="width: 100%; height: 30px; padding: 3px 8px; font-size: 0.88rem; font-family: inherit; color: #000000; background: #ffffff !important; border: 1px solid #cbd5e1 !important; border-radius: 4px !important; box-sizing: border-box; text-align: right;">`
+                : displayAppr}
+            </td>
           </tr>
         `;
         }).join('') + buildMasterPaymentSubpageSubmitRow(8);
@@ -51638,16 +51971,26 @@ function applyFiltersAndRender() {
         tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; padding: 24px; color: #94a3b8;">No line items available</td></tr>` + buildMasterPaymentSubpageSubmitRow(5);
       } else {
         tbody.innerHTML = subItems.map(item => {
-          const isSelected = item.selected;
+          const isPermanentlyLocked = !!(item.permanentlySubmitted || item.isPermanentHighlighted);
+          const isSelected = !isPermanentlyLocked && !!item.selected;
+          const isApproved = isPermanentlyLocked || (!!item.approved && isSelected);
+          const showEditBoxes = isSubpageEditing && isSelected && !isPermanentlyLocked;
+          const displayAppr = (item._masterEdited || item.approved || isPermanentlyLocked) ? (item.amtApproved || '') : '';
           return `
-          <tr class="${isSelected ? 'row-selected' : ''}" data-row-id="${item.id}">
+          <tr class="${isApproved ? 'row-approved-permanently' : (isSelected ? 'row-selected' : '')}" data-row-id="${item.id}">
             <td class="td-select td-center">
-              <div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="toggleSubpageRowSelect('${item.id}')" aria-label="Select row"></div>
+              ${isPermanentlyLocked
+                ? `<div class="radio-select-indicator" aria-label="Approved & locked" aria-disabled="true" style="opacity: 0.35; cursor: not-allowed; pointer-events: none;"></div>`
+                : `<div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="toggleSubpageRowSelect('${item.id}')" aria-label="Select row"></div>`}
             </td>
             <td style="padding: 8px 12px; font-weight: 500; color: #4338ca; text-align: left;">${item.description || ''}</td>
             <td class="td-amount" style="width: 15ch; max-width: 15ch; min-width: 15ch; padding: 8px 10px; text-align: right !important; white-space: nowrap;">${item.amtRequest || ''}</td>
             <td class="td-amount" style="width: 15ch; max-width: 15ch; min-width: 15ch; padding: 8px 10px; text-align: right !important; white-space: nowrap;">${item.amtValidated || ''}</td>
-            <td class="td-amount" style="width: 15ch; max-width: 15ch; min-width: 15ch; padding: 8px 10px; text-align: right !important; white-space: nowrap;">${item.amtApproved || ''}</td>
+            <td class="td-amount" style="width: 15ch; max-width: 15ch; min-width: 15ch; padding: ${showEditBoxes ? '4px 6px' : '8px 10px'}; text-align: right !important; white-space: nowrap;">
+              ${showEditBoxes
+                ? `<input type="text" class="subpage-table-edit-input" data-row-id="${item.id}" data-field="amtApproved" value="${item.amtApproved || ''}" placeholder="0.00" style="width: 100%; height: 30px; padding: 3px 8px; font-size: 0.88rem; font-family: inherit; color: #000000; background: #ffffff !important; border: 1px solid #cbd5e1 !important; border-radius: 4px !important; box-sizing: border-box; text-align: right;">`
+                : displayAppr}
+            </td>
           </tr>
         `;
         }).join('') + buildMasterPaymentSubpageSubmitRow(5);
@@ -60022,13 +60365,25 @@ window.openWorklistProjectPayment = async function(reqCode, rowId) {
       const apprGstAmt = isGst ? (finalApprBasic * (gstRateNum / 100)) : 0;
       const apprTotalAmt = finalApprBasic + apprGstAmt;
 
-      const isApprovedStatus = String(it.status || '').trim().toLowerCase() === 'approved';
+      const isPmRoleOpen = (typeof getAuthenticatedUserRole === 'function' && getAuthenticatedUserRole() === 'Project Manager');
+      let masterSubmittedSet = new Set();
+      try {
+        const storedIds = JSON.parse(localStorage.getItem('nexus_master_payment_submitted_ids') || '[]');
+        if (Array.isArray(storedIds)) masterSubmittedSet = new Set(storedIds.map(String));
+      } catch (e) {}
+      const stLower = String(it.status || '').trim().toLowerCase();
+      const isMasterLocked = !isPmRoleOpen && (stLower === 'master approved' || stLower === 'completed' || masterSubmittedSet.has(String(it.expenseId || `wpp-${it.expenseId || idx}`)));
+      const isApprovedStatus = isPmRoleOpen ? (stLower === 'approved') : isMasterLocked;
       return {
         id: `wpp-${it.expenseId || idx}`,
         expenseId: it.expenseId,
-        selected: isApprovedStatus,
+        selected: isPmRoleOpen ? isApprovedStatus : false,
         approved: isApprovedStatus,
+        permanentlySubmitted: isMasterLocked,
+        isPermanentHighlighted: isMasterLocked,
+        _masterEdited: isMasterLocked,
         status: it.status || 'Pending',
+        remarks: it.remarks || it.remark || '',
         expenseType: it.expenseHead || it.expenseType || "Operational Expenses",
         boqName: it.expenseDescription || it.expenseName || "Project Line Item",
         uom: it.uom || "Nos",
@@ -60037,7 +60392,7 @@ window.openWorklistProjectPayment = async function(reqCode, rowId) {
         qtyApproved: apprQtyNum.toFixed(2),
         rateRequested: formatCurrency(reqRateNum),
         rateValidated: it.approved || formatCurrency(apprAmt),
-        rateApproved: formatCurrency(apprRateNum),
+        rateApproved: isPmRoleOpen ? formatCurrency(apprRateNum) : (isMasterLocked ? formatCurrency(apprRateNum) : ''),
         gstRate: gstRateNum,
         gstRateDisplay: gstRateDisplay,
         amountReqBasic: formatCurrency(reqAmt),
@@ -60266,9 +60621,13 @@ window.toggleSubpageRowSelect = function(rowId) {
   loadWorklistDataset();
   const item = (currentDataset || []).find(i => i.id === rowId);
   if (item) {
+    if (item.permanentlySubmitted || item.isPermanentHighlighted) return;
     item.selected = !item.selected;
     if (!item.selected) {
       item.approved = false;
+    }
+    if (!(currentDataset || []).some(i => i.selected && !i.permanentlySubmitted && !i.isPermanentHighlighted)) {
+      isSubpageEditing = false;
     }
     renderWorklistToolbar();
     applyFiltersAndRender();
@@ -60277,7 +60636,7 @@ window.toggleSubpageRowSelect = function(rowId) {
 
 window.approveSelectedSubpageRows = function() {
   loadWorklistDataset();
-  const selectedRows = (currentDataset || []).filter(i => i.selected);
+  const selectedRows = (currentDataset || []).filter(i => i.selected && !i.permanentlySubmitted && !i.isPermanentHighlighted);
   if (selectedRows.length === 0) {
     showToast('Please select a row to approve');
     return;
@@ -60291,11 +60650,26 @@ window.approveSelectedSubpageRows = function() {
 
 window.toggleSubpageEditMode = function() {
   if (!isSubpageEditing) {
+    const hasSelectable = (currentDataset || []).some(i => i.selected && !i.permanentlySubmitted && !i.isPermanentHighlighted);
+    if (!hasSelectable) {
+      showToast('Please select a row to edit');
+      return;
+    }
     isSubpageEditing = true;
     renderWorklistToolbar();
     applyFiltersAndRender();
     showToast('Subpage table is now in edit mode');
   } else {
+    const inputs = document.querySelectorAll('.subpage-table-edit-input');
+    inputs.forEach(input => {
+      const rowId = input.getAttribute('data-row-id');
+      const field = input.getAttribute('data-field');
+      const item = (currentDataset || []).find(i => String(i.id) === String(rowId));
+      if (item && field) {
+        item[field] = input.value.trim();
+        item._masterEdited = true;
+      }
+    });
     isSubpageEditing = false;
     renderWorklistToolbar();
     applyFiltersAndRender();
@@ -60306,11 +60680,12 @@ window.toggleSubpageEditMode = function() {
 window.toggleProjectPaymentRowSelect = function(rowId) {
   const item = worklistProjectPaymentItems.find(i => i.id === rowId);
   if (item) {
+    if (item.permanentlySubmitted || item.isPermanentHighlighted) return;
     item.selected = !item.selected;
     if (!item.selected) {
       item.approved = false;
     }
-    if (!worklistProjectPaymentItems.some(i => i.selected)) {
+    if (!worklistProjectPaymentItems.some(i => i.selected && !i.permanentlySubmitted && !i.isPermanentHighlighted)) {
       isProjectPaymentEditing = false;
     }
     renderWorklistToolbar();
@@ -60410,7 +60785,7 @@ window.updateProjectPaymentPmField = function(rowId, field, value) {
 window.toggleProjectPaymentEditMode = async function() {
   const isPmRole = (getAuthenticatedUserRole() === 'Project Manager');
   if (!isProjectPaymentEditing) {
-    if (isPmRole && !worklistProjectPaymentItems.some(i => i.selected)) {
+    if (!worklistProjectPaymentItems.some(i => i.selected && !i.permanentlySubmitted && !i.isPermanentHighlighted)) {
       showToast('Please select a row to edit');
       return;
     }
@@ -60427,6 +60802,7 @@ window.toggleProjectPaymentEditMode = async function() {
       const item = worklistProjectPaymentItems.find(i => i.id === rowId);
       if (item && field) {
         item[field] = input.value.trim();
+        item._masterEdited = true;
       }
     });
 
@@ -60592,56 +60968,21 @@ function renderProjectPaymentNotesTable() {
   const tbody = document.getElementById('tbodyProjectPaymentNotes');
   if (!tbody) return;
 
-  const btnEdit = document.getElementById('btnProjectNotesEditToggle');
-  const imgEdit = document.getElementById('imgProjectNotesEditIcon');
-  if (btnEdit && imgEdit) {
-    btnEdit.title = isProjectPaymentNotesEditing ? 'Save Changes' : 'Edit Details';
-    imgEdit.src = isProjectPaymentNotesEditing ? 'icons/Save.svg' : 'icons/Edit.svg';
-    imgEdit.alt = isProjectPaymentNotesEditing ? 'Save' : 'Edit';
-  }
-
+  const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   if (!worklistProjectPaymentNotes || worklistProjectPaymentNotes.length === 0) {
-    tbody.innerHTML = '';
+    tbody.innerHTML = `
+      <tr>
+        <td style="text-align: center; padding: 20px 12px; color: #64748b; font-size: 0.9rem;">No remarks available for the selected row.</td>
+      </tr>
+    `;
     return;
   }
 
-  if (isProjectPaymentNotesEditing) {
-    tbody.innerHTML = worklistProjectPaymentNotes.map((note, idx) => `
-      <tr data-note-id="${note.id || idx}">
-        <td class="td-center" style="padding: 6px 8px;">
-          <input type="text" class="project-notes-edit-input" data-note-id="${note.id}" data-field="date" value="${note.date || ''}" placeholder="Date" style="width: 100%; height: 30px; padding: 2px 6px; font-size: 0.88rem; font-family: inherit; color: #000000; background: #ffffff !important; border: 1px solid #000000 !important; border-radius: 4px !important; outline: none !important; box-shadow: none !important; box-sizing: border-box; text-align: center; cursor: text;">
-        </td>
-        <td style="padding: 6px 8px;">
-          <input type="text" class="project-notes-edit-input" data-note-id="${note.id}" data-field="name" value="${note.name || ''}" placeholder="Name" style="width: 100%; height: 30px; padding: 2px 6px; font-size: 0.88rem; font-family: inherit; color: #000000; background: #ffffff !important; border: 1px solid #000000 !important; border-radius: 4px !important; outline: none !important; box-shadow: none !important; box-sizing: border-box; cursor: text;">
-        </td>
-        <td style="padding: 6px 8px;">
-          <input type="text" class="project-notes-edit-input" data-note-id="${note.id}" data-field="remarks" value="${note.remarks || ''}" placeholder="Remarks" style="width: 100%; height: 30px; padding: 2px 6px; font-size: 0.88rem; font-family: inherit; color: #000000; background: #ffffff !important; border: 1px solid #000000 !important; border-radius: 4px !important; outline: none !important; box-shadow: none !important; box-sizing: border-box; cursor: text;">
-        </td>
-        <td class="td-center" style="padding: 6px 8px;">
-          <select class="project-notes-edit-input project-note-status-dropdown" data-note-id="${note.id}" data-field="status" style="width: 100%; height: 30px; padding: 2px 6px; font-size: 0.85rem; font-weight: 600; color: #3730a3; background: #ffffff !important; border: 1px solid #000000 !important; border-radius: 4px !important; outline: none !important; box-shadow: none !important; box-sizing: border-box; cursor: pointer;">
-            <option value="RAISED" ${note.status === 'RAISED' ? 'selected' : ''}>RAISED</option>
-            <option value="Approved" ${note.status === 'Approved' ? 'selected' : ''}>Approved</option>
-            <option value="Pending" ${note.status === 'Pending' ? 'selected' : ''}>Pending</option>
-          </select>
-        </td>
-      </tr>
-    `).join('');
-  } else {
-    tbody.innerHTML = worklistProjectPaymentNotes.map((note, idx) => `
-      <tr data-note-id="${note.id || idx}">
-        <td class="td-center" style="white-space: nowrap; font-size: 0.88rem; padding: 8px 10px;">${note.date}</td>
-        <td style="font-weight: 500; font-size: 0.88rem; padding: 8px 10px;">${note.name}</td>
-        <td style="font-size: 0.88rem; padding: 8px 10px;">${note.remarks}</td>
-        <td class="td-center" style="padding: 6px 10px;">
-          <select class="project-note-status-dropdown" onchange="updateProjectPaymentNoteStatus('${note.id}', this.value)" style="width: 100%; height: 30px; padding: 2px 6px; font-size: 0.85rem; font-weight: 600; color: #3730a3; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; outline: none; cursor: pointer;">
-            <option value="RAISED" ${note.status === 'RAISED' ? 'selected' : ''}>RAISED</option>
-            <option value="Approved" ${note.status === 'Approved' ? 'selected' : ''}>Approved</option>
-            <option value="Pending" ${note.status === 'Pending' ? 'selected' : ''}>Pending</option>
-          </select>
-        </td>
-      </tr>
-    `).join('');
-  }
+  tbody.innerHTML = worklistProjectPaymentNotes.map((note, idx) => `
+    <tr data-note-id="${note.id || idx}" style="border-bottom: 1px solid #e2e8f0;">
+      <td style="text-align: left !important; font-size: 0.92rem; padding: 10px 14px; color: #1e293b; white-space: normal; word-break: break-word;">${esc(note.remarks || '')}</td>
+    </tr>
+  `).join('');
 }
 
 window.updateProjectPaymentNoteStatus = function(noteId, newStatus) {
@@ -60679,6 +61020,18 @@ window.openProjectPaymentNotesModal = function() {
   const overlay = document.getElementById('sideFormOverlay');
   if (!overlay) return;
 
+  // Populate remarks strictly from the respective selected row(s) (sent from Project Login -> Payment)
+  const selectedRows = (currentDataset || []).filter(r => r.selected);
+  const targetRow = selectedRows.length > 0 ? selectedRows[selectedRows.length - 1] : null;
+  const rowNotes = [];
+  if (targetRow) {
+    const remText = String(targetRow.remarks || targetRow.remark || targetRow.pmRemarks || '').trim();
+    if (remText) {
+      rowNotes.push({ id: targetRow.id || 'rem-1', remarks: remText });
+    }
+  }
+  worklistProjectPaymentNotes = rowNotes;
+
   // Hide other sub-panels
   const allCards = overlay.querySelectorAll('.side-form-card');
   allCards.forEach(c => c.style.display = 'none');
@@ -60690,7 +61043,6 @@ window.openProjectPaymentNotesModal = function() {
 
   renderProjectPaymentNotesTable();
   overlay.style.display = 'flex';
-  showToast('Notes & Remarks opened');
 };
 
 document.addEventListener('click', (e) => {
@@ -64984,13 +65336,6 @@ window.closePaymentTransferDetailsModal = function() {
   if (modal) modal.style.display = 'none';
   const overlay = document.getElementById('sideFormOverlay');
   if (overlay) overlay.style.display = 'none';
-
-  if (currentWorklistView !== 'payment') {
-    currentWorklistView = 'payment';
-    activeColumnFilters = {};
-    updateURL();
-    renderApp();
-  }
 };
 
 window.togglePartialPaymentField = function(isChecked) {
@@ -65004,7 +65349,7 @@ window.togglePartialPaymentField = function(isChecked) {
   }
 };
 
-window.submitPaymentTransferDetails = function() {
+window.submitPaymentTransferDetails = async function() {
   const chkPartial = document.getElementById('chkPartialPayment');
   const inpProcess = document.getElementById('inpProcessPayment');
 
@@ -65014,10 +65359,59 @@ window.submitPaymentTransferDetails = function() {
     return;
   }
 
-  showToast('Transfer Details Submitted Successfully!');
+  // Lock & permanently highlight all approved rows in the active payment subpage
+  const approvedRows = (currentDataset || []).filter(r => !!r.approved && !r.permanentlySubmitted);
+  let storedIds = [];
+  try {
+    storedIds = JSON.parse(localStorage.getItem('nexus_master_payment_submitted_ids') || '[]');
+    if (!Array.isArray(storedIds)) storedIds = [];
+  } catch (e) { storedIds = []; }
+
+  const updatePromises = [];
+  approvedRows.forEach(row => {
+    row.permanentlySubmitted = true;
+    row.isPermanentHighlighted = true;
+    row.selected = false;
+    row.status = 'Master Approved';
+    const key = String(row.expenseId || row.id || '');
+    if (key && !storedIds.includes(key)) storedIds.push(key);
+    const expId = row.expenseId || (row.id && String(row.id).startsWith('wpp-') ? String(row.id).replace('wpp-', '') : null);
+    if (expId && window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.saveProjectExpense === 'function') {
+      const parsedId = parseInt(expId, 10);
+      if (!isNaN(parsedId)) {
+        updatePromises.push(
+          window.NexusApi.commercial.saveProjectExpense({
+            expense_management_id: parsedId,
+            status: 'Master Approved'
+          })
+        );
+      }
+    }
+  });
+
+  try {
+    localStorage.setItem('nexus_master_payment_submitted_ids', JSON.stringify(storedIds));
+  } catch (e) {}
+
+  if (updatePromises.length > 0) {
+    try {
+      await Promise.all(updatePromises);
+      if (typeof window.loadMasterPaymentDataFromApi === 'function') {
+        window.loadMasterPaymentDataFromApi(false);
+      }
+    } catch (e) {
+      console.warn('Error persisting Master Approved payment status:', e);
+    }
+  }
+
+  isProjectPaymentEditing = false;
+  isSubpageEditing = false;
   if (typeof closePaymentTransferDetailsModal === 'function') {
     closePaymentTransferDetailsModal();
   }
+  applyFiltersAndRender();
+  renderWorklistToolbar();
+  showToast('Transfer Details Submitted Successfully!');
 };
 
 window.submitPoSupplier = function() {

@@ -2278,7 +2278,9 @@ class CommercialProjectService:
             if any(skip in t_low for skip in ("wcc", "po amend", "amendment", "receivable", "invoice")):
                 continue
 
-            if "reject" in t_low:
+            if "jms to be process" in t_low:
+                norm_task = "JMS To Be Process"
+            elif "reject" in t_low:
                 norm_task = "Rejected"
             elif "pending" in t_low or "approval" in t_low:
                 norm_task = "Approval Pending"

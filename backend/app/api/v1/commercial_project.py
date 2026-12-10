@@ -1108,6 +1108,75 @@ def export_pm_worklist_excel(
     )
 
 
+@router.post("/projects/export-styled-excel", summary="Export arbitrary tabular rows to styled Excel (.xlsx) with grey headers and auto-adjusted widths")
+def export_styled_excel(
+    payload: dict,
+    _auth: AuthenticatedUser = Depends(get_current_user)
+):
+    import io
+    import re
+    from datetime import date
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+
+    headers = (payload or {}).get("headers") or []
+    rows = (payload or {}).get("rows") or []
+    prefix_raw = str((payload or {}).get("filename_prefix") or "Export").strip()
+    sheet_raw = str((payload or {}).get("sheet_name") or prefix_raw or "Export").strip()
+    safe_prefix = re.sub(r"[^A-Za-z0-9_-]+", "_", prefix_raw).strip("_") or "Export"
+    safe_sheet = (re.sub(r"[^A-Za-z0-9 _-]+", "", sheet_raw).strip() or "Export")[:31]
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = safe_sheet
+
+    header_fill = PatternFill(start_color="8C9399", end_color="8C9399", fill_type="solid")
+    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    cell_font = Font(name="Calibri", size=10, color="1E293B")
+    thin_side = Side(style="thin", color="CBD5E1")
+    border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+
+    ws.append([str(h) for h in headers])
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = border
+    ws.row_dimensions[1].height = 24
+
+    for r in rows:
+        if not isinstance(r, list):
+            continue
+        vals = ["" if v is None else str(v) for v in r]
+        ws.append(vals)
+        cur_row = ws.max_row
+        for col_idx in range(1, len(headers) + 1):
+            c = ws.cell(row=cur_row, column=col_idx)
+            c.font = cell_font
+            c.border = border
+            c.alignment = Alignment(horizontal="left", vertical="center")
+
+    for col_idx, h in enumerate(headers, start=1):
+        col_letter = openpyxl.utils.get_column_letter(col_idx)
+        max_len = len(str(h))
+        for row_idx in range(2, ws.max_row + 1):
+            val = ws.cell(row=row_idx, column=col_idx).value
+            if val is not None:
+                max_len = max(max_len, len(str(val)))
+        ws.column_dimensions[col_letter].width = min(max(max_len + 4, 12), 45)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    filename = f"{safe_prefix}_{date.today().isoformat()}.xlsx"
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.post("/projects/expenses", summary="Create or Save Project Expense")
 def create_project_expense(
     payload: dict,

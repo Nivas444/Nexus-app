@@ -126,6 +126,47 @@ def submit_jms(
     return service.submit_jms_to_pm(payload.poNo, payload.siteId)
 
 
+@router.post("/pm-approve", summary="Project Manager approves JMS (moves to Commercial JMS as 'JMS To Be Process')")
+def pm_approve_jms(
+    payload: JmsSubmitRequest,
+    project_db: Session = Depends(get_project_db),
+    _auth: AuthenticatedUser = Depends(get_current_user)
+):
+    from app.models.commercial_project import TelecomProject
+    from app.core.cache import operational_data_cache
+
+    po_no = str(payload.poNo or "").strip()
+    site_id = str(payload.siteId or "").strip()
+    if not po_no and not site_id:
+        raise HTTPException(status_code=400, detail="poNo or siteId is required")
+
+    q = project_db.query(TelecomProject)
+    proj = None
+    if po_no and site_id:
+        proj = q.filter(TelecomProject.po_no == po_no, TelecomProject.site_id == site_id).first()
+    if not proj and po_no:
+        proj = q.filter(TelecomProject.po_no == po_no).first()
+    if not proj and site_id:
+        proj = q.filter(TelecomProject.site_id == site_id).first()
+
+    if not proj:
+        raise HTTPException(status_code=404, detail=f"Project record for PO '{po_no}' not found.")
+
+    proj.current_task = "JMS To Be Process"
+    proj.project_status = "JMS To Be Process"
+    project_db.commit()
+    project_db.refresh(proj)
+    operational_data_cache.delete("commercial:projects:list")
+
+    return {
+        "success": True,
+        "poNo": proj.po_no or po_no,
+        "siteId": proj.site_id or site_id,
+        "task": "JMS To Be Process",
+        "status": "JMS To Be Process",
+    }
+
+
 @router.get("/documents", response_model=List[JmsDocumentResponse], summary="List JMS Documents")
 def list_jms_documents(
     po_no: Optional[str] = Query(None),

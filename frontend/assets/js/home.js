@@ -4032,12 +4032,14 @@ async function loadCommercialJmsFromApi() {
     const role = (typeof getAuthenticatedUserRole === 'function') ? getAuthenticatedUserRole() : '';
     let visibleData = (commercialJmsData || []).filter(item => {
       const tLower = (item.task || '').trim().toLowerCase();
+      if (role === 'Project Manager' && tLower === 'jms to be process') return false;
       return !tLower.includes('wcc') && !tLower.includes('po amend') && !tLower.includes('amendment') && !tLower.includes('receivable');
     });
     currentDataset = visibleData.map(item => {
-      const rawT = (item.task || '').toLowerCase();
+      const rawT = (item.task || '').trim().toLowerCase();
       let normTask = 'JMS to be validate';
-      if (rawT.includes('reject')) normTask = 'Rejected';
+      if (rawT === 'jms to be process') normTask = 'JMS To Be Process';
+      else if (rawT.includes('reject')) normTask = 'Rejected';
       else if (rawT.includes('pending') || rawT.includes('approval')) normTask = 'Approval Pending';
       if (role === 'Project Manager' && normTask === 'JMS to be validate') {
         normTask = 'Approval Pending';
@@ -4165,9 +4167,93 @@ window.togglePmExtraColumns = function() {
   }
 };
 
-window.exportJmsToCsv = function() {
+window.downloadStyledExcelFile = async function(filenamePrefix, sheetName, headers, rowArrays) {
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  try {
+    const apiBase = (window.NexusApi && window.NexusApi.baseUrl) ? window.NexusApi.baseUrl : '/api/v1';
+    const token = (typeof getAuthToken === 'function' ? getAuthToken() : '') || localStorage.getItem('nexus_token') || sessionStorage.getItem('nexus_token') || '';
+    const reqHeaders = { 'Content-Type': 'application/json' };
+    if (token) reqHeaders['Authorization'] = `Bearer ${token}`;
+    const res = await fetch(`${apiBase}/commercial/projects/export-styled-excel`, {
+      method: 'POST',
+      headers: reqHeaders,
+      body: JSON.stringify({
+        filename_prefix: filenamePrefix,
+        sheet_name: sheetName,
+        headers: headers,
+        rows: rowArrays
+      })
+    });
+    if (res && res.ok) {
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.setAttribute('href', url);
+      link.setAttribute('download', `${filenamePrefix}_${dateStamp}.xlsx`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      if (typeof showToast === 'function') showToast(`${sheetName} downloaded successfully!`);
+      return;
+    }
+  } catch (err) {
+    console.warn('Styled Excel export unavailable, falling back to CSV:', err);
+  }
+  const escapeCsv = (str) => {
+    if (str === null || str === undefined) return '""';
+    return `"${String(str).replace(/"/g, '""')}"`;
+  };
+  const csvLines = [headers.map(escapeCsv).join(',')];
+  (rowArrays || []).forEach(r => csvLines.push(r.map(escapeCsv).join(',')));
+  const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.setAttribute('href', url);
+  link.setAttribute('download', `${filenamePrefix}_${dateStamp}.csv`);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  if (typeof showToast === 'function') showToast(`${sheetName} CSV downloaded successfully!`);
+};
+
+window.exportPmPaymentToExcel = async function() {
+  const data = (filteredDataset && filteredDataset.length > 0) ? filteredDataset : (paymentData || []);
+  const projPool = ((typeof commercialWorklistData !== 'undefined' && Array.isArray(commercialWorklistData)) ? commercialWorklistData : [])
+    .concat((typeof pmStatusDataStore !== 'undefined' && Array.isArray(pmStatusDataStore)) ? pmStatusDataStore : []);
+  const headers = [
+    "Submit By",
+    "Submission Date",
+    "Site ID",
+    "Site Name",
+    "Sub-Project Type",
+    "Transfer To",
+    "Amount",
+    "Ageing"
+  ];
+  const rows = data.map(r => {
+    const pMatch = projPool.find(p =>
+      (r.poNo && p.poNo && String(p.poNo).trim().toLowerCase() === String(r.poNo).trim().toLowerCase()) ||
+      (r.siteId && p.siteId && String(p.siteId).trim().toLowerCase() === String(r.siteId).trim().toLowerCase())
+    );
+    return [
+      r.submitBy || r.requestBy || '',
+      r.submissionDate || r.requestDate || r.date || '',
+      r.siteId || (pMatch && pMatch.siteId) || '',
+      r.siteName || (pMatch && pMatch.siteName) || '',
+      r.subProjectType || (pMatch && pMatch.subProjectType) || '',
+      r.transferTo || '',
+      r.amount || r.requestAmount || r.approvedAmount || r.payableAmount || '',
+      r.ageing || ''
+    ];
+  });
+  await window.downloadStyledExcelFile('Payment_Worklist', 'Payment', headers, rows);
+};
+
+window.exportJmsToCsv = async function() {
   const data = (filteredDataset && filteredDataset.length > 0) ? filteredDataset : (commercialJmsData || []);
-  const headers = isJmsColumnsExpanded ? [
+  const headers = [
     "PO No",
     "Project ID",
     "Site Name",
@@ -4180,66 +4266,22 @@ window.exportJmsToCsv = function() {
     "Remarks",
     "Ageing",
     "Amount"
-  ] : [
-    "PO No",
-    "Project ID",
-    "Site Name",
-    "Site ID",
-    "Project Type",
-    "Sub-Project Type",
-    "Task",
-    "Ageing",
-    "Amount"
   ];
-
-  const escapeCsv = (str) => {
-    if (str === null || str === undefined) return '""';
-    const s = String(str).replace(/"/g, '""');
-    return `"${s}"`;
-  };
-
-  const rows = data.map(r => {
-    if (isJmsColumnsExpanded) {
-      return [
-        escapeCsv(r.poNo),
-        escapeCsv(r.projectId),
-        escapeCsv(r.siteName),
-        escapeCsv(r.siteId),
-        escapeCsv(r.projectType),
-        escapeCsv(r.subProjectType),
-        escapeCsv(r.task),
-        escapeCsv(r.supportRequired),
-        escapeCsv(r.pendingWith),
-        escapeCsv(r.remarks),
-        escapeCsv(r.ageing),
-        escapeCsv(r.amount)
-      ].join(',');
-    } else {
-      return [
-        escapeCsv(r.poNo),
-        escapeCsv(r.projectId),
-        escapeCsv(r.siteName),
-        escapeCsv(r.siteId),
-        escapeCsv(r.projectType),
-        escapeCsv(r.subProjectType),
-        escapeCsv(r.task),
-        escapeCsv(r.ageing),
-        escapeCsv(r.amount)
-      ].join(',');
-    }
-  });
-
-  const csvContent = [headers.join(','), ...rows].join('\r\n');
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.setAttribute('href', url);
-  link.setAttribute('download', `JMS_Worklist_${new Date().toISOString().slice(0, 10)}.csv`);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
-  showToast('JMS CSV downloaded successfully!');
+  const rows = data.map(r => [
+    r.poNo || '',
+    r.projectId || '',
+    r.siteName || '',
+    r.siteId || '',
+    r.projectType || '',
+    r.subProjectType || '',
+    r.task || '',
+    r.supportRequired || '',
+    r.pendingWith || '',
+    r.remarks || '',
+    r.ageing || '',
+    r.amount || ''
+  ]);
+  await window.downloadStyledExcelFile('JMS_Worklist', 'JMS', headers, rows);
 };
 
 let selectedJmsRowId = null;
@@ -4926,12 +4968,32 @@ window.submitJmsPdfUpload = function() {
   submitJmsDetail();
 };
 
-window.submitJmsDetail = function() {
+window.submitJmsDetail = async function() {
   const role = (typeof getAuthenticatedUserRole === 'function') ? getAuthenticatedUserRole() : '';
   const poNo = window.selectedJmsPoNo;
+  const siteId = window.selectedJmsSiteId;
   const parentRow = (typeof commercialJmsData !== 'undefined' ? commercialJmsData : []).find(r => 
     String(r.id) === String(selectedJmsRowId) || (poNo && r.poNo === poNo)
   );
+  const resolvedPoNo = poNo || (parentRow && parentRow.poNo) || '';
+  const resolvedSiteId = siteId || (parentRow && parentRow.siteId) || '';
+
+  if (role === 'Project Manager' && (resolvedPoNo || resolvedSiteId)) {
+    try {
+      const apiBase = (window.NexusApi && window.NexusApi.baseUrl) ? window.NexusApi.baseUrl : '/api/v1';
+      const token = (typeof getAuthToken === 'function' ? getAuthToken() : '') || localStorage.getItem('nexus_token') || sessionStorage.getItem('nexus_token') || '';
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      await fetch(`${apiBase}/commercial/jms/pm-approve`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ poNo: resolvedPoNo, siteId: resolvedSiteId })
+      });
+    } catch (err) {
+      console.warn('Error persisting PM JMS approval to backend:', err);
+    }
+  }
+
   if (parentRow) {
     parentRow.task = (role === 'Project Manager') ? "JMS To Be Process" : "Approval Pending";
     parentRow._userModified = true;
@@ -4939,6 +5001,7 @@ window.submitJmsDetail = function() {
   if (typeof localStorage !== 'undefined') {
     localStorage.setItem('commercialJmsData', JSON.stringify(commercialJmsData));
   }
+  window._commercialJmsLoadedFromApi = false;
   if (typeof showSvgSuccessPopup === 'function') {
     showSvgSuccessPopup(
       role === 'Project Manager'
@@ -6178,7 +6241,7 @@ function generatePmAgeingPieChartSvg(categories, totalCount, pageName) {
         const pathD = `M ${x1_out.toFixed(2)} ${y1_out.toFixed(2)} A ${R} ${R} 0 ${largeArc} 1 ${x2_out.toFixed(2)} ${y2_out.toFixed(2)} L ${x2_in.toFixed(2)} ${y2_in.toFixed(2)} A ${r} ${r} 0 ${largeArc} 0 ${x1_in.toFixed(2)} ${y1_in.toFixed(2)} Z`;
 
         slicePaths.push(`
-          <path d="${pathD}" fill="${it.color}" stroke="#ffffff" stroke-width="1.5" style="cursor: pointer; transition: opacity 0.2s;" onmouseover="this.style.opacity='0.88'" onmouseout="this.style.opacity='1'">
+          <path d="${pathD}" fill="${it.color}" stroke="none" style="cursor: pointer; transition: opacity 0.2s;" onmouseover="this.style.opacity='0.88'" onmouseout="this.style.opacity='1'">
             <title>${it.label}: ${it.count} (${pct.toFixed(1)}%)</title>
           </path>
         `);
@@ -6287,7 +6350,7 @@ function generateActiveProjectsPieSvg(slices, totalCount, centerTitle, isClickab
       const clickAttr = (isClickableStatus && s.navView)
         ? `style="cursor: pointer; transition: opacity 0.15s;" onclick="openPmStatusPageFromDashboard('${s.navView}')"`
         : '';
-      slicePaths.push(`<path d="${d}" fill="${s.color}" stroke="#ffffff" stroke-width="1" ${clickAttr}><title>${s.label}: ${s.count}</title></path>`);
+      slicePaths.push(`<path d="${d}" fill="${s.color}" stroke="none" ${clickAttr}><title>${s.label}: ${s.count}</title></path>`);
       if (sliceAngle >= 28) {
         const midAngle = startAngle + sliceAngle / 2;
         const labelPos = polarToCartesian(cx, cy, (R + r) / 2, midAngle);
@@ -41121,67 +41184,92 @@ window.openAddSrnBoqModal = function(rows) {
   openAddStnBoqModal(rows);
 };
 
-window.exportWorklistStnToCsv = function() {
+window.exportWorklistStnToCsv = async function() {
   const data = (filteredDataset && filteredDataset.length > 0) ? filteredDataset : (worklistStnData || []);
-  const headers = ["STN No", "BOQ No", "Project ID", "Site Name", "Infra Category", "Qty", "Status", "Received Location", "Received By", "Ageing", "Remarks"];
-  const escapeCsv = (str) => {
-    if (str === null || str === undefined) return '""';
-    const s = String(str).replace(/"/g, '""');
-    return `"${s}"`;
-  };
-  const rows = data.map(r => [
-    escapeCsv(r.stnNo),
-    escapeCsv(r.boqNo),
-    escapeCsv(r.projectId),
-    escapeCsv(r.siteName),
-    escapeCsv(r.infraCategory),
-    escapeCsv(r.qty),
-    escapeCsv(r.status),
-    escapeCsv(r.receivedLocation || r.received_location || ''),
-    escapeCsv(r.receivedBy || r.received_by || ''),
-    escapeCsv(r.ageing),
-    escapeCsv(r.remarks)
-  ].join(','));
-  const csvContent = [headers.join(','), ...rows].join('\r\n');
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `STN_Worklist_${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  const projPool = ((typeof commercialWorklistData !== 'undefined' && Array.isArray(commercialWorklistData)) ? commercialWorklistData : [])
+    .concat((typeof pmStatusDataStore !== 'undefined' && Array.isArray(pmStatusDataStore)) ? pmStatusDataStore : []);
+  const headers = [
+    "STN No",
+    "BOQ No",
+    "Site Name",
+    "Site ID",
+    "Sub-Project Type",
+    "Infra Category",
+    "Qty",
+    "Task",
+    "Responsible",
+    "Support Required",
+    "Pending With",
+    "Remarks",
+    "Ageing"
+  ];
+  const rows = data.map(r => {
+    const pMatch = projPool.find(p =>
+      (r.poNo && p.poNo && String(p.poNo).trim().toLowerCase() === String(r.poNo).trim().toLowerCase()) ||
+      (r.siteId && p.siteId && String(p.siteId).trim().toLowerCase() === String(r.siteId).trim().toLowerCase()) ||
+      (r.siteName && p.siteName && String(p.siteName).trim().toLowerCase() === String(r.siteName).trim().toLowerCase())
+    );
+    return [
+      r.stnNo || '',
+      r.boqNo || '',
+      r.siteName || (pMatch && pMatch.siteName) || '',
+      r.siteId || (pMatch && pMatch.siteId) || '',
+      r.subProjectType || (pMatch && pMatch.subProjectType) || '',
+      r.infraCategory || '',
+      r.qty || '',
+      r.status || r.task || '',
+      (typeof resolveStnResponsibleLabel === 'function' ? resolveStnResponsibleLabel(r) : (r.responsible || '')),
+      r.supportRequired || (pMatch && pMatch.supportRequired) || '',
+      r.pendingWith || (pMatch && pMatch.pendingWith) || '',
+      r.remarks || '',
+      r.ageing || ''
+    ];
+  });
+  await window.downloadStyledExcelFile('STN_Worklist', 'STN', headers, rows);
 };
 
-window.exportWorklistSrnToCsv = function() {
+window.exportWorklistSrnToCsv = async function() {
   const data = (filteredDataset && filteredDataset.length > 0) ? filteredDataset : (worklistSrnData || []);
-  const headers = ["SRN No", "BOQ No", "Project ID", "Infra Category", "Qty", "Status", "Ageing", "Remarks"];
-  const escapeCsv = (str) => {
-    if (str === null || str === undefined) return '""';
-    const s = String(str).replace(/"/g, '""');
-    return `"${s}"`;
-  };
-  const rows = data.map(r => [
-    escapeCsv(r.srnNo),
-    escapeCsv(r.boqNo),
-    escapeCsv(r.projectId),
-    escapeCsv(r.infraCategory),
-    escapeCsv(r.qty),
-    escapeCsv(r.status),
-    escapeCsv(r.ageing),
-    escapeCsv(r.remarks)
-  ].join(','));
-  const csvContent = [headers.join(','), ...rows].join('\r\n');
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `SRN_Worklist_${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  const projPool = ((typeof commercialWorklistData !== 'undefined' && Array.isArray(commercialWorklistData)) ? commercialWorklistData : [])
+    .concat((typeof pmStatusDataStore !== 'undefined' && Array.isArray(pmStatusDataStore)) ? pmStatusDataStore : []);
+  const headers = [
+    "SRN No",
+    "BOQ No",
+    "Site Name",
+    "Site ID",
+    "Sub-Project Type",
+    "Infra Category",
+    "Qty",
+    "Task",
+    "Responsible",
+    "Support Required",
+    "Pending With",
+    "Remarks",
+    "Ageing"
+  ];
+  const rows = data.map(r => {
+    const pMatch = projPool.find(p =>
+      (r.poNo && p.poNo && String(p.poNo).trim().toLowerCase() === String(r.poNo).trim().toLowerCase()) ||
+      (r.siteId && p.siteId && String(p.siteId).trim().toLowerCase() === String(r.siteId).trim().toLowerCase()) ||
+      (r.siteName && p.siteName && String(p.siteName).trim().toLowerCase() === String(r.siteName).trim().toLowerCase())
+    );
+    return [
+      r.srnNo || '',
+      r.boqNo || '',
+      r.siteName || (pMatch && pMatch.siteName) || '',
+      r.siteId || (pMatch && pMatch.siteId) || '',
+      r.subProjectType || (pMatch && pMatch.subProjectType) || '',
+      r.infraCategory || '',
+      r.qty || '',
+      r.status || r.task || '',
+      (typeof resolveSrnResponsibleLabel === 'function' ? resolveSrnResponsibleLabel(r) : (r.responsible || '')),
+      r.supportRequired || (pMatch && pMatch.supportRequired) || '',
+      r.pendingWith || (pMatch && pMatch.pendingWith) || '',
+      r.remarks || '',
+      r.ageing || ''
+    ];
+  });
+  await window.downloadStyledExcelFile('SRN_Worklist', 'SRN', headers, rows);
 };
 
 window.openWorklistStnDashboard = function() {
@@ -44440,8 +44528,8 @@ function renderWorklistToolbar() {
           <img src="icons/Dash board.svg" alt="Dashboard" class="toolbar-icon-img" width="28" height="28">
         </button>
         `}
-        <button type="button" class="toolbar-icon-btn btn-csv-action" id="btnCsvAction" data-tooltip="CSV Upload" aria-label="CSV Upload">
-          <img src="icons/CSV download.svg" alt="CSV Upload" class="toolbar-icon-img" width="28" height="28">
+        <button type="button" class="toolbar-icon-btn btn-csv-action" id="btnCsvAction" data-tooltip="Download CSV" title="Download CSV" aria-label="Download CSV">
+          <img src="icons/CSV download.svg" alt="Download CSV" class="toolbar-icon-img" width="28" height="28">
         </button>
       </div>
     `;
@@ -47891,8 +47979,15 @@ function initWorklistToolbarEvents() {
     }
   });
 
-  document.getElementById('btnCsvAction')?.addEventListener('click', () => {
-    exportToCsv();
+  document.getElementById('btnCsvAction')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const activeRole = (typeof getAuthenticatedUserRole === 'function') ? getAuthenticatedUserRole() : '';
+    if (activeRole === 'Project Manager' && currentWorklistView === 'payment' && typeof window.exportPmPaymentToExcel === 'function') {
+      window.exportPmPaymentToExcel();
+    } else {
+      exportToCsv();
+    }
   });
 }
 
@@ -50282,41 +50377,25 @@ function applyFiltersAndRender() {
 
     if (currentWorklistView === 'jms') {
       syncCommercialJmsDataWithNewProject();
-      const jmsStates = ["JMS to be validate", "Approval Pending", "Rejected"];
-      if (!currentDataset || currentDataset.length === 0 || !currentDataset.some(r => r.task)) {
-        currentDataset = (commercialJmsData || [])
-          .filter(item => {
-            const tLower = (item.task || '').trim().toLowerCase();
-            return !tLower.includes('wcc') && !tLower.includes('po amend') && !tLower.includes('amendment') && !tLower.includes('receivable');
-          })
-          .map(item => {
-            let assignedTask = "JMS to be validate";
-            const tLower = (item.task || '').toLowerCase();
-            if (tLower.includes('reject')) {
-              assignedTask = "Rejected";
-            } else if (tLower.includes('pending') || tLower.includes('submit') || tLower.includes('approval')) {
-              assignedTask = "Approval Pending";
-            }
-            return {
-              ...item,
-              task: assignedTask
-            };
-          });
-      } else {
-        currentDataset = currentDataset.map(item => {
-          let assignedTask = "JMS to be validate";
-          const tLower = (item.task || '').toLowerCase();
-          if (tLower.includes('reject')) {
-            assignedTask = "Rejected";
-          } else if (tLower.includes('pending') || tLower.includes('submit') || tLower.includes('approval')) {
-            assignedTask = "Approval Pending";
-          }
-          return {
-            ...item,
-            task: assignedTask
-          };
-        });
-      }
+      const jmsRole = (typeof getAuthenticatedUserRole === 'function') ? getAuthenticatedUserRole() : '';
+      const normalizeJmsItemTask = (item) => {
+        const tLower = (item.task || '').trim().toLowerCase();
+        if (tLower === 'jms to be process') return 'JMS To Be Process';
+        if (tLower.includes('reject')) return 'Rejected';
+        if (tLower.includes('pending') || tLower.includes('submit') || tLower.includes('approval')) return 'Approval Pending';
+        return jmsRole === 'Project Manager' ? 'Approval Pending' : 'JMS to be validate';
+      };
+
+      const sourceJmsRows = (commercialJmsData || []).filter(item => {
+        const tLower = (item.task || '').trim().toLowerCase();
+        if (jmsRole === 'Project Manager' && tLower === 'jms to be process') return false;
+        return !tLower.includes('wcc') && !tLower.includes('po amend') && !tLower.includes('amendment') && !tLower.includes('receivable');
+      });
+
+      currentDataset = sourceJmsRows.map(item => ({
+        ...item,
+        task: normalizeJmsItemTask(item)
+      }));
 
       filteredDataset = currentDataset.filter(row => {
         for (const [colKey, allowedSet] of Object.entries(activeColumnFilters)) {
@@ -65340,7 +65419,12 @@ document.addEventListener('click', (e) => {
   }
 
   const csvBtn = e.target.closest('.btn-csv-action, #btnIndusCsv, #btnCsvAction');
-  if (csvBtn && csvBtn.id !== 'btnMasterCsv') {
+  if (csvBtn) {
+    const downloadIds = ['btnMasterCsv', 'btnCsvAction', 'btnJmsCsvDownload', 'btnWorklistStnCsvDownload', 'btnWorklistSrnCsvDownload', 'btnPmWorklistCsvDownload'];
+    const tipText = `${csvBtn.getAttribute('data-tooltip') || ''} ${csvBtn.title || ''} ${csvBtn.getAttribute('aria-label') || ''}`.toLowerCase();
+    if (downloadIds.includes(csvBtn.id) || tipText.includes('download')) {
+      return;
+    }
     e.preventDefault();
     triggerCsvUpload();
     return;

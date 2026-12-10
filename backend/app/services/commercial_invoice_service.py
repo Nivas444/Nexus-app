@@ -125,17 +125,15 @@ class CommercialInvoiceService:
             if t_low in ["moved to receivable", "receivable", "completed", "invoice approved"]:
                 continue
 
-            # Eligible for Invoice workflow:
-            # - Task is explicitly in invoice categories
-            # - Or receipt_no is present and WCC is approved/completed
+            # Eligible for Invoice workflow ONLY after WCC is approved/completed or explicitly moved to Invoice
+            has_wcc_completed = bool(p.wcc_approved_date is not None or p.receipt_no or p.ers_no)
             is_invoice_eligible = (
-                t_low in ["to be submit", "invoice to be submit", "invoice to be raise", "approval pending", "rejected", "wcc approved"]
-                or bool(p.receipt_no and t_low in ["to be submit", "wcc approved", "approval pending", "amendment approved", "amendment completed"])
-                or (p.wcc_approved_date is not None)
+                t_low in ["invoice to be submit", "invoice to be raise", "wcc approved"]
+                or (has_wcc_completed and t_low in ["to be submit", "approval pending", "rejected", "amendment approved", "amendment completed"])
             )
 
-            # Skip records still in early workflows (JMS / PO Amend / active WCC submission)
-            if not is_invoice_eligible and not p.receipt_no:
+            # Skip records still in early workflows (New Project / JMS / PO Amend / active WCC)
+            if not is_invoice_eligible:
                 continue
 
             po_no = p.po_no or f"PO-{p.project_id}"
@@ -228,41 +226,6 @@ class CommercialInvoiceService:
                 customerName=p.customer_name or (sales_row.customer_name if sales_row else "Indus Towers Limited"),
                 companyName=sales_row.company_name if sales_row else "Nexus Power Limited",
                 pdfStored=has_pdf
-            ))
-
-        # 3. Also include standalone sales records from sales table if not in telecom_project and not in receipt_indus
-        for s in sales_records:
-            v_no = s.voucher_number or s.document_no
-            if not v_no or any(it.invoiceNo == v_no for it in items):
-                continue
-            if v_no.strip().lower() in received_invoices:
-                continue
-            if s.document_no and s.document_no.strip().lower() in received_invoices:
-                continue
-
-            doc_date_str = s.document_date.strftime("%d/%m/%Y") if s.document_date else "12/08/2026"
-            raw_amt = float(s.total_amount) if s.total_amount is not None else 245000.0
-
-            items.append(CommercialInvoiceItem(
-                id=f"sales-{s.sales_id}",
-                invoiceNo=v_no,
-                date=doc_date_str,
-                poNo=s.document_no or v_no,
-                projectId=f"PRJ-SALES-{s.sales_id}",
-                siteId="",
-                siteName="",
-                projectType="New Build",
-                subProjectType="Civil",
-                task="Approval Pending",
-                ersNo=s.acknowledgement_no or "",
-                irnNo=s.irn_no or "",
-                documentType=s.document_type or "CGST/SGST",
-                amount=format_currency_inr(raw_amt),
-                rawAmount=raw_amt,
-                dueDate=doc_date_str,
-                customerName=s.customer_name or "Indus Towers Limited",
-                companyName=s.company_name or "Nexus Power Limited",
-                pdfStored=bool(sales_has_pdf.get(s.sales_id, False))
             ))
 
         return CommercialInvoiceListResponse(items=items, total=len(items))

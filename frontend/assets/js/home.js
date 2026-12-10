@@ -351,16 +351,10 @@ async function loadCommercialProjectsFromApi() {
       }
       filteredDataset = [...currentDataset];
     } else if (currentWorklistView === 'po_amend') {
-      if (!commercialPoAmendData || !Array.isArray(commercialPoAmendData) || commercialPoAmendData.length !== 6) {
-        commercialPoAmendData = defaultPoAmendItems.map(item => ({ ...item }));
-      }
-      currentDataset = commercialPoAmendData.map(item => ({ ...item }));
+      currentDataset = (Array.isArray(commercialPoAmendData) ? commercialPoAmendData : []).map(item => ({ ...item }));
       filteredDataset = [...currentDataset];
     } else if (currentWorklistView === 'wcc') {
-      if (!commercialWccData || commercialWccData.length === 0) {
-        commercialWccData = [...defaultWccItems];
-      }
-      currentDataset = commercialWccData.map(item => ({ ...item }));
+      currentDataset = (Array.isArray(commercialWccData) ? commercialWccData : []).map(item => ({ ...item }));
       filteredDataset = [...currentDataset];
     } else if (currentWorklistView === 'invoice') {
       currentDataset = (commercialInvoiceData || []).map(item => ({ ...item }));
@@ -3917,93 +3911,7 @@ window.togglePmStatusRowSelect = function(rowId) {
 // ==========================================================================
 // COMMERCIAL MANAGER: JMS DATASET & REPLICATION
 // ==========================================================================
-const defaultJmsItems = [
-  {
-    id: "cw-1",
-    date: "12/08/2026",
-    poNo: "4500128934",
-    projectId: "PRJ-2026-001",
-    siteName: "Guindy Hub",
-    siteId: "IN-123456",
-    projectType: "Run project",
-    subProjectType: "Civil",
-    supportRequired: "Site Survey Documentation",
-    pendingWith: "Project Manager",
-    remarks: "Pending site verification",
-    task: "JMS to be validate",
-    ageing: "12 Days",
-    amount: "₹ 2,45,000.00",
-    rawAmount: 245000
-  },
-  {
-    id: "cw-2",
-    date: "14/08/2026",
-    poNo: "4500128935",
-    projectId: "PRJ-2026-002",
-    siteName: "Ambattur Central",
-    siteId: "IN-123457",
-    projectType: "New Build",
-    subProjectType: "Electrical",
-    supportRequired: "Power Connection Clearance",
-    pendingWith: "Site Engineer",
-    remarks: "Pending verification",
-    task: "Approval Pending",
-    ageing: "18 Days",
-    amount: "₹ 3,80,000.00",
-    rawAmount: 380000
-  },
-  {
-    id: "cw-3",
-    date: "16/08/2026",
-    poNo: "4500128936",
-    projectId: "PRJ-2026-003",
-    siteName: "Velachery Substation",
-    siteId: "IN-123458",
-    projectType: "New Build",
-    subProjectType: "Civil",
-    supportRequired: "Site Soil Testing & Topo Survey",
-    pendingWith: "Site Engineer",
-    remarks: "Pending verification",
-    task: "Rejected",
-    ageing: "24 Days",
-    amount: "₹ 6,20,000.00",
-    rawAmount: 620000
-  },
-  {
-    id: "cw-4",
-    date: "18/08/2026",
-    poNo: "4500128937",
-    projectId: "PRJ-2026-004",
-    siteName: "T Nagar Central",
-    siteId: "IN-123459",
-    projectType: "Run project",
-    subProjectType: "Electrical",
-    supportRequired: "Customer email approval for fiber extension",
-    pendingWith: "Fiber Lead",
-    remarks: "Pending verification",
-    task: "JMS to be validate",
-    ageing: "14 Days",
-    amount: "₹ 1,75,000.00",
-    rawAmount: 175000
-  },
-  {
-    id: "cw-5",
-    date: "20/08/2026",
-    poNo: "4500128939",
-    projectId: "PRJ-2026-006",
-    siteName: "Salem South",
-    siteId: "IN-123461",
-    projectType: "Run project",
-    subProjectType: "Civil",
-    supportRequired: "Site Survey Documentation",
-    pendingWith: "Civil Lead",
-    remarks: "Pending verification",
-    task: "Approval Pending",
-    ageing: "10 Days",
-    amount: "₹ 2,75,000.00",
-    rawAmount: 275000
-  }
-];
+const defaultJmsItems = [];
 
 let commercialJmsData = [];
 
@@ -4360,18 +4268,19 @@ function getJmsDetailItems(rowId) {
       task = 'Rejected';
     }
   }
-  const isApprovalPending = task.toLowerCase().includes('pending') || task.toLowerCase().includes('approval');
-  const isRejected = task.toLowerCase().includes('reject');
+  const taskLow = String(task || '').trim().toLowerCase();
+  const isJmsToBeProcess = taskLow === 'jms to be process';
+  const isApprovalPending = !isJmsToBeProcess && (taskLow.includes('pending') || taskLow.includes('approval'));
+  const isRejected = taskLow.includes('reject');
 
   if (!jmsDetailItemsMap[rowId]) {
-    const items = getDefaultJmsLineItems(parentRow ? parentRow.poNo : '', rawAmt);
-    if (isApprovalPending) {
-      items.forEach(it => {
-        it.highlighted = true;
-        it.jmsStatus = 'Approved';
-      });
-    }
-    jmsDetailItemsMap[rowId] = items;
+    // Do not inject mock default rows; wait for actual PO line items from loadJmsDetailFromApi
+    return [];
+  } else if (isJmsToBeProcess) {
+    jmsDetailItemsMap[rowId].forEach(it => {
+      it.highlighted = false;
+      it.jmsStatus = 'Not Approved';
+    });
   } else if (isApprovalPending) {
     jmsDetailItemsMap[rowId].forEach(it => {
       it.highlighted = true;
@@ -4396,15 +4305,14 @@ window.openJmsDetailPage = function(rowId) {
     : null;
   const parentRow = parentInDataset || parentInJms;
   const role = (typeof getAuthenticatedUserRole === 'function') ? getAuthenticatedUserRole() : '';
-  let normTask = 'Approval Pending';
+  let normTask = role === 'Project Manager' ? 'Approval Pending' : 'JMS to be validate';
   if (parentRow && parentRow.task) {
-    const rawT = String(parentRow.task).toLowerCase();
-    if (rawT.includes('reject')) normTask = 'Rejected';
+    const rawT = String(parentRow.task).trim().toLowerCase();
+    if (rawT === 'jms to be process') normTask = 'JMS To Be Process';
+    else if (rawT.includes('reject')) normTask = 'Rejected';
     else if (role !== 'Project Manager' && rawT.includes('validate')) normTask = 'JMS to be validate';
     else if (rawT.includes('pending') || rawT.includes('approval')) normTask = 'Approval Pending';
     else if (role === 'Project Manager') normTask = 'Approval Pending';
-  } else if (role === 'Project Manager') {
-    normTask = 'Approval Pending';
   }
   window.selectedJmsParentTask = normTask;
   if (parentInDataset) {
@@ -4444,7 +4352,7 @@ async function loadJmsDetailFromApi(poNo, siteId) {
       const role = (typeof getAuthenticatedUserRole === 'function') ? getAuthenticatedUserRole() : '';
       const parentRow = (typeof commercialJmsData !== 'undefined' ? commercialJmsData : []).find(r => String(r.id) === String(selectedJmsRowId) || (r.poNo && r.poNo === poNo));
       const res = await NexusApi.commercial.jms.getPoDetails(poNo, siteId);
-      if (res && Array.isArray(res.lineItems) && res.lineItems.length > 0) {
+      if (res && Array.isArray(res.lineItems)) {
         let currentTask = window.selectedJmsParentTask || (parentRow ? parentRow.task : '');
         if (role === 'Project Manager') {
           if (!String(currentTask).toLowerCase().includes('reject')) {
@@ -4456,8 +4364,10 @@ async function loadJmsDetailFromApi(poNo, siteId) {
           if (!currentTask) currentTask = 'JMS to be validate';
         }
         window.selectedJmsParentTask = currentTask;
-        const isApprovalPending = String(currentTask).trim().toLowerCase().includes('pending') || String(currentTask).trim().toLowerCase().includes('approval');
-        const isRejected = String(currentTask).trim().toLowerCase().includes('reject');
+        const curTaskLow = String(currentTask).trim().toLowerCase();
+        const isJmsToBeProcess = (curTaskLow === 'jms to be process');
+        const isApprovalPending = !isJmsToBeProcess && (curTaskLow.includes('pending') || curTaskLow.includes('approval'));
+        const isRejected = curTaskLow.includes('reject');
 
         currentDataset = res.lineItems.map((item, lIdx) => {
           const rateVal = parseFloat(item.rate) || 0;
@@ -4465,7 +4375,10 @@ async function loadJmsDetailFromApi(poNo, siteId) {
           const amtVal = parseFloat(item.amount) || (rateVal * qtyVal);
           
           let isAppr = false;
-          if (isApprovalPending) {
+          if (isJmsToBeProcess) {
+            // Rows arriving from PM JMS must start un-highlighted for Commercial processing
+            isAppr = false;
+          } else if (isApprovalPending) {
             isAppr = true;
           } else if (isRejected) {
             isAppr = false;
@@ -4506,7 +4419,7 @@ async function loadJmsDetailFromApi(poNo, siteId) {
             parentRow.task = isRejected ? 'Rejected' : 'Approval Pending';
             parentRow._userModified = true;
           } else {
-            if (!parentRow.task || !['JMS to be validate', 'Approval Pending', 'Rejected'].includes(parentRow.task)) {
+            if (!parentRow.task || !['JMS to be validate', 'JMS To Be Process', 'Approval Pending', 'Rejected'].includes(parentRow.task)) {
               parentRow.task = window.selectedJmsParentTask || 'JMS to be validate';
             }
           }
@@ -4758,7 +4671,72 @@ window.handleJmsDetailSubmitClick = async function() {
   const rawTaskStr = window.selectedJmsParentTask || (parentRow && parentRow.task ? parentRow.task : '');
   const taskStr = String(rawTaskStr).trim().toLowerCase();
 
-  if (taskStr.includes('pending') || taskStr.includes('approval')) {
+  const currentRole = (typeof getAuthenticatedUserRole === 'function') ? getAuthenticatedUserRole() : '';
+  const isApprovalPendingTask = taskStr.includes('pending') || taskStr.includes('approval');
+
+  if (taskStr === 'jms to be process' || (isApprovalPendingTask && currentRole !== 'Project Manager')) {
+    if (taskStr === 'jms to be process') {
+      const allApproved = currentDataset.length > 0 && currentDataset.every(r => (r.highlighted || r.jmsStatus === 'Approved'));
+      if (!allApproved) {
+        showToast('Every line item must be approved before processing.');
+        return;
+      }
+    }
+
+    const poNo = window.selectedJmsPoNo || (parentRow && parentRow.poNo);
+    const siteId = window.selectedJmsSiteId || (parentRow && parentRow.siteId);
+    const lineItemIds = currentDataset.map(r => r.id).filter(v => v !== undefined && v !== null);
+
+    let procRes = null;
+    try {
+      const apiBase = (window.NexusApi && window.NexusApi.baseUrl) ? window.NexusApi.baseUrl : '/api/v1';
+      const token = (typeof getAuthToken === 'function' ? getAuthToken() : '') || localStorage.getItem('nexus_token') || sessionStorage.getItem('nexus_token') || '';
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const resp = await fetch(`${apiBase}/commercial/jms/process`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ poNo, siteId, lineItemIds })
+      });
+      procRes = await resp.json();
+      if (!resp.ok) {
+        showToast((procRes && procRes.detail) || 'Error processing JMS.');
+        return;
+      }
+    } catch (err) {
+      console.error('Failed to process JMS:', err);
+      showToast(err.message || 'Error processing JMS.');
+      return;
+    }
+
+    const nextRoutedTask = (procRes && (procRes.projectTask || procRes.routedTask || procRes.task || procRes.status)) || 'WCC to be submit';
+    if (parentRow) {
+      parentRow.task = nextRoutedTask;
+      parentRow._userModified = true;
+    }
+    window.selectedJmsParentTask = nextRoutedTask;
+    window._commercialJmsLoadedFromApi = false;
+    if (typeof loadCommercialPoAmendFromApi === 'function') {
+      loadCommercialPoAmendFromApi().catch(() => {});
+    }
+    if (typeof loadCommercialWccFromApi === 'function') {
+      loadCommercialWccFromApi().catch(() => {});
+    }
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('commercialJmsData', JSON.stringify(commercialJmsData));
+    }
+    if (typeof showSvgSuccessPopup === 'function') {
+      showSvgSuccessPopup((procRes && procRes.message) || `JMS processed and routed (${nextRoutedTask})!`, 'Task Completed');
+    } else {
+      showToast((procRes && procRes.message) || `JMS processed (${nextRoutedTask})`);
+    }
+    setTimeout(() => {
+      backToJmsList();
+    }, 900);
+    return;
+  }
+
+  if (isApprovalPendingTask) {
     openJmsPdfUploadModal();
   } else {
     // Both 'JMS to be validate' and 'Rejected': verify all rows are approved
@@ -5048,124 +5026,13 @@ window.exportJmsDetailToCsv = function() {
 };
 
 
-const defaultPoAmendItems = [
-  {
-    id: "poamend-1",
-    date: "12/08/2026",
-    poNo: "4500128934",
-    poStatus: "Rejected",
-    projectId: "PRJ-2026-001",
-    siteId: "IN-123456",
-    siteName: "Guindy Hub",
-    projectType: "New Build",
-    subProjectType: "Civil",
-    task: "Rejected",
-    ageing: "12 Days",
-    amount: "2,45,000.00",
-    rawAmount: 245000
-  },
-  {
-    id: "poamend-2",
-    date: "10/08/2026",
-    poNo: "4500128935",
-    poStatus: "Under Review",
-    projectId: "PRJ-2026-002",
-    siteId: "IN-123457",
-    siteName: "Ambattur Central",
-    projectType: "Upgrade",
-    subProjectType: "Electrical",
-    task: "Approval Pending",
-    ageing: "14 Days",
-    amount: "3,80,000.00",
-    rawAmount: 380000
-  },
-  {
-    id: "poamend-3",
-    date: "01/08/2026",
-    poNo: "4500128937",
-    poStatus: "Under Review",
-    projectId: "PRJ-2026-004",
-    siteId: "IN-123459",
-    siteName: "T Nagar Central",
-    projectType: "New Build",
-    subProjectType: "Civil",
-    task: "Approval Pending",
-    ageing: "23 Days",
-    amount: "4,10,000.00",
-    rawAmount: 410000
-  },
-  {
-    id: "poamend-4",
-    date: "25/07/2026",
-    poNo: "4500128939",
-    poStatus: "Under Review",
-    projectId: "PRJ-2026-006",
-    siteId: "IN-123461",
-    siteName: "Salem South",
-    projectType: "Upgrade",
-    subProjectType: "Telecom",
-    task: "Approval Pending",
-    ageing: "30 Days",
-    amount: "5,10,000.00",
-    rawAmount: 510000
-  },
-  {
-    id: "poamend-5",
-    date: "20/07/2026",
-    poNo: "4500128941",
-    poStatus: "Amend Requested",
-    projectId: "PRJ-2026-008",
-    siteId: "IN-123463",
-    siteName: "Madurai North",
-    projectType: "New Build",
-    subProjectType: "Electrical",
-    task: "PO Amend to be submit",
-    ageing: "35 Days",
-    amount: "2,75,000.00",
-    rawAmount: 275000
-  },
-  {
-    id: "poamend-6",
-    date: "15/07/2026",
-    poNo: "4500128942",
-    poStatus: "Amend Requested",
-    projectId: "PRJ-2026-009",
-    siteId: "IN-123464",
-    siteName: "Trichy Central",
-    projectType: "Maintenance",
-    subProjectType: "Civil",
-    task: "PO Amend to be submit",
-    ageing: "40 Days",
-    amount: "1,95,000.00",
-    rawAmount: 195000
-  }
-];
+const defaultPoAmendItems = [];
 
-const PO_AMEND_ALLOWED_POS = ['4500128934', '4500128935', '4500128937', '4500128939', '4500128941', '4500128942'];
-let commercialPoAmendData = defaultPoAmendItems.map(item => ({ ...item }));
+let commercialPoAmendData = [];
 
 function syncCommercialPoAmendDataWithNewProject() {
-  if (!commercialPoAmendData || !Array.isArray(commercialPoAmendData) || commercialPoAmendData.length !== 6) {
-    if (typeof localStorage !== 'undefined') {
-      try {
-        const cached = localStorage.getItem('commercialPoAmendData');
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed)) {
-            const filtered = parsed.filter(item => PO_AMEND_ALLOWED_POS.includes(item.poNo));
-            if (filtered.length === 6) {
-              commercialPoAmendData = filtered;
-            }
-          }
-        }
-      } catch (e) {}
-    }
-    if (!commercialPoAmendData || !Array.isArray(commercialPoAmendData) || commercialPoAmendData.length !== 6) {
-      commercialPoAmendData = defaultPoAmendItems.map(item => ({ ...item }));
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('commercialPoAmendData', JSON.stringify(commercialPoAmendData));
-      }
-    }
+  if (!Array.isArray(commercialPoAmendData)) {
+    commercialPoAmendData = [];
   }
 }
 
@@ -5174,36 +5041,28 @@ async function loadCommercialPoAmendFromApi() {
     try {
       const response = await NexusApi.commercial.poAmend.getProjects();
       if (response && Array.isArray(response.items)) {
-        // Build map of live database values only for the 6 valid PO Amendment records, excluding unwanted sample records
-        const apiMap = {};
-        response.items.forEach(it => {
-          if (it.poNo && PO_AMEND_ALLOWED_POS.includes(it.poNo)) {
-            apiMap[it.poNo] = it;
+        commercialPoAmendData = response.items.map((live, idx) => {
+          const rawAmt = (live.poAmount !== undefined && live.poAmount !== null) ? Number(live.poAmount) : (Number(live.rawAmount) || 0);
+          let taskVal = live.task || "To Be Submit";
+          if (String(taskVal).trim().toLowerCase() === 'po amend to be submit') {
+            taskVal = "To Be Submit";
           }
-        });
-
-        // Always keep exactly the 6 records, merged with live database updates
-        commercialPoAmendData = defaultPoAmendItems.map((defItem, idx) => {
-          const live = apiMap[defItem.poNo];
-          if (!live) return { ...defItem };
-
-          const rawAmt = (live.poAmount !== undefined && live.poAmount !== null) ? Number(live.poAmount) : defItem.rawAmount;
           return {
-            id: live.id || defItem.id || `poamend-${idx + 1}`,
-            date: live.date || defItem.date || "12/08/2026",
-            poNo: defItem.poNo,
-            poStatus: live.poStatus || defItem.poStatus || "Amend Requested",
-            projectId: live.projectId || defItem.projectId || "",
-            siteId: live.siteId || defItem.siteId || "",
-            siteName: live.siteName || defItem.siteName || "",
-            projectType: live.projectType || defItem.projectType || "New Build",
-            subProjectType: live.subProjectType || defItem.subProjectType || "Civil",
-            task: live.task || defItem.task || "PO Amend to be submit",
-            ageing: live.ageing || defItem.ageing || "0 Days",
-            amount: live.amount || formatIndianCurrency(rawAmt) || defItem.amount,
+            id: live.id || `poamend-live-${idx + 1}`,
+            date: live.date || "",
+            poNo: live.poNo || "",
+            poStatus: live.poStatus || "Amend Requested",
+            projectId: live.projectId || "",
+            siteId: live.siteId || "",
+            siteName: live.siteName || "",
+            projectType: live.projectType || "",
+            subProjectType: live.subProjectType || "",
+            task: taskVal,
+            ageing: live.ageing || "0 Days",
+            amount: live.amount || (typeof formatIndianCurrency === 'function' ? formatIndianCurrency(rawAmt) : "0.00"),
             rawAmount: rawAmt,
-            poAmendmentRefId: live.poAmendmentRefId || defItem.poAmendmentRefId || null,
-            poRevNo: live.poRevNo || defItem.poRevNo || null,
+            poAmendmentRefId: live.poAmendmentRefId || null,
+            poRevNo: live.poRevNo || null,
             selected: false,
             highlighted: false
           };
@@ -5218,6 +5077,9 @@ async function loadCommercialPoAmendFromApi() {
           if (typeof applyFiltersAndRender === 'function') {
             applyFiltersAndRender();
           }
+        }
+        if (typeof updateCommercialWorklistFooterCount === 'function') {
+          updateCommercialWorklistFooterCount();
         }
         return commercialPoAmendData;
       }
@@ -5344,9 +5206,7 @@ function getDefaultPoAmendDetailItems(poNo, baseAmt) {
 function getPoAmendDetailItems(rowId) {
   const key = rowId || selectedPoAmendRowId || 'default';
   if (!poAmendDetailItemsMap[key]) {
-    const parentRow = (typeof commercialPoAmendData !== 'undefined' ? commercialPoAmendData : []).find(r => String(r.id) === String(key)) || (defaultPoAmendItems && defaultPoAmendItems[0]);
-    const rawAmt = parentRow ? (parentRow.rawAmount || 245000) : 245000;
-    poAmendDetailItemsMap[key] = getDefaultPoAmendDetailItems(parentRow ? parentRow.poNo : '', rawAmt);
+    poAmendDetailItemsMap[key] = [];
   }
   return poAmendDetailItemsMap[key];
 }
@@ -7044,10 +6904,10 @@ async function loadPoAmendDetailFromApi(poNo, siteId) {
         const isParentRejected = (parentRow && String(parentRow.task).toLowerCase().includes('reject')) ||
                                   (window.currentPoAmendParentTask && String(window.currentPoAmendParentTask).toLowerCase().includes('reject'));
 
-        // If this row has task 'PO Amend to be submit', preserve that task and subpage type.
+        // If this row has task 'To Be Submit', preserve that task and subpage type.
         // Merely opening or viewing the subpage and going back must NOT change the row's task status.
         if (isParentToBeSubmit) {
-          window.currentPoAmendParentTask = 'PO Amend to be submit';
+          window.currentPoAmendParentTask = 'To Be Submit';
           currentPoAmendSubpageType = 'to_be_submit';
         } else if (isParentRejected || (res.task && String(res.task).toLowerCase().includes('reject'))) {
           window.currentPoAmendParentTask = 'Rejected';
@@ -7183,11 +7043,48 @@ window.togglePoAmendDetailSelectAll = function() {
   renderWorklistFooter();
 };
 
-window.updatePoAmendDetailLineNo = function(lineId, val) {
+window.updatePoAmendDetailLineNo = function(lineId, val, inputEl) {
   const row = currentDataset.find(r => String(r.id) === String(lineId));
-  if (row) {
-    row.lineNo = val;
+  if (!row) return;
+  const trimmed = String(val || '').trim();
+  if (trimmed) {
+    const isDuplicate = currentDataset.some(r =>
+      String(r.id) !== String(lineId) &&
+      String(r.lineNo || '').trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (isDuplicate) {
+      row.lineNo = '';
+      if (inputEl) {
+        inputEl.value = '';
+      }
+      if (typeof showSvgErrorPopup === 'function') {
+        showSvgErrorPopup(`Line No "${trimmed}" is already present in this PO No tab. Duplicate Line No is not allowed.`, 'Duplicate Line No');
+      } else {
+        showToast(`Duplicate Line No "${trimmed}" is not allowed.`);
+      }
+      return;
+    }
   }
+  row.lineNo = trimmed;
+};
+
+window.validatePoAmendAdditionalLineNos = function() {
+  const seen = new Set();
+  for (const r of (currentDataset || [])) {
+    const ln = String(r.lineNo || '').trim();
+    if (!ln) continue;
+    const key = ln.toLowerCase();
+    if (seen.has(key)) {
+      if (typeof showSvgErrorPopup === 'function') {
+        showSvgErrorPopup(`Line No "${ln}" is already present in this PO No tab. Duplicate Line No is not allowed.`, 'Duplicate Line No');
+      } else {
+        showToast(`Duplicate Line No "${ln}" is not allowed.`);
+      }
+      return false;
+    }
+    seen.add(key);
+  }
+  return true;
 };
 
 window.approveSelectedPoAmendDetailRow = function() {
@@ -7209,21 +7106,22 @@ window.approveSelectedPoAmendDetailRow = function() {
 };
 
 window.editSelectedPoAmendDetailRow = function() {
-  const row = currentDataset.find(r => r.selected);
-  if (!row) {
+  const selectedRows = currentDataset.filter(r => r.selected);
+  if (selectedRows.length === 0) {
     showToast('Please select a row using the Select column first.');
     return;
   }
   currentDataset.forEach(r => {
-    r.isEditing = (String(r.id) === String(row.id));
+    r.isEditing = Boolean(r.selected);
   });
   applyFiltersAndRender();
   updatePoAmendDetailActionIcons();
   if (typeof renderWorklistToolbar === 'function') {
     renderWorklistToolbar();
   }
+  const firstRow = selectedRows[0];
   setTimeout(() => {
-    const inp = document.getElementById(`inpPoAmendQty_${row.id}`);
+    const inp = document.getElementById(`inpPoAmendQty_${firstRow.id}`);
     if (inp) {
       inp.focus();
       inp.select();
@@ -7232,20 +7130,25 @@ window.editSelectedPoAmendDetailRow = function() {
 };
 
 window.saveSelectedPoAmendDetailRow = async function() {
-  const row = currentDataset.find(r => r.selected && r.isEditing) || currentDataset.find(r => r.selected);
-  if (!row) {
+  const editingRows = currentDataset.filter(r => r.selected && r.isEditing);
+  const rowsToSave = editingRows.length > 0 ? editingRows : currentDataset.filter(r => r.selected);
+  if (rowsToSave.length === 0) {
     showToast('Please select and edit a row first.');
     return;
   }
 
-  const inp = document.getElementById(`inpPoAmendQty_${row.id}`);
-  const enteredVal = inp ? inp.value.trim() : String(row.qty || '');
-  const parsedQty = parseFloat(enteredVal);
-
-  if (isNaN(parsedQty) || parsedQty <= 0) {
-    showToast('Please enter a valid positive quantity greater than zero.');
-    if (inp) inp.focus();
-    return;
+  // Validate all entered quantities first
+  const parsedMap = [];
+  for (const row of rowsToSave) {
+    const inp = document.getElementById(`inpPoAmendQty_${row.id}`);
+    const enteredVal = inp ? inp.value.trim() : String(row.qty || '');
+    const parsedQty = parseFloat(enteredVal);
+    if (isNaN(parsedQty) || parsedQty <= 0) {
+      showToast('Please enter a valid positive quantity greater than zero.');
+      if (inp) inp.focus();
+      return;
+    }
+    parsedMap.push({ row, parsedQty, inp });
   }
 
   const rowId = selectedPoAmendRowId || 'PO';
@@ -7258,53 +7161,61 @@ window.saveSelectedPoAmendDetailRow = async function() {
   showToast('Saving quantity...');
 
   try {
-    let result = null;
-    if (typeof NexusApi !== 'undefined' && NexusApi.commercial?.poAmend?.updateLineItemQty) {
-      result = await NexusApi.commercial.poAmend.updateLineItemQty(row.id, parsedQty, poNo, siteId);
-    } else {
-      const apiBase = getCommercialApiBaseUrl();
-      const token = (typeof window !== 'undefined' && window.localStorage)
-        ? (window.localStorage.getItem('nexus_token') || (window.sessionStorage && window.sessionStorage.getItem('nexus_token')) || window.localStorage.getItem('nxtkn_commercial') || '')
-        : '';
-      const headers = { 'Content-Type': 'application/json' };
-      if (token) headers['Authorization'] = `Bearer ${token}`;
+    let lastTotalAmount = undefined;
+    for (const { row, parsedQty } of parsedMap) {
+      let result = null;
+      if (typeof NexusApi !== 'undefined' && NexusApi.commercial?.poAmend?.updateLineItemQty) {
+        result = await NexusApi.commercial.poAmend.updateLineItemQty(row.id, parsedQty, poNo, siteId);
+      } else {
+        const apiBase = getCommercialApiBaseUrl();
+        const token = (typeof getAuthToken === 'function' ? getAuthToken() : '') ||
+          (typeof window !== 'undefined' && window.localStorage
+            ? (window.localStorage.getItem('nexus_token') || (window.sessionStorage && window.sessionStorage.getItem('nexus_token')) || window.localStorage.getItem('nxtkn_commercial') || '')
+            : '');
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      const res = await fetch(`${apiBase}/commercial/jms/po-amend/line-items/${encodeURIComponent(row.id)}/qty`, {
-        method: 'PATCH',
-        headers,
-        body: JSON.stringify({ qty: parsedQty, poNo, siteId })
-      });
-      if (!res.ok) {
-        let errDetail = `${res.status} ${res.statusText}`;
-        try {
-          const errJson = await res.json();
-          if (errJson && errJson.detail) errDetail = errJson.detail;
-        } catch(e) {}
-        throw new Error(errDetail);
+        const res = await fetch(`${apiBase}/commercial/jms/po-amend/line-items/${encodeURIComponent(row.id)}/qty`, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ qty: parsedQty, poNo, siteId })
+        });
+        if (!res.ok) {
+          let errDetail = `${res.status} ${res.statusText}`;
+          try {
+            const errJson = await res.json();
+            if (errJson && errJson.detail) errDetail = errJson.detail;
+          } catch(e) {}
+          throw new Error(errDetail);
+        }
+        result = await res.json();
       }
-      result = await res.json();
+
+      if (!result || !result.success) {
+        throw new Error((result && result.message) || 'Failed to save quantity on server.');
+      }
+
+      const rateVal = parseFloat(row.rawRate) || parseFloat(String(row.rate).replace(/[^0-9.-]+/g, '')) || 0;
+      const recalcAmount = (result && result.amount !== undefined) ? result.amount : (rateVal * parsedQty);
+
+      row.rawQty = parsedQty;
+      row.qty = parsedQty.toFixed(2);
+      row.rawAmount = recalcAmount;
+      row.amount = formatJmsSum(recalcAmount);
+      row.isEditing = false;
+      row.highlighted = true;
+
+      if (result && result.totalAmount !== undefined) {
+        lastTotalAmount = result.totalAmount;
+      }
     }
-
-    if (!result || !result.success) {
-      throw new Error((result && result.message) || 'Failed to save quantity on server.');
-    }
-
-    const rateVal = parseFloat(row.rawRate) || parseFloat(String(row.rate).replace(/[^0-9.-]+/g, '')) || 0;
-    const recalcAmount = (result && result.amount !== undefined) ? result.amount : (rateVal * parsedQty);
-
-    row.rawQty = parsedQty;
-    row.qty = parsedQty.toFixed(2);
-    row.rawAmount = recalcAmount;
-    row.amount = formatJmsSum(recalcAmount);
-    row.isEditing = false;
-    row.highlighted = true;
 
     // Outdate PDF generation since quantity changed
     window.poAmendDetailPdfProcessed = false;
 
-    if (parentRow && result && result.totalAmount !== undefined) {
-      parentRow.rawAmount = result.totalAmount;
-      parentRow.amount = formatIndianCurrency(result.totalAmount);
+    if (parentRow && lastTotalAmount !== undefined) {
+      parentRow.rawAmount = lastTotalAmount;
+      parentRow.amount = formatIndianCurrency(lastTotalAmount);
     }
 
     applyFiltersAndRender();
@@ -7316,8 +7227,79 @@ window.saveSelectedPoAmendDetailRow = async function() {
   } catch (err) {
     console.error('Error saving quantity:', err);
     showToast(`Failed to save quantity: ${err.message || 'Server error'}`);
-    if (inp) {
-      inp.focus();
+  }
+};
+
+window.deleteSelectedPoAmendDetailRows = async function() {
+  const selectedRows = currentDataset.filter(r => r.selected);
+  if (selectedRows.length === 0) {
+    showToast('Please select a row to delete.');
+    return;
+  }
+
+  const rowId = selectedPoAmendRowId || 'PO';
+  const parentRow = (typeof commercialPoAmendData !== 'undefined' ? commercialPoAmendData : []).find(
+    r => String(r.id) === String(rowId) || (window.selectedPoAmendPoNo && r.poNo === window.selectedPoAmendPoNo)
+  ) || {};
+  const poNo = parentRow.poNo || window.selectedPoAmendPoNo || '';
+  const siteId = parentRow.siteId || window.selectedPoAmendSiteId || '';
+
+  const apiBase = getCommercialApiBaseUrl();
+  const token = (typeof getAuthToken === 'function' ? getAuthToken() : '') ||
+    (typeof window !== 'undefined' && window.localStorage
+      ? (window.localStorage.getItem('nexus_token') || (window.sessionStorage && window.sessionStorage.getItem('nexus_token')) || '')
+      : '');
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  const deletedIds = new Set();
+  let lastTotalAmount = undefined;
+
+  try {
+    for (const row of selectedRows) {
+      const qs = new URLSearchParams();
+      if (poNo) qs.set('po_no', poNo);
+      if (siteId) qs.set('site_id', siteId);
+      const url = `${apiBase}/commercial/jms/po-amend/line-items/${encodeURIComponent(row.id)}${qs.toString() ? `?${qs.toString()}` : ''}`;
+      const res = await fetch(url, { method: 'DELETE', headers });
+      if (!res.ok) {
+        let errDetail = `${res.status} ${res.statusText}`;
+        try {
+          const errJson = await res.json();
+          if (errJson && errJson.detail) errDetail = errJson.detail;
+        } catch (e) {}
+        throw new Error(errDetail);
+      }
+      const data = await res.json();
+      deletedIds.add(String(row.id));
+      if (data && data.totalAmount !== undefined) {
+        lastTotalAmount = data.totalAmount;
+      }
+    }
+
+    currentDataset = currentDataset.filter(r => !deletedIds.has(String(r.id)));
+    filteredDataset = currentDataset.slice();
+    if (selectedPoAmendRowId && typeof poAmendDetailItemsMap !== 'undefined') {
+      poAmendDetailItemsMap[selectedPoAmendRowId] = currentDataset;
+    }
+
+    window.poAmendDetailPdfProcessed = false;
+    if (parentRow && lastTotalAmount !== undefined) {
+      parentRow.rawAmount = lastTotalAmount;
+      parentRow.amount = formatIndianCurrency(lastTotalAmount);
+    }
+
+    applyFiltersAndRender();
+    updatePoAmendDetailActionIcons();
+    if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
+    if (typeof renderWorklistFooter === 'function') renderWorklistFooter();
+    showToast(`Deleted ${deletedIds.size} row(s) successfully!`);
+  } catch (err) {
+    console.error('Error deleting PO Amend row:', err);
+    if (typeof showSvgErrorPopup === 'function') {
+      showSvgErrorPopup(err.message || 'Failed to delete row from database.', 'Delete Error');
+    } else {
+      showToast(`Failed to delete row: ${err.message || 'Server error'}`);
     }
   }
 };
@@ -7444,6 +7426,11 @@ window.updatePoAmendDetailActionIcons = function() {
   const btnSave = document.getElementById('btnPoAmendDetailSave');
   if (btnSave) {
     btnSave.style.display = (isRejected && hasSelected && isEditing) ? 'inline-flex' : 'none';
+  }
+
+  const btnDelete = document.getElementById('btnPoAmendDetailDelete');
+  if (btnDelete) {
+    btnDelete.style.display = (isRejected && hasSelected && !isEditing) ? 'inline-flex' : 'none';
   }
 };
 
@@ -7763,6 +7750,9 @@ window.submitPoAmendIdModal = async function() {
 };
 
 window.openPoAmendStatusModal = function() {
+  if (typeof validatePoAmendAdditionalLineNos === 'function' && !validatePoAmendAdditionalLineNos()) {
+    return;
+  }
   const overlay = document.getElementById('sideFormOverlay');
   const panel = document.getElementById('poAmendStatusPanel');
   if (!overlay || !panel) return;
@@ -7880,13 +7870,19 @@ window.submitPoAmendStatusModal = async function() {
       if (typeof commercialPoAmendData !== 'undefined' && Array.isArray(commercialPoAmendData)) {
         const row = commercialPoAmendData.find(r => r.poNo === poNo || String(r.id) === String(selectedPoAmendRowId));
         if (row) {
-          row.task = 'Approval Pending';
-          row.poStatus = 'Under Review';
+          row.task = (res && res.task) ? res.task : 'To Be Submit';
+          row.poStatus = 'To Be Submit';
           row.poRevNo = revNo;
         }
         if (typeof localStorage !== 'undefined') {
           localStorage.setItem('commercialPoAmendData', JSON.stringify(commercialPoAmendData));
         }
+      }
+      if (typeof loadCommercialPoAmendFromApi === 'function') {
+        loadCommercialPoAmendFromApi().catch(() => {});
+      }
+      if (typeof loadCommercialWccFromApi === 'function') {
+        loadCommercialWccFromApi().catch(() => {});
       }
     }
 
@@ -7988,111 +7984,13 @@ window.rejectCurrentPoAmendRow = async function() {
   }
 };
 
-const defaultWccItems = [
-  {
-    id: "wcc-1",
-    date: "12/08/2026",
-    poNo: "4500128934",
-    projectId: "PRJ-2026-001",
-    siteName: "Guindy Hub",
-    siteId: "IN-123456",
-    projectType: "New Build",
-    subProjectType: "Civil",
-    supportRequired: "Civil Work Completion Certificate",
-    pendingWith: "Project Manager",
-    remarks: "WCC submitted for verification",
-    task: "WCC to be submit",
-    ageing: "12 Days",
-    amount: "2,45,000.00",
-    rawAmount: 245000
-  },
-  {
-    id: "wcc-2",
-    date: "10/08/2026",
-    poNo: "4500128935",
-    projectId: "PRJ-2026-002",
-    siteName: "Velachery Site",
-    siteId: "IN-123457",
-    projectType: "Upgrade",
-    subProjectType: "Electrical",
-    supportRequired: "Electrical Testing Signoff",
-    pendingWith: "Quality Lead",
-    remarks: "Pending sign-off from Indus",
-    task: "Approval Pending",
-    ageing: "14 Days",
-    amount: "1,80,000.00",
-    rawAmount: 180000
-  },
-  {
-    id: "wcc-3",
-    date: "05/08/2026",
-    poNo: "4500128936",
-    projectId: "PRJ-2026-003",
-    siteName: "OMR Tower",
-    siteId: "IN-123458",
-    projectType: "Maintenance",
-    subProjectType: "Telecom",
-    supportRequired: "Tower Commissioning Audit",
-    pendingWith: "Commercial Team",
-    remarks: "Clarification needed on punch points",
-    task: "Rejected",
-    ageing: "19 Days",
-    amount: "3,20,000.00",
-    rawAmount: 320000
-  },
-  {
-    id: "wcc-4",
-    date: "01/08/2026",
-    poNo: "4500128937",
-    projectId: "PRJ-2026-004",
-    siteName: "Tambaram Junction",
-    siteId: "IN-123459",
-    projectType: "New Build",
-    subProjectType: "Civil",
-    supportRequired: "Earth Pit Testing Report",
-    pendingWith: "Site Engineer",
-    remarks: "Ready for submission",
-    task: "WCC to be submit",
-    ageing: "23 Days",
-    amount: "4,10,000.00",
-    rawAmount: 410000
-  },
-  {
-    id: "wcc-5",
-    date: "28/07/2026",
-    poNo: "4500128938",
-    projectId: "PRJ-2026-005",
-    siteName: "Ambattur Estate",
-    siteId: "IN-123460",
-    projectType: "Upgrade",
-    subProjectType: "Optical Fiber",
-    supportRequired: "OTDR Trace Reports",
-    pendingWith: "Operations Manager",
-    remarks: "Submitted to Indus portal",
-    task: "Approval Pending",
-    ageing: "26 Days",
-    amount: "7,10,000.00",
-    rawAmount: 710000
-  }
-];
+const defaultWccItems = [];
 
-let commercialWccData = defaultWccItems.map(item => ({ ...item }));
+let commercialWccData = [];
 
 function syncCommercialWccDataWithNewProject() {
-  if (!commercialWccData || !Array.isArray(commercialWccData)) {
-    if (typeof localStorage !== 'undefined') {
-      try {
-        const cached = localStorage.getItem('commercialWccData');
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed)) {
-            commercialWccData = parsed;
-            return;
-          }
-        }
-      } catch (e) {}
-    }
-    commercialWccData = defaultWccItems.map(item => ({ ...item }));
+  if (!Array.isArray(commercialWccData)) {
+    commercialWccData = [];
   }
 }
 
@@ -8167,6 +8065,9 @@ async function loadCommercialWccFromApi() {
           if (typeof applyFiltersAndRender === 'function') {
             applyFiltersAndRender();
           }
+        }
+        if (typeof updateCommercialWorklistFooterCount === 'function') {
+          updateCommercialWorklistFooterCount();
         }
         return commercialWccData;
       }
@@ -9380,117 +9281,9 @@ window.exportWccDetailToCsv = function() {
 // ==========================================================================
 // COMMERCIAL MANAGER: INVOICE DATA & MODAL POPUPS
 // ==========================================================================
-const defaultInvoiceItems = [
-  {
-    id: "inv-1",
-    invoiceNo: "INV-2026-00101",
-    date: "12/08/2026",
-    poNo: "4500128934",
-    projectId: "PRJ-2026-001",
-    siteId: "IN-123456",
-    siteName: "Guindy Hub",
-    projectType: "New Build",
-    subProjectType: "Civil",
-    task: "To be submit",
-    ersNo: "ERS-IND-8801",
-    irnNo: "IRN9832470123985472",
-    amount: "2,45,000.00",
-    rawAmount: 245000
-  },
-  {
-    id: "inv-2",
-    invoiceNo: "INV-2026-00102",
-    date: "10/08/2026",
-    poNo: "4500128935",
-    projectId: "PRJ-2026-002",
-    siteId: "IN-123457",
-    siteName: "Velachery Site",
-    projectType: "Upgrade",
-    subProjectType: "Electrical",
-    task: "Approval Pending",
-    ersNo: "ERS-IND-8802",
-    irnNo: "IRN9832470123985473",
-    amount: "1,80,000.00",
-    rawAmount: 180000
-  },
-  {
-    id: "inv-3",
-    invoiceNo: "INV-2026-00103",
-    date: "05/08/2026",
-    poNo: "4500128936",
-    projectId: "PRJ-2026-003",
-    siteId: "IN-123458",
-    siteName: "OMR Tower",
-    projectType: "Maintenance",
-    subProjectType: "Telecom",
-    task: "Rejected",
-    ersNo: "ERS-IND-8803",
-    irnNo: "IRN9832470123985474",
-    amount: "3,20,000.00",
-    rawAmount: 320000
-  },
-  {
-    id: "inv-4",
-    invoiceNo: "INV-2026-00104",
-    date: "01/08/2026",
-    poNo: "4500128937",
-    projectId: "PRJ-2026-004",
-    siteId: "IN-123459",
-    siteName: "Tambaram Junction",
-    projectType: "New Build",
-    subProjectType: "Civil",
-    task: "To be submit",
-    ersNo: "ERS-IND-8804",
-    irnNo: "IRN9832470123985475",
-    amount: "4,10,000.00",
-    rawAmount: 410000
-  },
-  {
-    id: "inv-5",
-    invoiceNo: "INV-2026-00105",
-    date: "28/07/2026",
-    poNo: "4500128938",
-    projectId: "PRJ-2026-005",
-    siteId: "IN-123460",
-    siteName: "Ambattur Estate",
-    projectType: "Upgrade",
-    subProjectType: "Optical Fiber",
-    task: "Approval Pending",
-    ersNo: "ERS-IND-8805",
-    irnNo: "IRN9832470123985476",
-    amount: "7,10,000.00",
-    rawAmount: 710000
-  },
-  {
-    id: "inv-6",
-    invoiceNo: "INV-2026-00106",
-    date: "25/07/2026",
-    poNo: "4500128939",
-    projectId: "PRJ-2026-006",
-    siteId: "IN-123461",
-    siteName: "Anna Nagar Central",
-    projectType: "New Build",
-    subProjectType: "Tower Erection",
-    task: "Rejected",
-    ersNo: "ERS-IND-8806",
-    irnNo: "IRN9832470123985477",
-    amount: "5,10,000.00",
-    rawAmount: 510000
-  }
-];
+const defaultInvoiceItems = [];
 
-let commercialInvoiceData = [...defaultInvoiceItems];
-if (typeof localStorage !== 'undefined') {
-  try {
-    const cachedInv = localStorage.getItem('commercialInvoiceData');
-    if (cachedInv) {
-      const parsedInv = JSON.parse(cachedInv);
-      if (Array.isArray(parsedInv) && parsedInv.length > 0) {
-        commercialInvoiceData = parsedInv;
-      }
-    }
-  } catch (e) {}
-}
+let commercialInvoiceData = [];
 
 async function loadCommercialInvoiceFromApi() {
   if (typeof NexusApi !== 'undefined' && NexusApi.commercial && NexusApi.commercial.invoice && typeof NexusApi.commercial.invoice.getProjects === 'function') {
@@ -9513,51 +9306,30 @@ async function loadCommercialInvoiceFromApi() {
           const poKey = live.poNo || live.invoiceNo || `inv-${idx + 1}`;
           if (!seenPo.has(poKey)) {
             seenPo.add(poKey);
-            const defItem = (typeof defaultInvoiceItems !== 'undefined') ? (defaultInvoiceItems.find(d => d.poNo === live.poNo) || defaultInvoiceItems[idx % defaultInvoiceItems.length]) : {};
-            const rawAmt = (live.rawAmount !== undefined && live.rawAmount !== null) ? Number(live.rawAmount) : (defItem.rawAmount || 245000);
+            const rawAmt = (live.rawAmount !== undefined && live.rawAmount !== null) ? Number(live.rawAmount) : 0;
             liveItems.push({
-              id: live.id || defItem.id || `inv-live-${idx + 1}`,
-              invoiceNo: live.invoiceNo || defItem.invoiceNo || `INV-2026-00${101 + idx}`,
-              date: live.date || defItem.date || "12/08/2026",
-              poNo: live.poNo || defItem.poNo || "4500128934",
-              projectId: live.projectId || defItem.projectId || "",
-              siteId: live.siteId || defItem.siteId || "",
-              siteName: live.siteName || defItem.siteName || "",
-              projectType: live.projectType || defItem.projectType || "New Build",
-              subProjectType: live.subProjectType || defItem.subProjectType || "Civil",
-              task: live.task || defItem.task || "to be submit",
-              ersNo: live.ersNo || defItem.ersNo || "",
-              irnNo: live.irnNo || defItem.irnNo || "",
+              id: live.id || `inv-live-${idx + 1}`,
+              invoiceNo: live.invoiceNo || "",
+              date: live.date || "",
+              poNo: live.poNo || "",
+              projectId: live.projectId || "",
+              siteId: live.siteId || "",
+              siteName: live.siteName || "",
+              projectType: live.projectType || "",
+              subProjectType: live.subProjectType || "",
+              task: live.task || "to be submit",
+              ersNo: live.ersNo || "",
+              irnNo: live.irnNo || "",
               documentType: live.documentType || "CGST/SGST",
-              amount: live.amount || (typeof formatJmsSum === 'function' ? formatJmsSum(rawAmt) : "2,45,000.00"),
+              amount: live.amount || (typeof formatJmsSum === 'function' ? formatJmsSum(rawAmt) : "0.00"),
               rawAmount: rawAmt,
-              dueDate: live.dueDate || "27/08/2026",
-              customerName: live.customerName || "Indus Towers Limited",
-              companyName: live.companyName || "Nexus Power Limited",
+              dueDate: live.dueDate || "",
+              customerName: live.customerName || "",
+              companyName: live.companyName || "",
               pdfStored: Boolean(live.pdfStored)
             });
           }
         });
-
-        if (Array.isArray(commercialInvoiceData)) {
-          commercialInvoiceData.forEach(inv => {
-            const taskLower = String(inv.task || '').toLowerCase().trim();
-            if (taskLower === 'moved to receivable' || taskLower === 'receivable') {
-              return;
-            }
-            const inReceivable = (typeof commercialReceivableData !== 'undefined' && Array.isArray(commercialReceivableData)) &&
-              commercialReceivableData.some(r => (inv.poNo && r.poNo === inv.poNo) || (inv.invoiceNo && r.invoiceNo === inv.invoiceNo));
-            if (inReceivable) {
-              return;
-            }
-
-            const poKey = inv.poNo || inv.invoiceNo;
-            if (poKey && !seenPo.has(poKey)) {
-              seenPo.add(poKey);
-              liveItems.push({ ...inv });
-            }
-          });
-        }
 
         commercialInvoiceData = liveItems;
         try {
@@ -9583,72 +9355,9 @@ async function loadCommercialInvoiceFromApi() {
 window.loadCommercialInvoiceFromApi = loadCommercialInvoiceFromApi;
 
 function syncCommercialInvoiceDataWithNewProject() {
-  if (typeof commercialWorklistData === 'undefined' || !Array.isArray(commercialWorklistData)) return;
-
-  const invoiceTaskCategories = ["To be submit", "to be submit", "Approval Pending", "Rejected"];
-  const seenPo = new Set();
-  const synced = [];
-
-  commercialWorklistData.forEach((np, idx) => {
-    const taskLower = String(np.currentTask || '').toLowerCase().trim();
-    if (taskLower === 'moved to receivable' || taskLower === 'receivable') {
-      return;
-    }
-
-    const existing = (commercialInvoiceData || []).find(inv => String(inv.id) === String(np.id) || (np.poNo && inv.poNo === np.poNo));
-    if (existing && (String(existing.task || '').toLowerCase().trim() === 'moved to receivable' || String(existing.task || '').toLowerCase().trim() === 'receivable')) {
-      return;
-    }
-
-    const inReceivable = (typeof commercialReceivableData !== 'undefined' && Array.isArray(commercialReceivableData)) &&
-      commercialReceivableData.some(r => (np.poNo && r.poNo === np.poNo) || (existing && existing.invoiceNo && r.invoiceNo === existing.invoiceNo));
-    if (inReceivable) {
-      return;
-    }
-
-    seenPo.add(np.poNo);
-    const fallbackItem = (typeof defaultInvoiceItems !== 'undefined') ? defaultInvoiceItems[idx % defaultInvoiceItems.length] : {};
-    const sourceItem = existing || fallbackItem;
-    const rawAmt = sourceItem ? (sourceItem.rawAmount || 245000) : 245000;
-    const isCat = sourceItem && sourceItem.task && invoiceTaskCategories.some(c => c.toLowerCase() === (sourceItem.task || '').toLowerCase());
-
-    synced.push({
-      id: np.id || `inv-${idx + 1}`,
-      invoiceNo: (existing && existing.invoiceNo) || `INV-2026-00${101 + idx}`,
-      date: (existing && existing.date) || np.date || "12/08/2026",
-      poNo: np.poNo || (existing && existing.poNo) || "4500128934",
-      projectId: np.projectId || (existing && existing.projectId) || "PRJ-2026-001",
-      siteId: np.siteId || (existing && existing.siteId) || "IN-123456",
-      siteName: np.siteName || (existing && existing.siteName) || "Guindy Hub",
-      projectType: np.projectType || (existing && existing.projectType) || "New Build",
-      subProjectType: np.subProjectType || (existing && existing.subProjectType) || "Civil",
-      task: isCat ? sourceItem.task : invoiceTaskCategories[idx % invoiceTaskCategories.length],
-      ersNo: (existing && existing.ersNo) || `ERS-IND-880${idx + 1}`,
-      irnNo: (existing && existing.irnNo) || `IRN98324701239854${72 + idx}`,
-      amount: typeof formatJmsSum === 'function' ? formatJmsSum(rawAmt) : "2,45,000.00",
-      rawAmount: rawAmt,
-      receiptNo: existing ? existing.receiptNo : undefined,
-      receiptDate: existing ? existing.receiptDate : undefined
-    });
-  });
-
-  (commercialInvoiceData || []).forEach(inv => {
-    const taskLower = String(inv.task || '').toLowerCase().trim();
-    if (taskLower === 'moved to receivable' || taskLower === 'receivable') {
-      return;
-    }
-    const inReceivable = (typeof commercialReceivableData !== 'undefined' && Array.isArray(commercialReceivableData)) &&
-      commercialReceivableData.some(r => (inv.poNo && r.poNo === inv.poNo) || (inv.invoiceNo && r.invoiceNo === inv.invoiceNo));
-    if (inReceivable) {
-      return;
-    }
-    if (inv.poNo && !seenPo.has(inv.poNo)) {
-      seenPo.add(inv.poNo);
-      synced.push({ ...inv });
-    }
-  });
-
-  commercialInvoiceData = synced;
+  if (!Array.isArray(commercialInvoiceData)) {
+    commercialInvoiceData = [];
+  }
 }
 
 function calculateInvoiceTotalSum(dataset) {
@@ -10421,206 +10130,13 @@ window.submitInvoiceDueDateModal = function() {
 // ==========================================================================
 // COMMERCIAL MANAGER: RECEIVABLE DATA & EXPORT
 // ==========================================================================
-const defaultReceivableItems = [
-  {
-    id: "rec-1",
-    customerName: "Indus Towers Limited",
-    invoiceNo: "INV-2026-00101",
-    invoiceDate: "12/08/2026",
-    dueDate: "27/08/2026",
-    invoiceAmount: "2,45,000.00",
-    rawInvoiceAmount: 245000,
-    deduction: "5,000.00",
-    rawDeduction: 5000,
-    approvedAmount: "2,40,000.00",
-    rawApprovedAmount: 240000,
-    receivedAmount: "1,40,000.00",
-    rawReceivedAmount: 140000,
-    receivable: "1,00,000.00",
-    rawReceivable: 100000,
-    ageing: "15 Days"
-  },
-  {
-    id: "rec-2",
-    customerName: "Indus Towers Limited",
-    invoiceNo: "INV-2026-00102",
-    invoiceDate: "10/08/2026",
-    dueDate: "25/08/2026",
-    invoiceAmount: "1,80,000.00",
-    rawInvoiceAmount: 180000,
-    deduction: "2,000.00",
-    rawDeduction: 2000,
-    approvedAmount: "1,78,000.00",
-    rawApprovedAmount: 178000,
-    receivedAmount: "1,00,000.00",
-    rawReceivedAmount: 100000,
-    receivable: "78,000.00",
-    rawReceivable: 78000,
-    ageing: "17 Days"
-  },
-  {
-    id: "rec-3",
-    customerName: "Bharti Airtel Ltd",
-    invoiceNo: "INV-2026-00103",
-    invoiceDate: "05/08/2026",
-    dueDate: "20/08/2026",
-    invoiceAmount: "3,20,000.00",
-    rawInvoiceAmount: 320000,
-    deduction: "10,000.00",
-    rawDeduction: 10000,
-    approvedAmount: "3,10,000.00",
-    rawApprovedAmount: 310000,
-    receivedAmount: "2,10,000.00",
-    rawReceivedAmount: 210000,
-    receivable: "1,00,000.00",
-    rawReceivable: 100000,
-    ageing: "22 Days"
-  },
-  {
-    id: "rec-4",
-    customerName: "Reliance Jio Infocomm",
-    invoiceNo: "INV-2026-00104",
-    invoiceDate: "01/08/2026",
-    dueDate: "16/08/2026",
-    invoiceAmount: "4,10,000.00",
-    rawInvoiceAmount: 410000,
-    deduction: "15,000.00",
-    rawDeduction: 15000,
-    approvedAmount: "3,95,000.00",
-    rawApprovedAmount: 395000,
-    receivedAmount: "2,45,000.00",
-    rawReceivedAmount: 245000,
-    receivable: "1,50,000.00",
-    rawReceivable: 150000,
-    ageing: "26 Days"
-  },
-  {
-    id: "rec-5",
-    customerName: "Vodafone Idea Limited",
-    invoiceNo: "INV-2026-00105",
-    invoiceDate: "28/07/2026",
-    dueDate: "12/08/2026",
-    invoiceAmount: "7,10,000.00",
-    rawInvoiceAmount: 710000,
-    deduction: "20,000.00",
-    rawDeduction: 20000,
-    approvedAmount: "6,90,000.00",
-    rawApprovedAmount: 690000,
-    receivedAmount: "4,90,000.00",
-    rawReceivedAmount: 490000,
-    receivable: "2,00,000.00",
-    rawReceivable: 200000,
-    ageing: "30 Days"
-  },
-  {
-    id: "rec-6",
-    customerName: "American Tower Corp",
-    invoiceNo: "INV-2026-00106",
-    invoiceDate: "25/07/2026",
-    dueDate: "09/08/2026",
-    invoiceAmount: "5,10,000.00",
-    rawInvoiceAmount: 510000,
-    deduction: "10,000.00",
-    rawDeduction: 10000,
-    approvedAmount: "5,00,000.00",
-    rawApprovedAmount: 500000,
-    receivedAmount: "3,50,000.00",
-    rawReceivedAmount: 350000,
-    receivable: "1,50,000.00",
-    rawReceivable: 150000,
-    ageing: "33 Days"
-  }
-];
+const defaultReceivableItems = [];
 
-let commercialReceivableData = [...defaultReceivableItems];
-
-if (typeof localStorage !== 'undefined') {
-  try {
-    const cachedRec = localStorage.getItem('commercialReceivableData');
-    if (cachedRec) {
-      const parsedRec = JSON.parse(cachedRec);
-      if (Array.isArray(parsedRec) && parsedRec.length > 0) {
-        commercialReceivableData = parsedRec.map(r => {
-          if (!r.approvedAmount) {
-            const inv = (r.rawInvoiceAmount !== undefined) ? Number(r.rawInvoiceAmount) : (parseFloat(String(r.invoiceAmount || 0).replace(/[^0-9.-]+/g, '')) || 0);
-            const ded = (r.rawDeduction !== undefined) ? Number(r.rawDeduction) : (parseFloat(String(r.deduction || 0).replace(/[^0-9.-]+/g, '')) || 0);
-            const appr = Math.max(0, inv - ded);
-            r.rawApprovedAmount = appr;
-            r.approvedAmount = typeof formatJmsSum === 'function' ? formatJmsSum(appr) : String(appr);
-          }
-          return r;
-        });
-      }
-    }
-  } catch (e) {}
-}
+let commercialReceivableData = [];
 
 function syncCommercialReceivableDataWithNewProject() {
-  if (typeof commercialWorklistData === 'undefined' || !Array.isArray(commercialWorklistData)) return;
-
-  const seenKeys = new Set();
-  const synced = [];
-
-  // 1. First keep existing items in commercialReceivableData (e.g. from approved invoices / receipt_indus)
-  (commercialReceivableData || []).forEach(rec => {
-    const key = rec.invoiceNo || rec.poNo || rec.id;
-    if (key && !seenKeys.has(key)) {
-      seenKeys.add(key);
-      if (rec.poNo) seenKeys.add(rec.poNo);
-      if (rec.invoiceNo) seenKeys.add(rec.invoiceNo);
-      if (!rec.approvedAmount) {
-        const inv = (rec.rawInvoiceAmount !== undefined) ? Number(rec.rawInvoiceAmount) : (parseFloat(String(rec.invoiceAmount || 0).replace(/[^0-9.-]+/g, '')) || 0);
-        const ded = (rec.rawDeduction !== undefined) ? Number(rec.rawDeduction) : (parseFloat(String(rec.deduction || 0).replace(/[^0-9.-]+/g, '')) || 0);
-        const appr = Math.max(0, inv - ded);
-        rec.rawApprovedAmount = appr;
-        rec.approvedAmount = typeof formatJmsSum === 'function' ? formatJmsSum(appr) : String(appr);
-      }
-      synced.push({ ...rec });
-    }
-  });
-
-  // 2. Add or sync projects from commercialWorklistData if not already present
-  commercialWorklistData.forEach((np, idx) => {
-    const key = np.poNo || np.id;
-    if (key && (seenKeys.has(key) || seenKeys.has(np.poNo) || seenKeys.has(np.id))) {
-      return;
-    }
-    const defItem = defaultReceivableItems[idx % defaultReceivableItems.length];
-    const rawInvAmt = defItem.rawInvoiceAmount || 245000;
-    const rawDed = defItem.rawDeduction || 5000;
-    const rawRecv = defItem.rawReceivedAmount || 140000;
-    const rawApprovedAmount = Math.max(0, rawInvAmt - rawDed);
-    const rawReceivable = Math.max(0, rawInvAmt - rawDed - rawRecv);
-
-    seenKeys.add(key);
-    if (np.poNo) seenKeys.add(np.poNo);
-
-    synced.push({
-      id: np.id || `rec-${idx + 1}`,
-      poNo: np.poNo || '',
-      customerName: np.customerName || defItem.customerName || "Indus Towers Limited",
-      invoiceNo: defItem.invoiceNo || `INV-2026-00${101 + idx}`,
-      invoiceDate: np.date || defItem.invoiceDate || "12/08/2026",
-      dueDate: defItem.dueDate || "27/08/2026",
-      invoiceAmount: typeof formatJmsSum === 'function' ? formatJmsSum(rawInvAmt) : "2,45,000.00",
-      rawInvoiceAmount: rawInvAmt,
-      deduction: typeof formatJmsSum === 'function' ? formatJmsSum(rawDed) : "5,000.00",
-      rawDeduction: rawDed,
-      approvedAmount: typeof formatJmsSum === 'function' ? formatJmsSum(rawApprovedAmount) : "2,40,000.00",
-      rawApprovedAmount: rawApprovedAmount,
-      receivedAmount: typeof formatJmsSum === 'function' ? formatJmsSum(rawRecv) : "1,40,000.00",
-      rawReceivedAmount: rawRecv,
-      receivable: typeof formatJmsSum === 'function' ? formatJmsSum(rawReceivable) : "1,00,000.00",
-      rawReceivable: rawReceivable,
-      ageing: np.ageing || defItem.ageing || "15 Days"
-    });
-  });
-
-  commercialReceivableData = synced;
-  if (typeof localStorage !== 'undefined') {
-    try {
-      localStorage.setItem('commercialReceivableData', JSON.stringify(commercialReceivableData));
-    } catch (e) {}
+  if (!Array.isArray(commercialReceivableData)) {
+    commercialReceivableData = [];
   }
 }
 
@@ -10628,7 +10144,7 @@ async function loadCommercialReceivableFromApi() {
   if (typeof NexusApi !== 'undefined' && NexusApi.commercial && NexusApi.commercial.receivable && typeof NexusApi.commercial.receivable.getProjects === 'function') {
     try {
       const response = await NexusApi.commercial.receivable.getProjects();
-      if (response && Array.isArray(response.items) && response.items.length > 0) {
+      if (response && Array.isArray(response.items)) {
         const liveItems = [];
         const seenKeys = new Set();
         response.items.forEach((live, idx) => {
@@ -10637,25 +10153,29 @@ async function loadCommercialReceivableFromApi() {
             seenKeys.add(key);
             if (live.poNo) seenKeys.add(live.poNo);
             if (live.invoiceNo) seenKeys.add(live.invoiceNo);
+            const rawInv = live.rawInvoiceAmount !== undefined ? Number(live.rawInvoiceAmount) : 0;
+            const rawDed = live.rawDeduction !== undefined ? Number(live.rawDeduction) : 0;
+            const rawAppr = live.rawApprovedAmount !== undefined ? Number(live.rawApprovedAmount) : Math.max(0, rawInv - rawDed);
+            const rawRec = live.rawReceivedAmount !== undefined ? Number(live.rawReceivedAmount) : 0;
+            const rawRecv = live.rawReceivable !== undefined ? Number(live.rawReceivable) : Math.max(0, rawAppr - rawRec);
             liveItems.push({
               id: live.id || `rec-live-${idx + 1}`,
               poNo: live.poNo || '',
-              customerName: live.customerName || "Indus Towers Limited",
-              invoiceNo: live.invoiceNo || `INV-2026-00${101 + idx}`,
-              invoiceDate: live.invoiceDate || "12/08/2026",
-              dueDate: live.dueDate || "27/08/2026",
-              invoiceAmount: live.invoiceAmount || (typeof formatJmsSum === 'function' ? formatJmsSum(live.rawInvoiceAmount || 245000) : "2,45,000.00"),
-              rawInvoiceAmount: live.rawInvoiceAmount !== undefined ? Number(live.rawInvoiceAmount) : 245000,
-              deduction: live.deduction || (typeof formatJmsSum === 'function' ? formatJmsSum(live.rawDeduction || 5000) : "5,000.00"),
-              rawDeduction: live.rawDeduction !== undefined ? Number(live.rawDeduction) : 5000,
-              approvedAmount: live.approvedAmount || (typeof formatJmsSum === 'function' ? formatJmsSum(Math.max(0, (live.rawInvoiceAmount !== undefined ? Number(live.rawInvoiceAmount) : 245000) - (live.rawDeduction !== undefined ? Number(live.rawDeduction) : 5000))) : "2,40,000.00"),
-              rawApprovedAmount: live.rawApprovedAmount !== undefined ? Number(live.rawApprovedAmount) : Math.max(0, (live.rawInvoiceAmount !== undefined ? Number(live.rawInvoiceAmount) : 245000) - (live.rawDeduction !== undefined ? Number(live.rawDeduction) : 5000)),
-              receivedAmount: live.receivedAmount || (typeof formatJmsSum === 'function' ? formatJmsSum(live.rawReceivedAmount || 0) : "0.00"),
-              rawReceivedAmount: live.rawReceivedAmount !== undefined ? Number(live.rawReceivedAmount) : 0,
-              receivable: live.receivable || (typeof formatJmsSum === 'function' ? formatJmsSum(live.rawReceivable || 240000) : "2,40,000.00"),
-              rawReceivable: live.rawReceivable !== undefined ? Number(live.rawReceivable) : 240000,
+              customerName: live.customerName || "",
+              invoiceNo: live.invoiceNo || "",
+              invoiceDate: live.invoiceDate || "",
+              dueDate: live.dueDate || "",
+              invoiceAmount: live.invoiceAmount || (typeof formatJmsSum === 'function' ? formatJmsSum(rawInv) : "0.00"),
+              rawInvoiceAmount: rawInv,
+              deduction: live.deduction || (typeof formatJmsSum === 'function' ? formatJmsSum(rawDed) : "0.00"),
+              rawDeduction: rawDed,
+              approvedAmount: live.approvedAmount || (typeof formatJmsSum === 'function' ? formatJmsSum(rawAppr) : "0.00"),
+              rawApprovedAmount: rawAppr,
+              receivedAmount: live.receivedAmount || (typeof formatJmsSum === 'function' ? formatJmsSum(rawRec) : "0.00"),
+              rawReceivedAmount: rawRec,
+              receivable: live.receivable || (typeof formatJmsSum === 'function' ? formatJmsSum(rawRecv) : "0.00"),
+              rawReceivable: rawRecv,
               ageing: live.ageing || "0 Days",
-              // Subtab details: Invoice amount from sales table
               basicAmount: live.basicAmount,
               rawBasicAmount: live.rawBasicAmount,
               cgst: live.cgst,
@@ -10664,7 +10184,6 @@ async function loadCommercialReceivableFromApi() {
               rawSgst: live.rawSgst,
               igst: live.igst,
               rawIgst: live.rawIgst,
-              // Subtab details: Deduction breakdown from receipt_indus table
               tds: live.tds,
               rawTds: live.rawTds,
               dnAmount: live.dnAmount,
@@ -10673,23 +10192,10 @@ async function loadCommercialReceivableFromApi() {
               rawDiscount: live.rawDiscount,
               tredsFee: live.tredsFee,
               rawTredsFee: live.rawTredsFee,
-              // Subtab details: Received date from receipt_indus table
               receivedDate: live.receivedDate
             });
           }
         });
-
-        if (Array.isArray(commercialReceivableData)) {
-          commercialReceivableData.forEach(rec => {
-            const k = rec.invoiceNo || rec.poNo || rec.id;
-            if (k && !seenKeys.has(k)) {
-              seenKeys.add(k);
-              if (rec.poNo) seenKeys.add(rec.poNo);
-              if (rec.invoiceNo) seenKeys.add(rec.invoiceNo);
-              liveItems.push({ ...rec });
-            }
-          });
-        }
 
         commercialReceivableData = liveItems;
         if (typeof localStorage !== 'undefined') {
@@ -11300,120 +10806,14 @@ window.closeReceivableReceivedAmountModal = function() {
 // ==========================================================================
 // COMMERCIAL MANAGER: EMAIL DATA & EXPORT
 // ==========================================================================
-const defaultEmailItems = [
-  {
-    id: "em-1",
-    date: "12/08/2026",
-    fromTo: "commercial@nexus.com / client@indus.com",
-    projectId: "PRJ-2026-001",
-    poNo: "4500128934",
-    siteId: "IN-123456",
-    siteName: "Guindy Hub",
-    projectType: "New Build",
-    subProjectType: "Civil",
-    subject: "PO Amendment & Work Completion Certificate Submission - Guindy Hub",
-    status: "Sent"
-  },
-  {
-    id: "em-2",
-    date: "10/08/2026",
-    fromTo: "billing@nexus.com / finance@airtel.in",
-    projectId: "PRJ-2026-002",
-    poNo: "4500128935",
-    siteId: "IN-123457",
-    siteName: "Ambattur Central",
-    projectType: "New Build",
-    subProjectType: "Electrical",
-    subject: "Invoice & IRN Submission for July Billing Cycle Approval",
-    status: "Delivered"
-  },
-  {
-    id: "em-3",
-    date: "08/08/2026",
-    fromTo: "operations@nexus.com / support@jio.com",
-    projectId: "PRJ-2026-003",
-    poNo: "4500128936",
-    siteId: "IN-123458",
-    siteName: "Madurai Depot",
-    projectType: "O&M",
-    subProjectType: "Telecom",
-    subject: "Joint Measurement Sheet (JMS) Reconciliation Report and Discrepancies",
-    status: "Pending"
-  },
-  {
-    id: "em-4",
-    date: "05/08/2026",
-    fromTo: "commercial@nexus.com / projectlead@indus.com",
-    projectId: "PRJ-2026-004",
-    poNo: "4500128937",
-    siteId: "IN-123459",
-    siteName: "Coimbatore Hub",
-    projectType: "Energy",
-    subProjectType: "Maintenance",
-    subject: "Structural Stability and Foundation Quality Verification Certificate",
-    status: "Sent"
-  },
-  {
-    id: "em-5",
-    date: "01/08/2026",
-    fromTo: "billing@nexus.com / accounts@vi.com",
-    projectId: "PRJ-2026-005",
-    poNo: "4500128938",
-    siteId: "IN-123460",
-    siteName: "Chennai North",
-    projectType: "Safety",
-    subProjectType: "Installation",
-    subject: "Payment Advice & Outstanding Receivable Follow-up Notice",
-    status: "Delivered"
-  },
-  {
-    id: "em-6",
-    date: "28/07/2026",
-    fromTo: "admin@nexus.com / vendor@atc.in",
-    projectId: "PRJ-2026-006",
-    poNo: "4500128939",
-    siteId: "IN-123461",
-    siteName: "Salem South",
-    projectType: "Colo",
-    subProjectType: "Survey",
-    subject: "Material Shortage Notice and Site Handover Verification",
-    status: "Pending"
-  },
-  {
-    id: "em-7",
-    date: "25/07/2026",
-    fromTo: "commercial@nexus.com / billing@indus.com",
-    projectId: "PRJ-2026-007",
-    poNo: "4500128940",
-    siteId: "IN-123462",
-    siteName: "Trichy Central",
-    projectType: "New Build",
-    subProjectType: "Upgrade",
-    subject: "Soil Testing Certification & Initial Survey Log Submission",
-    status: "Sent"
-  }
-];
+const defaultEmailItems = [];
 
-let commercialEmailData = [...defaultEmailItems];
+let commercialEmailData = [];
 
 function syncCommercialEmailDataWithNewProject() {
-  if (typeof commercialWorklistData === 'undefined' || !Array.isArray(commercialWorklistData)) return;
-  commercialEmailData = commercialWorklistData.map((np, idx) => {
-    const existing = commercialEmailData.find(em => String(em.id) === String(np.id)) || defaultEmailItems[idx % defaultEmailItems.length];
-    return {
-      id: np.id || `em-${idx + 1}`,
-      date: np.date || existing.date || "12/08/2026",
-      fromTo: existing.fromTo || "commercial@nexus.com / client@indus.com",
-      projectId: np.projectId || existing.projectId || "PRJ-2026-001",
-      poNo: np.poNo || existing.poNo || "4500128934",
-      siteId: np.siteId || existing.siteId || "IN-123456",
-      siteName: np.siteName || existing.siteName || "Guindy Hub",
-      projectType: np.projectType || existing.projectType || "New Build",
-      subProjectType: np.subProjectType || existing.subProjectType || "Civil",
-      subject: existing.subject || "Work Completion & Invoice Submission Status",
-      status: existing.status || (idx % 2 === 0 ? "Sent" : "Delivered")
-    };
-  });
+  if (!Array.isArray(commercialEmailData)) {
+    commercialEmailData = [];
+  }
 }
 
 try {
@@ -18473,7 +17873,7 @@ window.openPoCapexModal = async function(titleText) {
   if (poNo && typeof NexusApi !== 'undefined' && NexusApi.commercial?.jms?.getPoDetails) {
     try {
       const res = await NexusApi.commercial.jms.getPoDetails(poNo, siteId);
-      if (res && Array.isArray(res.lineItems) && res.lineItems.length > 0) {
+      if (res && Array.isArray(res.lineItems)) {
         poCapexItemsData = res.lineItems.map(item => {
           const isAdded = Boolean(item.isAddedItem) || (!item.lineNo && Number(item.poQty) === 0 && Number(item.amount) === 0);
           const rVal = parseFloat(item.rate) || 0;
@@ -39547,8 +38947,8 @@ function loadWorklistDataset() {
       });
       filteredDataset = [...currentDataset];
     } else if (currentWorklistView === 'po_amend') {
-      if (!commercialPoAmendData || !Array.isArray(commercialPoAmendData) || commercialPoAmendData.length !== 6) {
-        commercialPoAmendData = defaultPoAmendItems.map(item => ({ ...item }));
+      if (!Array.isArray(commercialPoAmendData)) {
+        commercialPoAmendData = [];
       }
       currentDataset = commercialPoAmendData.map(item => ({ ...item }));
       filteredDataset = [...currentDataset];
@@ -39556,8 +38956,8 @@ function loadWorklistDataset() {
         loadCommercialPoAmendFromApi();
       }
     } else if (currentWorklistView === 'wcc') {
-      if (!commercialWccData || !Array.isArray(commercialWccData)) {
-        commercialWccData = defaultWccItems.map(item => ({ ...item }));
+      if (!Array.isArray(commercialWccData)) {
+        commercialWccData = [];
       }
       currentDataset = commercialWccData.map(item => ({ ...item }));
       filteredDataset = [...currentDataset];
@@ -43954,14 +43354,17 @@ function renderWorklistToolbar() {
           `;
         }
 
-        // Edit / Save icon:
-        // When selected: show Edit icon, remove tick icon. When Edit clicked: make Qty editable, change Edit to Save.
+        // Edit / Save / Delete icons:
+        // When selected: show Edit and Delete icons. When Edit clicked: make Qty editable, change Edit to Save.
         rightActionsHtml += `
           <button type="button" class="toolbar-icon-btn" id="btnPoAmendDetailEdit" data-tooltip="Edit Quantity" aria-label="Edit Quantity" style="cursor: pointer; display: ${hasSelectedRow && !isEditingRow ? 'inline-flex' : 'none'};" onclick="editSelectedPoAmendDetailRow()">
             <img src="icons/Edit.svg" alt="Edit" class="toolbar-icon-img" width="28" height="28">
           </button>
           <button type="button" class="toolbar-icon-btn" id="btnPoAmendDetailSave" data-tooltip="Save Quantity" aria-label="Save Quantity" style="cursor: pointer; display: ${hasSelectedRow && isEditingRow ? 'inline-flex' : 'none'};" onclick="saveSelectedPoAmendDetailRow()">
             <img src="icons/Save.svg" alt="Save" class="toolbar-icon-img" width="28" height="28">
+          </button>
+          <button type="button" class="toolbar-icon-btn" id="btnPoAmendDetailDelete" data-tooltip="Delete Line" aria-label="Delete Line" style="cursor: pointer; display: ${hasSelectedRow && !isEditingRow ? 'inline-flex' : 'none'};" onclick="deleteSelectedPoAmendDetailRows()">
+            <img src="icons/Delete.svg" alt="Delete" class="toolbar-icon-img" width="28" height="28">
           </button>
         `;
       } else if (isToBeSubmit) {
@@ -44917,12 +44320,12 @@ function renderWorklistFooter() {
       return (typeof fallbackArray !== 'undefined' && Array.isArray(fallbackArray)) ? fallbackArray.length : 0;
     };
 
-    const newProjectCount = getActiveCount('new_project', commercialWorklistData);
+    const newProjectCount = 0;
 
     const jmsVisibleItems = (typeof commercialJmsData !== 'undefined' && Array.isArray(commercialJmsData))
       ? commercialJmsData.filter(item => {
           const tLower = (item.task || '').trim().toLowerCase();
-          return !tLower.includes('wcc') && !tLower.includes('po amend') && !tLower.includes('amendment') && !tLower.includes('receivable');
+          return tLower !== 'to be submit' && !tLower.includes('wcc') && !tLower.includes('po amend') && !tLower.includes('amendment') && !tLower.includes('receivable') && !tLower.includes('invoice');
         })
       : [];
     const jmsCount = (currentWorklistView === 'jms' && typeof filteredDataset !== 'undefined' && Array.isArray(filteredDataset))
@@ -44994,6 +44397,21 @@ function renderWorklistFooter() {
         if (currentWorklistView !== tab.view) {
           currentWorklistView = tab.view;
           activeColumnFilters = {};
+          if (tab.view === 'jms' && typeof loadCommercialJmsFromApi === 'function') {
+            loadCommercialJmsFromApi();
+          }
+          if (tab.view === 'po_amend' && typeof loadCommercialPoAmendFromApi === 'function') {
+            loadCommercialPoAmendFromApi();
+          }
+          if (tab.view === 'wcc' && typeof loadCommercialWccFromApi === 'function') {
+            loadCommercialWccFromApi();
+          }
+          if (tab.view === 'invoice' && typeof loadCommercialInvoiceFromApi === 'function') {
+            loadCommercialInvoiceFromApi();
+          }
+          if (tab.view === 'receivable' && typeof loadCommercialReceivableFromApi === 'function') {
+            loadCommercialReceivableFromApi();
+          }
           if (tab.view === 'srn' && typeof loadWorklistSrnFromApi === 'function') {
             loadWorklistSrnFromApi();
           }
@@ -45082,6 +44500,9 @@ function updateCommercialWorklistFooterCount() {
   const currentCount = (typeof filteredDataset !== 'undefined' && Array.isArray(filteredDataset)) ? filteredDataset.length : 0;
 
   const getTabCount = (viewKey, arrayData) => {
+    if (viewKey === 'new_project') {
+      return 0;
+    }
     if (currentWorklistView === viewKey) {
       return currentCount;
     }
@@ -45089,7 +44510,7 @@ function updateCommercialWorklistFooterCount() {
       const jmsVisible = (typeof commercialJmsData !== 'undefined' && Array.isArray(commercialJmsData))
         ? commercialJmsData.filter(item => {
             const tLower = (item.task || '').trim().toLowerCase();
-            return !tLower.includes('wcc') && !tLower.includes('po amend') && !tLower.includes('amendment') && !tLower.includes('receivable');
+            return tLower !== 'to be submit' && !tLower.includes('wcc') && !tLower.includes('po amend') && !tLower.includes('amendment') && !tLower.includes('receivable') && !tLower.includes('invoice');
           })
         : [];
       return jmsVisible.length;
@@ -47163,7 +46584,7 @@ function renderWorklistTableHead() {
         String(r.id) === String(selectedJmsRowId) || (r.poNo && r.poNo === window.selectedJmsPoNo)
       );
       const jmsTaskHdr = String(window.selectedJmsParentTask || (jmsParentHdr && jmsParentHdr.task) || (jmsRoleHdr === 'Project Manager' ? 'Approval Pending' : '')).trim().toLowerCase();
-      const hideJmsSelectCol = (jmsRoleHdr === 'Project Manager') && (jmsTaskHdr.includes('approval') || jmsTaskHdr.includes('pending'));
+      const hideJmsSelectCol = (jmsTaskHdr.includes('approval') || jmsTaskHdr.includes('pending'));
       thead.innerHTML = `
         <tr class="master-view-header">
           ${hideJmsSelectCol ? '' : `
@@ -50490,10 +49911,10 @@ function applyFiltersAndRender() {
     }
 
     if (currentWorklistView === 'po_amend') {
-      if (!commercialPoAmendData || !Array.isArray(commercialPoAmendData) || commercialPoAmendData.length === 0) {
-        commercialPoAmendData = defaultPoAmendItems.map(item => ({ ...item }));
+      if (!Array.isArray(commercialPoAmendData)) {
+        commercialPoAmendData = [];
       }
-      if (!currentDataset || currentDataset.length === 0 || !currentDataset.some(r => r.poStatus)) {
+      if (!Array.isArray(currentDataset)) {
         currentDataset = commercialPoAmendData.map(item => ({ ...item }));
       }
 
@@ -50575,10 +49996,10 @@ function applyFiltersAndRender() {
     }
 
     if (currentWorklistView === 'wcc') {
-      if (!commercialWccData || !Array.isArray(commercialWccData)) {
-        commercialWccData = defaultWccItems.map(item => ({ ...item }));
+      if (!Array.isArray(commercialWccData)) {
+        commercialWccData = [];
       }
-      if (!currentDataset || !Array.isArray(currentDataset)) {
+      if (!Array.isArray(currentDataset)) {
         currentDataset = commercialWccData.map(item => ({ ...item }));
       }
 
@@ -50695,7 +50116,7 @@ function applyFiltersAndRender() {
       const currentTaskStr = String(window.selectedJmsParentTask || (parentRow && parentRow.task) || (currentRole === 'Project Manager' ? 'Approval Pending' : '')).trim().toLowerCase();
       const isApprovalPending = currentTaskStr.includes('pending') || currentTaskStr.includes('approval');
       const isRejected = currentTaskStr.includes('reject');
-      const hideJmsSelectCol = (currentRole === 'Project Manager') && isApprovalPending;
+      const hideJmsSelectCol = isApprovalPending;
       const jmsColCount = hideJmsSelectCol ? 7 : 8;
 
       if (filteredDataset.length === 0) {
@@ -50849,7 +50270,7 @@ function applyFiltersAndRender() {
           `;
         } else if (isAdditional && !isRejectedTask) {
           lineNoCellHtml = `
-            <input type="text" class="po-amend-line-input" value="${row.lineNo || ''}" onclick="event.stopPropagation();" oninput="updatePoAmendDetailLineNo('${row.id}', this.value)" style="width: 58px; text-align: center; border: 1.5px solid #00cba0; border-radius: 4px; padding: 3px 4px; font-size: 0.9rem; font-family: inherit; font-weight: 600; background: #ffffff; color: #0f172a; outline: none;" />
+            <input type="text" class="po-amend-line-input" value="${row.lineNo || ''}" onclick="event.stopPropagation();" onchange="updatePoAmendDetailLineNo('${row.id}', this.value, this)" onblur="updatePoAmendDetailLineNo('${row.id}', this.value, this)" style="width: 58px; text-align: center; border: 1.5px solid #00cba0; border-radius: 4px; padding: 3px 4px; font-size: 0.9rem; font-family: inherit; font-weight: 600; background: #ffffff; color: #0f172a; outline: none;" />
           `;
         }
 
@@ -71801,7 +71222,7 @@ window.submitWorkTypeSelection = async function() {
         // Determine destination: "po_amend", "wcc", or "mixed"
         const isPoAmend = res.destination === 'po_amend' || res.destination === 'mixed' || (res.task && res.task.toLowerCase().includes('amend'));
         const isWcc = res.destination === 'wcc' || res.destination === 'mixed' || (res.task && res.task.toLowerCase().includes('wcc'));
-        const targetTask = res.task || (res.destination === 'po_amend' ? 'PO Amend to be submit' : 'WCC to be submit');
+        const targetTask = res.task || (res.destination === 'po_amend' ? 'To Be Submit' : 'WCC to be submit');
         const targetStatus = res.status || targetTask;
 
         // Update in commercialWorklistData (New Project)
@@ -71818,15 +71239,15 @@ window.submitWorkTypeSelection = async function() {
         if (isPoAmend && typeof commercialPoAmendData !== 'undefined') {
           const existingAmend = commercialPoAmendData.find(r => r.poNo === poNo || String(r.id) === String(selectedJmsRowId));
           if (existingAmend) {
-            existingAmend.task = 'PO Amend to be submit';
-            existingAmend.poStatus = 'PO Amend to be submit';
+            existingAmend.task = 'To Be Submit';
+            existingAmend.poStatus = 'To Be Submit';
           } else {
             commercialPoAmendData.unshift({
               id: `poamend-${Date.now()}`,
               poNo: poNo,
               siteId: siteId || '',
-              task: 'PO Amend to be submit',
-              poStatus: 'PO Amend to be submit',
+              task: 'To Be Submit',
+              poStatus: 'To Be Submit',
               date: new Date().toLocaleDateString('en-GB')
             });
           }
@@ -71882,8 +71303,8 @@ window.submitWorkTypeSelection = async function() {
         return (q > pq) || (q > mq);
       })
     : false;
-  const targetTask = isPoAmendFallback ? 'PO Amend to be submit' : 'WCC to be submit';
-  const targetStatus = isPoAmendFallback ? 'PO Amend to be submit' : 'WCC to be submit';
+  const targetTask = isPoAmendFallback ? 'To Be Submit' : 'WCC to be submit';
+  const targetStatus = isPoAmendFallback ? 'To Be Submit' : 'WCC to be submit';
 
   if (selectedJmsRowId || poNo) {
     const parentRow = commercialJmsData.find(r => String(r.id) === String(selectedJmsRowId) || r.poNo === poNo);

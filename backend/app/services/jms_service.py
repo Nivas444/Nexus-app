@@ -847,15 +847,28 @@ class JmsService:
                     detail=f"Project record for PO #{po_no} not found."
                 )
 
-            # Strict scope check: Apply new logic only to rows whose task is exactly 'JMS to be process'
+            # Allow routing on 'JMS to be process' or 'Approval Pending' (as well as idempotent re-runs)
             current_task_norm = (proj.current_task or "").strip()
-            routed_tasks = ["WCC to be raise", "WCC to be submit", "To be submit", "PO Amend to be submit", "PO to be amend", "WCC to be raise / PO to be amend", "WCC to be submit / PO Amend to be submit"]
+            routed_tasks = [
+                "WCC to be raise", "WCC to be submit",
+                "To Be Submit", "To be submit", "PO Amend to be submit", "PO to be amend",
+                "WCC to be raise / PO to be amend",
+                "WCC to be submit / PO Amend to be submit",
+                "WCC to be submit / To Be Submit"
+            ]
+            allowed_source_tasks = {
+                "jms to be process",
+                "approval pending",
+                "jms approval pending",
+                "pending with indus",
+                "po amend approval pending",
+            }
             is_already_routed = current_task_norm in routed_tasks
 
-            if current_task_norm != "JMS to be process" and not is_already_routed:
+            if current_task_norm.lower() not in allowed_source_tasks and not is_already_routed:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Routing is restricted to 'JMS to be process'. Current project task is '{proj.current_task}'."
+                    detail=f"Routing is restricted to 'JMS to be process' or 'Approval Pending'. Current project task is '{proj.current_task}'."
                 )
 
             # Query line items
@@ -898,10 +911,10 @@ class JmsService:
                 po_diff = po_qty - jms_qty
 
                 if po_diff < Decimal("0"):
-                    # Priority 1: PO Difference < 0 -> PO Amend with 'PO Amend to be submit'
+                    # Priority 1: PO Difference < 0 -> PO Amend with 'To Be Submit'
                     destination = "po_amend"
-                    task_status = "PO Amend to be submit"
-                    item.po_amendment_type = "PO Amend to be submit"
+                    task_status = "To Be Submit"
+                    item.po_amendment_type = "To Be Submit"
                     item.po_amendment_qty = abs(po_diff)
                     amend_type = "Change QTY"
                     amend_qty = float(abs(po_diff))
@@ -942,21 +955,21 @@ class JmsService:
             # "Do not change the overall project status when only an individual line item's task should change."
             is_full_po_routed = not line_item_ids or (len(line_item_ids) >= len(all_lines_list))
 
-            if is_full_po_routed or all(it.po_amendment_type in ["WCC to be raise", "WCC to be submit", "Change QTY", "PO Amend to be submit"] for it in all_lines_list):
+            if is_full_po_routed or all(it.po_amendment_type in ["WCC to be raise", "WCC to be submit", "Change QTY", "PO Amend to be submit", "To Be Submit", "To be submit"] for it in all_lines_list):
                 all_wcc = all(it.po_amendment_type in ["WCC to be raise", "WCC to be submit"] for it in all_lines_list)
-                all_amend = all(it.po_amendment_type in ["Change QTY", "PO Amend to be submit"] for it in all_lines_list)
+                all_amend = all(it.po_amendment_type in ["Change QTY", "PO Amend to be submit", "To Be Submit", "To be submit"] for it in all_lines_list)
 
                 if all_wcc:
                     proj.current_task = "WCC to be submit"
                     proj.project_status = "WCC to be submit"
                 elif all_amend:
-                    proj.current_task = "PO Amend to be submit"
-                    proj.po_status = "PO Amend to be submit"
-                    proj.project_status = "PO Amend to be submit"
+                    proj.current_task = "To Be Submit"
+                    proj.po_status = "To Be Submit"
+                    proj.project_status = "To Be Submit"
                 else:
-                    proj.current_task = "WCC to be submit / PO Amend to be submit"
-                    proj.po_status = "PO Amend to be submit"
-                    proj.project_status = "WCC to be submit / PO Amend to be submit"
+                    proj.current_task = "WCC to be submit / To Be Submit"
+                    proj.po_status = "To Be Submit"
+                    proj.project_status = "WCC to be submit / To Be Submit"
 
             self.project_db.commit()
             self.project_db.refresh(proj)
@@ -1114,8 +1127,8 @@ class JmsService:
             total_jms_amount += amt
 
             is_amend = (po_diff < Decimal("0")) and (
-                (r.po_amendment_type in ["Change QTY", "PO Amend to be submit", "Approval Pending", "Pending with Indus", "Rejected"]) or (
-                    r.po_amendment_type is None and proj and proj.current_task in ["To be submit", "PO Amend to be submit", "PO to be amend", "WCC to be raise / PO to be amend", "WCC to be submit / PO Amend to be submit", "Approval Pending", "Rejected"]
+                (r.po_amendment_type in ["Change QTY", "PO Amend to be submit", "To Be Submit", "To be submit", "Approval Pending", "Pending with Indus", "Rejected"]) or (
+                    r.po_amendment_type is None and proj and proj.current_task in ["To Be Submit", "To be submit", "PO Amend to be submit", "PO to be amend", "WCC to be raise / PO to be amend", "WCC to be submit / PO Amend to be submit", "WCC to be submit / To Be Submit", "Approval Pending", "Rejected"]
                 )
             )
             if is_amend:
@@ -1159,8 +1172,8 @@ class JmsService:
             task = curr_task
             po_status = "Approved"
         else:
-            task = "PO Amend to be submit"
-            po_status = "PO Amend to be submit" if (proj and "PO Amend" in (proj.po_status or "")) else (proj.po_status if proj and proj.po_status else "Amend Requested")
+            task = "To Be Submit"
+            po_status = "To Be Submit" if (proj and ("PO Amend" in (proj.po_status or "") or "to be submit" in (proj.po_status or "").lower())) else (proj.po_status if proj and proj.po_status else "Amend Requested")
 
         has_merged = bool(
             proj and (
@@ -1223,7 +1236,7 @@ class JmsService:
         if site_id:
             lines = lines.filter(TelecomIndusPo.site_id == site_id)
         for item in lines.all():
-            if item.po_amendment_type in ["PO Amend to be submit", "Rejected"]:
+            if item.po_amendment_type in ["PO Amend to be submit", "To Be Submit", "To be submit", "Rejected"]:
                 item.po_amendment_type = "Approval Pending"
 
         self.project_db.commit()
@@ -1364,6 +1377,90 @@ class JmsService:
             "rate": float(po_rate),
             "amount": float(recalculated_amount),
             "totalAmount": float(proj.po_amount if proj else total_po_amount)
+        }
+
+    def delete_po_amend_line_item(
+        self,
+        line_item_id: Any,
+        po_no: Optional[str] = None,
+        site_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Delete a PO Amendment line item from telecom_indus_po in Nexus_Project DB
+        and recalculate parent telecom_project po_amount.
+        """
+        line_item = None
+        try:
+            int_id = int(line_item_id)
+            line_item = self.project_db.query(TelecomIndusPo).filter(
+                TelecomIndusPo.project_po_line_item_id == int_id
+            ).first()
+        except (ValueError, TypeError):
+            pass
+
+        if not line_item and po_no:
+            q = self.project_db.query(TelecomIndusPo).filter(TelecomIndusPo.po_no == po_no)
+            if site_id:
+                q = q.filter(TelecomIndusPo.site_id == site_id)
+            line_item = q.filter(TelecomIndusPo.line_number == str(line_item_id)).first()
+
+        if not line_item:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"PO line item '{line_item_id}' not found."
+            )
+
+        target_po_no = line_item.po_no or po_no
+        target_site_id = line_item.site_id or site_id
+        deleted_id = line_item.project_po_line_item_id
+
+        self.project_db.delete(line_item)
+        self.project_db.flush()
+
+        # Recalculate parent project total amount from remaining line items
+        rem_q = self.project_db.query(TelecomIndusPo).filter(TelecomIndusPo.po_no == target_po_no)
+        if target_site_id:
+            rem_q = rem_q.filter(TelecomIndusPo.site_id == target_site_id)
+        remaining_lines = rem_q.all()
+
+        total_po_amount = Decimal("0.00")
+        for l in remaining_lines:
+            l_rate = Decimal(str(l.po_rate or 0))
+            l_qty = Decimal(str(
+                l.po_amendment_qty if l.po_amendment_qty is not None else (
+                    abs(Decimal(str(l.po_qty or 0)) - Decimal(str(l.jms_qty or 0)))
+                    if (l.po_qty and l.jms_qty and Decimal(str(l.po_qty or 0)) < Decimal(str(l.jms_qty or 0)))
+                    else Decimal(str(l.jms_qty or l.po_qty or 0))
+                )
+            ))
+            total_po_amount += (l_rate * l_qty)
+
+        proj_q = self.project_db.query(TelecomProject).filter(TelecomProject.po_no == target_po_no)
+        if target_site_id:
+            proj_q = proj_q.filter(TelecomProject.site_id == target_site_id)
+        proj = proj_q.first()
+        if not proj and target_po_no:
+            proj = self.project_db.query(TelecomProject).filter(TelecomProject.po_no == target_po_no).first()
+
+        if proj:
+            proj.po_amount = total_po_amount
+            proj.jms_merged_document = None
+            proj.jms_merged_documents = None
+            proj.po_amendment_merged_document = None
+            proj.po_amendment_merged_documents = None
+
+        self.project_db.commit()
+        if proj:
+            self.project_db.refresh(proj)
+
+        return {
+            "success": True,
+            "deletedId": deleted_id,
+            "poNo": target_po_no,
+            "siteId": target_site_id,
+            "remainingCount": len(remaining_lines),
+            "totalAmount": float(proj.po_amount if proj else total_po_amount),
+            "message": f"PO line item #{deleted_id} deleted successfully."
         }
 
     def update_wcc_line_item_qty(
@@ -1747,7 +1844,7 @@ class JmsService:
             jms_qty = Decimal(str(item.jms_qty if item.jms_qty is not None else po_qty))
             po_diff = po_qty - jms_qty
             if po_diff < Decimal("0"):
-                if item.po_amendment_type in ["PO Amend to be submit", "Approval Pending", "Amend Requested", "Change QTY"]:
+                if item.po_amendment_type in ["PO Amend to be submit", "To Be Submit", "To be submit", "Approval Pending", "Amend Requested", "Change QTY"]:
                     has_active_po_amend = True
             elif po_diff >= Decimal("0"):
                 if item.po_amendment_type in ["WCC to be submit", "WCC to be raise", "Approval Pending"]:
@@ -1765,8 +1862,8 @@ class JmsService:
 
             # 2. Reject task & status
             if has_active_po_amend:
-                proj.current_task = "PO Amend to be submit"
-                proj.project_status = "PO Amend to be submit"
+                proj.current_task = "To Be Submit"
+                proj.project_status = "To Be Submit"
             else:
                 proj.current_task = "Rejected"
                 proj.project_status = "Rejected"
@@ -1899,57 +1996,52 @@ class JmsService:
             destination = "wcc"
             mat_diff_val = 0.0
         else:
-            # Evaluate that PO row's current po_material_difference value from the database
-            mat_diff_val = None
-            if hasattr(proj, 'po_material_difference') and proj.po_material_difference is not None:
-                mat_diff_val = float(proj.po_material_difference)
+            # Re-evaluate PO Qty - JMS Qty across all line items of this PO:
+            #   po_diff < 0  -> move to PO Amend with status 'To Be Submit'
+            #   po_diff >= 0 -> move to WCC with status 'WCC to be submit'
+            lines_q = self.project_db.query(TelecomIndusPo).filter(TelecomIndusPo.po_no == po_no)
+            if site_id:
+                lines_q = lines_q.filter(TelecomIndusPo.site_id == site_id)
+            lines = lines_q.all()
 
-            if mat_diff_val is None:
-                lines_q = self.project_db.query(TelecomIndusPo).filter(TelecomIndusPo.po_no == po_no)
-                if site_id:
-                    lines_q = lines_q.filter(TelecomIndusPo.site_id == site_id)
-                lines = lines_q.all()
-                if lines:
-                    diffs = []
-                    for li in lines:
-                        if li.material_difference_qty is not None:
-                            diffs.append(float(li.material_difference_qty))
-                        elif li.net_material_qty is not None and li.jms_qty is not None:
-                            diffs.append(float(Decimal(str(li.jms_qty)) - Decimal(str(li.net_material_qty))))
-                    if diffs:
-                        pos_diffs = [d for d in diffs if d > 0]
-                        mat_diff_val = max(pos_diffs) if pos_diffs else max(diffs)
-                    else:
-                        mat_diff_val = 0.0
+            has_amend = False
+            has_wcc = False
+            min_po_diff = Decimal("0")
+            for li in lines:
+                p_qty = Decimal(str(li.po_qty or 0))
+                j_qty = Decimal(str(li.jms_qty if li.jms_qty is not None else p_qty))
+                p_diff = p_qty - j_qty
+                if p_diff < min_po_diff:
+                    min_po_diff = p_diff
+                if p_diff < Decimal("0"):
+                    has_amend = True
+                    li.po_amendment_type = "To Be Submit"
+                    li.po_amendment_qty = abs(p_diff)
                 else:
-                    mat_diff_val = 0.0
+                    has_wcc = True
+                    li.po_amendment_type = "WCC to be submit"
+                    li.po_amendment_qty = Decimal("0.00")
 
-            # If po_material_difference <= 0, remove row from active PO Amendment and route to WCC with 'WCC to be submit'
-            # If po_material_difference > 0, keep row on PO Amendment with 'Approval Pending'
-            if mat_diff_val <= 0:
+            mat_diff_val = float(min_po_diff)
+
+            if has_amend and has_wcc:
+                proj.current_task = "WCC to be submit / To Be Submit"
+                proj.project_status = "WCC to be submit / To Be Submit"
+                proj.po_status = "To Be Submit"
+                proj.po_amendment_completion_status = None
+                destination = "po_amend"
+            elif has_amend:
+                proj.current_task = "To Be Submit"
+                proj.project_status = "To Be Submit"
+                proj.po_status = "To Be Submit"
+                proj.po_amendment_completion_status = None
+                destination = "po_amend"
+            else:
                 proj.current_task = "WCC to be submit"
                 proj.project_status = "WCC to be submit"
                 proj.po_status = "Approved"
                 proj.po_amendment_completion_status = "Approved"
                 destination = "wcc"
-
-                lines_q = self.project_db.query(TelecomIndusPo).filter(TelecomIndusPo.po_no == po_no)
-                if site_id:
-                    lines_q = lines_q.filter(TelecomIndusPo.site_id == site_id)
-                for li in lines_q.all():
-                    li.po_amendment_type = "WCC to be submit"
-            else:
-                proj.current_task = "Approval Pending"
-                proj.project_status = "Approval Pending"
-                proj.po_status = "Under Review"
-                proj.po_amendment_completion_status = None
-                destination = "po_amend"
-
-                lines_q = self.project_db.query(TelecomIndusPo).filter(TelecomIndusPo.po_no == po_no)
-                if site_id:
-                    lines_q = lines_q.filter(TelecomIndusPo.site_id == site_id)
-                for li in lines_q.all():
-                    li.po_amendment_type = "Approval Pending"
 
         self.project_db.commit()
         self.project_db.refresh(proj)

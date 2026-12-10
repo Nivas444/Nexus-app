@@ -1632,7 +1632,15 @@ class CommercialProjectService:
         # reusing self.db (ProjectSessionLocal already has search_path = project, master, public)
         from sqlalchemy import text
 
-        master_customers: Set[str] = set()
+        def _norm_key(val: Any) -> str:
+            s = str(val or "").strip().lower()
+            if not s:
+                return ""
+            s = re.sub(r"\s*[-–—]\s*", "-", s)
+            s = re.sub(r"\s+", " ", s)
+            return s
+
+        master_customers: Dict[str, str] = {}
         master_project_types: Set[str] = set()
         master_sub_project_types: Set[str] = set()
         master_project_type_pairs: Set[Tuple[str, str]] = set()
@@ -1642,6 +1650,8 @@ class CommercialProjectService:
         ref_rows = self.db.execute(text("""
             SELECT 'cust' AS kind, customer_name AS v1, legal_name AS v2 FROM customer
             UNION ALL
+            SELECT 'cust_code' AS kind, customer_code AS v1, customer_name AS v2 FROM customer
+            UNION ALL
             SELECT 'pt'   AS kind, project_type AS v1, sub_project_type AS v2 FROM indus_customer_project_type
             UNION ALL
             SELECT 'site' AS kind, site_code AS v1, NULL AS v2 FROM indus_site_details
@@ -1650,23 +1660,36 @@ class CommercialProjectService:
         """)).fetchall()
 
         for kind, v1, v2 in ref_rows:
-            s1 = str(v1 or "").strip().lower()
-            s2 = str(v2 or "").strip().lower()
+            raw1 = str(v1 or "").strip()
+            raw2 = str(v2 or "").strip()
+            s1 = raw1.lower()
+            s2 = raw2.lower()
+            n1 = _norm_key(raw1)
+            n2 = _norm_key(raw2)
             if kind == "cust":
-                if s1:
-                    master_customers.add(s1)
-                if s2:
-                    master_customers.add(s2)
+                canonical = raw1 or raw2
+                for k in (s1, n1, s2, n2):
+                    if k:
+                        master_customers.setdefault(k, canonical)
+            elif kind == "cust_code":
+                canonical = raw2 or raw1
+                for k in (s1, n1):
+                    if k:
+                        master_customers.setdefault(k, canonical)
             elif kind == "pt":
                 if s1:
                     master_project_types.add(s1)
+                    master_project_types.add(n1)
                 if s2:
                     master_sub_project_types.add(s2)
+                    master_sub_project_types.add(n2)
                 if s1 and s2:
                     master_project_type_pairs.add((s1, s2))
+                    master_project_type_pairs.add((n1, n2))
             elif kind == "site":
                 if s1:
                     master_site_codes.add(s1)
+                    master_site_codes.add(n1)
             elif kind == "proj":
                 if s1 and s2:
                     existing_po_site_pairs.add((s1, s2))
@@ -1717,32 +1740,41 @@ class CommercialProjectService:
             row_specific_errors: List[str] = []
 
             # 1. Required fields & Master existence checks
+            cust_key = _norm_key(customer)
             if not customer:
                 row_specific_errors.append("Customer name is required.")
-            elif customer.lower() not in master_customers:
+            elif customer.lower() in master_customers:
+                customer = master_customers[customer.lower()]
+            elif cust_key in master_customers:
+                customer = master_customers[cust_key]
+            else:
                 row_specific_errors.append(f"Customer '{customer}' not found in Master Customers.")
 
             if not po_no:
                 row_specific_errors.append("PO No is required.")
 
+            pt_key = _norm_key(project_type)
+            spt_key = _norm_key(sub_project_type)
+            site_key = _norm_key(site_id)
+
             if not project_type:
                 row_specific_errors.append("Project Type is required.")
-            elif project_type.lower() not in master_project_types:
+            elif project_type.lower() not in master_project_types and pt_key not in master_project_types:
                 row_specific_errors.append(f"Project Type '{project_type}' not found in Master Projects.")
 
             if not sub_project_type:
                 row_specific_errors.append("Sub-Project Type is required.")
-            elif sub_project_type.lower() not in master_sub_project_types:
+            elif sub_project_type.lower() not in master_sub_project_types and spt_key not in master_sub_project_types:
                 row_specific_errors.append(f"Sub-Project Type '{sub_project_type}' not found in Master Projects.")
-            elif project_type and project_type.lower() in master_project_types:
-                if (project_type.lower(), sub_project_type.lower()) not in master_project_type_pairs:
+            elif project_type and (project_type.lower() in master_project_types or pt_key in master_project_types):
+                if (project_type.lower(), sub_project_type.lower()) not in master_project_type_pairs and (pt_key, spt_key) not in master_project_type_pairs:
                     row_specific_errors.append(
                         f"Project Type '{project_type}' with Sub-Project Type '{sub_project_type}' not found in Master Projects."
                     )
 
             if not site_id:
                 row_specific_errors.append("Site ID is required.")
-            elif site_id.lower() not in master_site_codes:
+            elif site_id.lower() not in master_site_codes and site_key not in master_site_codes:
                 row_specific_errors.append(f"Site ID '{site_id}' not found in Master Sites.")
 
             po_date = _parse_date(po_date_raw)
@@ -2256,7 +2288,12 @@ class CommercialProjectService:
                 tp.current_task,
                 tp.support_required,
                 tp.pending_with,
-                tp.remarks
+                tp.remarks,
+                tp.po_amendment_ref_id,
+                tp.po_reference_number,
+                tp.wcc_no,
+                tp.wcc_submission_date,
+                tp.receipt_no
             FROM po_summary ps
             LEFT JOIN telecom_project tp
                 ON LOWER(TRIM(tp.po_no)) = LOWER(ps.po_no)
@@ -2270,12 +2307,17 @@ class CommercialProjectService:
             (
                 first_po_id, po_no, site_id, customer_name, total_amount, line_count, first_created_at,
                 project_id, project_code, site_name, project_type, sub_project_type, po_type,
-                po_date, completion_date, current_task, support_required, pending_with, remarks
+                po_date, completion_date, current_task, support_required, pending_with, remarks,
+                po_amendment_ref_id, po_reference_number, wcc_no, wcc_submission_date, receipt_no
             ) = r
 
             raw_task = str(current_task or "").strip()
             t_low = raw_task.lower()
-            if any(skip in t_low for skip in ("wcc", "po amend", "amendment", "receivable", "invoice")):
+            if (
+                t_low == "to be submit"
+                or any(skip in t_low for skip in ("wcc", "po amend", "amendment", "receivable", "invoice"))
+                or bool(po_amendment_ref_id or po_reference_number or wcc_no or wcc_submission_date or receipt_no)
+            ):
                 continue
 
             if "jms to be process" in t_low:
@@ -2341,7 +2383,28 @@ class CommercialProjectService:
 
         projects = self.db.query(TelecomProject).order_by(TelecomProject.project_id.asc()).all()
 
-
+        # Pre-index POs that have explicitly routed PO Amend line items (PO Qty - JMS Qty < 0)
+        routed_amend_pos = set()
+        amend_line_rows = self.db.query(
+            TelecomIndusPo.po_no,
+            TelecomIndusPo.site_id,
+            TelecomIndusPo.po_amendment_type,
+            TelecomIndusPo.po_qty,
+            TelecomIndusPo.jms_qty
+        ).filter(
+            TelecomIndusPo.po_amendment_type.in_([
+                "To Be Submit", "To be submit", "PO Amend to be submit",
+                "Change QTY", "Approval Pending", "Pending with Indus", "Rejected"
+            ])
+        ).all()
+        for l_po, l_site, l_type, l_po_qty, l_jms_qty in amend_line_rows:
+            if not l_po:
+                continue
+            pq = float(l_po_qty or 0)
+            jq = float(l_jms_qty if l_jms_qty is not None else pq)
+            if (pq - jq) < 0:
+                routed_amend_pos.add((l_po.strip().lower(), (l_site or "").strip().lower()))
+                routed_amend_pos.add((l_po.strip().lower(), ""))
 
         items: List[CommercialProjectItem] = []
 
@@ -2440,81 +2503,54 @@ class CommercialProjectService:
 
 
             task_raw = (p.current_task or "").strip()
-
-
-
             t_low = task_raw.lower()
 
-
-
-            if t_low in ["wcc to be submit", "wcc to be raise", "wcc approved"]:
-
-
-
-                # Routed to WCC: remove from active PO Amendment page
-
-
-
+            # Exclude rows routed to WCC, Invoice, Receivable, or still in JMS / New Project
+            if (
+                not t_low
+                or t_low in ["wcc to be submit", "wcc to be raise", "wcc approved", "invoice to be submit", "invoice to be raise", "moved to receivable", "receivable", "completed"]
+                or t_low.startswith("jms")
+                or p.wcc_approved_date is not None
+                or bool(p.receipt_no)
+            ):
                 continue
 
+            po_key = (p.po_no or "").strip().lower()
+            site_key = (p.site_id or "").strip().lower()
+            has_routed_amend_lines = (po_key, site_key) in routed_amend_pos or (po_key, "") in routed_amend_pos
+            has_amend_ref = bool(p.po_amendment_ref_id or p.po_reference_number)
+            has_wcc_started = bool(p.wcc_no or p.wcc_submission_date)
 
+            explicit_amend_tasks = {
+                "to be submit",
+                "po amend to be submit",
+                "po to be amend",
+                "amend requested",
+                "wcc to be submit / to be submit",
+                "wcc to be submit / po amend to be submit",
+                "wcc to be raise / po to be amend",
+            }
+            is_po_amend_member = (
+                t_low in explicit_amend_tasks
+                or (t_low in ["pending with indus", "approval pending", "rejected"] and (has_amend_ref or has_routed_amend_lines) and not has_wcc_started)
+            )
+            if not is_po_amend_member:
+                continue
 
             if t_low in ["pending with indus", "approval pending"]:
-
-
-
                 task_display = "Approval Pending"
-
-
-
                 status_display = "Under Review"
-
-
-
             elif t_low == "rejected":
-
-
-
                 task_display = "Rejected"
-
-
-
                 status_display = "Rejected"
-
-
-
             elif p.po_amendment_completion_status:
-
-
-
                 task_display = f"Amendment {p.po_amendment_completion_status}"
-
-
-
                 status_display = "Amended"
-
-
-
             elif "approved" in t_low or "completed" in t_low:
-
-
-
                 task_display = task_raw
-
-
-
                 status_display = "Approved"
-
-
-
             else:
-
-
-
-                task_display = "PO Amend to be submit"
-
-
-
+                task_display = "To Be Submit"
                 status_display = p.po_status or "Amend Requested"
 
 
@@ -2653,7 +2689,27 @@ class CommercialProjectService:
 
         projects = self.db.query(TelecomProject).order_by(TelecomProject.project_id.asc()).all()
 
-
+        # Pre-index POs that have explicitly routed WCC line items (PO Qty - JMS Qty >= 0)
+        routed_wcc_pos = set()
+        wcc_line_rows = self.db.query(
+            TelecomIndusPo.po_no,
+            TelecomIndusPo.site_id,
+            TelecomIndusPo.po_amendment_type,
+            TelecomIndusPo.po_qty,
+            TelecomIndusPo.jms_qty
+        ).filter(
+            TelecomIndusPo.po_amendment_type.in_([
+                "WCC to be submit", "WCC to be raise", "Approval Pending", "Rejected"
+            ])
+        ).all()
+        for l_po, l_site, l_type, l_po_qty, l_jms_qty in wcc_line_rows:
+            if not l_po:
+                continue
+            pq = float(l_po_qty or 0)
+            jq = float(l_jms_qty if l_jms_qty is not None else pq)
+            if (pq - jq) >= 0:
+                routed_wcc_pos.add((l_po.strip().lower(), (l_site or "").strip().lower()))
+                routed_wcc_pos.add((l_po.strip().lower(), ""))
 
         items: List[CommercialProjectItem] = []
 
@@ -2732,109 +2788,55 @@ class CommercialProjectService:
 
 
             task_raw = (p.current_task or "").strip()
-
-
-
             t_low = task_raw.lower()
 
-
-
-            if t_low in ["wcc approved", "to be submit", "invoice to be submit", "invoice to be raise"] or (p.receipt_no and t_low in ["to be submit", "wcc approved"]):
-
-
-
-                # Successfully completed WCC task moves out of active WCC task list into Invoice workflow
-
-
-
+            if (
+                not t_low
+                or t_low in ["wcc approved", "to be submit", "invoice to be submit", "invoice to be raise", "moved to receivable", "receivable", "completed", "po amend to be submit", "po to be amend", "amend requested"]
+                or t_low.startswith("jms")
+                or p.wcc_approved_date is not None
+                or bool(p.receipt_no)
+            ):
                 continue
 
+            po_key = (p.po_no or "").strip().lower()
+            site_key = (p.site_id or "").strip().lower()
+            has_routed_wcc_lines = (po_key, site_key) in routed_wcc_pos or (po_key, "") in routed_wcc_pos
+            has_wcc_started = bool(p.wcc_no or p.wcc_submission_date)
+            has_amend_only = bool(p.po_amendment_ref_id or p.po_reference_number) and not has_wcc_started
 
-
-
-
-
-
-            if t_low in ["po amend to be submit", "amend requested"]:
-
-
-
+            explicit_wcc_tasks = {
+                "wcc to be submit",
+                "wcc to be raise",
+                "wcc to be submit / to be submit",
+                "wcc to be submit / po amend to be submit",
+                "wcc to be raise / po to be amend",
+                "amend approved",
+                "amendment approved",
+            }
+            is_wcc_member = (
+                t_low in explicit_wcc_tasks
+                or (t_low in ["pending with indus", "approval pending", "rejected"] and (has_wcc_started or (has_routed_wcc_lines and not has_amend_only)))
+            )
+            if not is_wcc_member:
                 continue
-
-
-
-
-
-
 
             if t_low in ["pending with indus", "approval pending"]:
-
-
-
-                if (p.po_material_difference is not None and float(p.po_material_difference) > 0) or (p.po_amendment_ref_id and not (p.wcc_no or p.wcc_submission_date)):
-
-
-
+                if has_amend_only:
                     continue
-
-
-
                 task_display = "Approval Pending"
-
-
-
                 status_display = "Under Review"
-
-
-
             elif t_low == "rejected":
-
-
-
                 task_display = "Rejected"
-
-
-
                 status_display = "Rejected"
-
-
-
             elif t_low in ["amend approved", "amendment approved"]:
-
-
-
-                # Completed PO Amend task moves into active WCC as 'WCC to be submit'
-
-
-
                 task_display = "WCC to be submit"
-
-
-
                 status_display = "WCC Requested"
-
-
-
             elif "approved" in t_low or "completed" in t_low:
-
-
-
                 task_display = task_raw
-
-
-
                 status_display = "Approved"
-
-
-
             else:
-
-
-
                 task_display = "WCC to be submit"
-
-
-
                 status_display = p.po_status or "WCC Requested"
 
 

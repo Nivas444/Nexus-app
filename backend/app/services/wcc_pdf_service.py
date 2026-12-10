@@ -2328,6 +2328,7 @@ class WccPdfService:
             "jms approval pending", "jms approved", "po to be amend", "po amend to be submit",
             "wcc to be raise", "wcc to be submit", "to be submit", "invoice to be raise",
             "wcc to be raise / po to be amend", "wcc to be submit / po amend to be submit",
+            "wcc to be submit / to be submit",
             "approval pending"
         ]
         if current_task_val and current_task_val.lower() in other_jms_tasks and current_task_val.lower() != "jms to be process":
@@ -4778,7 +4779,7 @@ class WccPdfService:
             # Priority 1: Negative PO Difference (PO Qty - JMS Qty < 0) routes to PO Amend
             if p_diff < Decimal("0"):
                 has_po_amend = True
-                l.po_amendment_type = "PO Amend to be submit"
+                l.po_amendment_type = "To Be Submit"
                 l.po_amendment_qty = abs(p_diff)
             # Priority 2: Non-zero JMS Qty (and not negative PO Diff) routes to WCC
             elif j_qty != Decimal("0"):
@@ -4792,14 +4793,14 @@ class WccPdfService:
 
         if has_po_amend and has_wcc:
             destination = "mixed"
-            proj.current_task = "WCC to be submit / PO Amend to be submit"
-            proj.project_status = "WCC to be submit / PO Amend to be submit"
-            proj.po_status = "PO Amend to be submit"
+            proj.current_task = "WCC to be submit / To Be Submit"
+            proj.project_status = "WCC to be submit / To Be Submit"
+            proj.po_status = "To Be Submit"
         elif has_po_amend:
             destination = "po_amend"
-            proj.current_task = "PO Amend to be submit"
-            proj.project_status = "PO Amend to be submit"
-            proj.po_status = "PO Amend to be submit"
+            proj.current_task = "To Be Submit"
+            proj.project_status = "To Be Submit"
+            proj.po_status = "To Be Submit"
         elif has_wcc:
             destination = "wcc"
             proj.current_task = "WCC to be submit"

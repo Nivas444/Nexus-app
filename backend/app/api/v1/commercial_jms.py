@@ -132,7 +132,7 @@ def pm_approve_jms(
     project_db: Session = Depends(get_project_db),
     _auth: AuthenticatedUser = Depends(get_current_user)
 ):
-    from app.models.commercial_project import TelecomProject
+    from app.models.commercial_project import TelecomProject, TelecomIndusPo
     from app.core.cache import operational_data_cache
 
     po_no = str(payload.poNo or "").strip()
@@ -154,6 +154,14 @@ def pm_approve_jms(
 
     proj.current_task = "JMS To Be Process"
     proj.project_status = "JMS To Be Process"
+
+    # Reset line items' jms_status to 'Not Approved' so Commercial Login opens them un-highlighted for processing
+    li_q = project_db.query(TelecomIndusPo).filter(TelecomIndusPo.po_no == (proj.po_no or po_no))
+    if proj.site_id or site_id:
+        li_q = li_q.filter(TelecomIndusPo.site_id == (proj.site_id or site_id))
+    for li in li_q.all():
+        li.jms_status = "Not Approved"
+
     project_db.commit()
     project_db.refresh(proj)
     operational_data_cache.delete("commercial:projects:list")
@@ -334,6 +342,22 @@ def update_po_amend_line_item_qty(
         new_qty=payload.qty,
         po_no=payload.poNo,
         site_id=payload.siteId
+    )
+
+
+@router.delete("/po-amend/line-items/{line_item_id}", summary="Delete PO Amendment line item from DB")
+def delete_po_amend_line_item(
+    line_item_id: str,
+    po_no: Optional[str] = Query(None),
+    site_id: Optional[str] = Query(None),
+    project_db: Session = Depends(get_project_db),
+    _auth: AuthenticatedUser = Depends(get_current_user)
+):
+    service = JmsService(project_db)
+    return service.delete_po_amend_line_item(
+        line_item_id=line_item_id,
+        po_no=po_no,
+        site_id=site_id
     )
 
 

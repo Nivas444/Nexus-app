@@ -5531,38 +5531,43 @@
 
         <!-- Project Manager: Material Details Modal Tab (Opened when clicking Site Name in Material Worklist) -->
         <div class="side-form-card project-info-modal-card" id="pmMaterialsDetailModal"
-          style="display: none; width: 1080px !important; max-width: 96vw;">
+          style="display: none; width: 1260px !important; max-width: 97vw;">
           <!-- Header Ribbon: Slanted Green Title Badge (Project Info, PO No, Site Info) & Close Button -->
-          <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; min-height: 54px; margin-bottom: 12px;">
-            <div style="display: flex; align-items: center; gap: 10px; height: 100%; max-width: 93%; overflow: visible;">
+          <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; min-height: 54px; margin-bottom: 12px; gap: 12px;">
+            <div style="display: flex; align-items: center; gap: 10px; height: 100%; max-width: calc(100% - 110px); min-width: 0; overflow: hidden;">
               <div class="side-form-title-badge" id="lblPmMatHeaderSlantedBadge"
-                style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 0.9rem; padding: 0 58px 0 22px; clip-path: polygon(0 0, 100% 0, calc(100% - 34px) 100%, 0 100%); height: 54px; min-width: 820px; display: flex; flex-wrap: nowrap; align-items: center; gap: 22px; margin: 0; white-space: nowrap; flex-shrink: 0;">
+                style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 0.88rem; padding: 0 54px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 34px) 100%, 0 100%); height: 54px; max-width: 100%; display: flex; flex-wrap: nowrap; align-items: center; gap: 18px; margin: 0; white-space: nowrap; overflow: hidden;">
                 <!-- 1. Project ID / Project Type / Sub-Project Type + Copy Button -->
-                <div style="display: inline-flex; align-items: center; gap: 4px;">
+                <div style="display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;">
                   <span id="lblPmMatHeaderProjectInfo" style="font-weight: 700; color: #ffffff;">Project ID / Project Type / Sub-Project Type</span>
                   <button type="button" class="btn-pm-copy" id="btnPmMatCopyProjectInfo" onclick="copyPmMatHeaderValue('projectInfo', 'Project Info')" title="Copy Project Info" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center; opacity: 0.95;">
                     <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 14px; height: 14px; display: block;">
                   </button>
                 </div>
                 <!-- 2. PO No (0-Opex) + Copy Button -->
-                <div style="display: inline-flex; align-items: center; gap: 4px;">
+                <div style="display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;">
                   <span id="lblPmMatHeaderPoInfo" onclick="openPoCapexModal(this.textContent)" style="cursor: pointer; text-decoration: none !important; font-weight: 700; color: #ffffff;" title="Open Capex PO Details">PO No (0-Opex)</span>
                   <button type="button" class="btn-pm-copy" id="btnPmMatCopyPoInfo" onclick="copyPmMatHeaderValue('poNo', 'PO No')" title="Copy PO No" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center; opacity: 0.95;">
                     <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 14px; height: 14px; display: block;">
                   </button>
                 </div>
                 <!-- 3. Site ID / Site Name + Copy Button -->
-                <div style="display: inline-flex; align-items: center; gap: 4px;">
-                  <span id="lblPmMatHeaderSiteInfo" onclick="openSiteInfoModal(this.textContent)" style="cursor: pointer; text-decoration: none !important; font-weight: 700; color: #ffffff;" title="Open Site Details">Site ID / Site Name</span>
-                  <button type="button" class="btn-pm-copy" id="btnPmMatCopySiteInfo" onclick="copyPmMatHeaderValue('siteInfo', 'Site Info')" title="Copy Site Info" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center; opacity: 0.95;">
+                <div style="display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden;">
+                  <span id="lblPmMatHeaderSiteInfo" onclick="openSiteInfoModal(this.textContent)" style="cursor: pointer; text-decoration: none !important; font-weight: 700; color: #ffffff; overflow: hidden; text-overflow: ellipsis;" title="Open Site Details">Site ID / Site Name</span>
+                  <button type="button" class="btn-pm-copy" id="btnPmMatCopySiteInfo" onclick="copyPmMatHeaderValue('siteInfo', 'Site Info')" title="Copy Site Info" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center; opacity: 0.95; flex-shrink: 0;">
                     <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 14px; height: 14px; display: block;">
                   </button>
                 </div>
               </div>
             </div>
 
-            <!-- Top Right Icons: Close Button -->
-            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 14px; padding-right: 16px; flex-shrink: 0;">
+            <!-- Top Right Icons: Approve Tick + Close Button -->
+            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 14px; padding-right: 16px; flex-shrink: 0; z-index: 2;">
+              <button type="button" class="side-top-icon-btn" id="btnPmMatDetailTick" onclick="confirmPmMaterialDetailSelection()"
+                title="Highlight / Approve Selected Rows" aria-label="Approve"
+                style="display: none; background: transparent; border: none; padding: 0; cursor: pointer; align-items: center; justify-content: center;">
+                <img src="icons/Approve.svg" alt="Approve" width="28" height="28" style="display: block;">
+              </button>
               <button type="button" class="side-form-close-btn" id="btnClosePmMaterialsDetailModal" onclick="closePmMaterialsDetailModal()"
                 aria-label="Close" style="color: #ef4444; font-size: 34px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0; display: flex; align-items: center; justify-content: center;">&times;</button>
             </div>
@@ -5570,25 +5575,29 @@
 
           <div style="height: 10px;"></div>
 
-          <!-- Table Container with Extended Item Name Column (no horizontal scroll) -->
-          <div class="contact-table-wrap" style="padding: 0 24px 24px; overflow-x: hidden;">
-            <table class="projects-custom-table" id="tblPmMaterialDetails" style="width: 100%; border-collapse: collapse;">
+          <!-- Outer Table: Material Description (clickable to open respective Item Name tab), UoM, Qty, Rate, Amount -->
+          <div class="contact-table-wrap" style="padding: 0 24px 24px; overflow-x: auto;">
+            <table class="projects-custom-table" id="tblPmMaterialDetails" style="width: 100%; border-collapse: collapse; table-layout: fixed;">
               <thead>
                 <tr style="background-color: #8c9399;">
-                  <!-- Item Name: Full Width Centered Header, Filterable -->
-                  <th style="width: 100%; min-width: 50ch; text-align: center !important; vertical-align: middle; padding: 10px 12px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">
+                  <th style="text-align: center !important; vertical-align: middle; width: 7%; padding: 10px 6px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Select</th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 45%; padding: 10px 10px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">
                     <div style="display: flex; align-items: center; justify-content: center; gap: 4px;">
-                      <span>Item Name</span>
-                      <button type="button" class="filter-funnel-btn" id="btnFilterPmMatName" onclick="openPmMaterialDetailFilter('materialName', event)" title="Filter Item Name">&#9660;</button>
+                      <span>Item Description</span>
+                      <button type="button" class="filter-funnel-btn" id="btnFilterPmMatName" onclick="openPmMaterialDetailFilter('materialsDescription', event)" title="Filter Item Description">&#9660;</button>
                     </div>
                   </th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 10%; padding: 10px 6px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">UoM</th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 12%; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Qty</th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 13%; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Rate</th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 13%; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Amount</th>
                 </tr>
               </thead>
               <tbody id="tblPmMaterialDetailsBody">
                 <!-- Dynamically populated rows -->
               </tbody>
             </table>
-            <!-- Submit icon appears centered below the last row ONLY when ALL Item Name rows are highlighted -->
+            <!-- Submit icon appears centered below the last row ONLY when ALL rows are highlighted -->
             <div id="pmMatDetailSubmitContainer" style="display: none; justify-content: center; align-items: center; margin-top: 16px; margin-bottom: 2px;">
               <button type="button" class="toolbar-icon-btn" id="btnPmMatDetailSubmitToWh" onclick="submitPmSiteMaterialsToWarehouse()"
                 title="Submit to Warehouse (MIN)" aria-label="Submit" style="background: transparent; border: none; padding: 4px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;">
@@ -5598,34 +5607,24 @@
           </div>
         </div>
 
-        <!-- PM Material Item Name Details Modal (opened when clicking an Item Name in PM Materials subtab) -->
+        <!-- Inner Modal: Shows ONLY respective Item Name(s) for the clicked Item Description -->
         <div class="side-form-card project-info-modal-card" id="pmMaterialItemDetailModal"
-          style="display: none; width: 920px !important; max-width: 96vw;">
+          style="display: none; width: 760px !important; max-width: 96vw;">
           <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
             <div class="side-form-title-badge" id="lblPmMatItemDetailTitle"
-              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.0rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap; max-width: 78%; overflow: hidden; text-overflow: ellipsis;">
-              Item Details
+              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.0rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap; max-width: 82%; overflow: hidden; text-overflow: ellipsis;">
+              Item Name
             </div>
             <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 14px; padding-right: 12px; flex-shrink: 0;">
-              <button type="button" class="side-top-icon-btn" id="btnPmMatItemDetailTick" onclick="confirmPmMaterialItemSelection()"
-                title="Highlight / Approve Selected Rows" aria-label="Approve"
-                style="display: none; background: transparent; border: none; padding: 0; cursor: pointer; align-items: center; justify-content: center;">
-                <img src="icons/Approve.svg" alt="Approve" width="28" height="28" style="display: block;">
-              </button>
               <button type="button" class="side-form-close-btn" id="btnClosePmMatItemDetailModal" onclick="closePmMaterialItemDetailModal()"
                 aria-label="Close" style="color: #ef4444; font-size: 34px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0; display: flex; align-items: center; justify-content: center;">&times;</button>
             </div>
           </div>
           <div class="contact-table-wrap" style="padding: 0 22px 22px; overflow-x: hidden;">
-            <table class="projects-custom-table" id="tblPmMatItemDetails" style="width: 100%; border-collapse: collapse; table-layout: fixed;">
+            <table class="projects-custom-table" id="tblPmMatItemDetails" style="width: 100%; border-collapse: collapse;">
               <thead>
                 <tr style="background-color: #8c9399;">
-                  <th style="text-align: center !important; vertical-align: middle; width: 8%; padding: 10px 6px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Select</th>
-                  <th style="text-align: center !important; vertical-align: middle; width: 42%; padding: 10px 10px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Material Description</th>
-                  <th style="text-align: center !important; vertical-align: middle; width: 10%; padding: 10px 6px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">UoM</th>
-                  <th style="text-align: center !important; vertical-align: middle; width: 12%; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Qty</th>
-                  <th style="text-align: center !important; vertical-align: middle; width: 14%; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Rate</th>
-                  <th style="text-align: center !important; vertical-align: middle; width: 14%; padding: 10px 8px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Amount</th>
+                  <th style="text-align: center !important; vertical-align: middle; width: 100%; padding: 10px 12px; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; font-family: 'Outfit', sans-serif; white-space: nowrap;">Item Name</th>
                 </tr>
               </thead>
               <tbody id="tblPmMatItemDetailsBody"></tbody>
@@ -17922,7 +17921,7 @@
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
   <script src="assets/js/components/excel-filters.js?v=20261205_03"></script>
-  <script src="assets/js/home.js?v=20261210_01"></script>
+  <script src="assets/js/home.js?v=20261210_02"></script>
 </body>
 
 </html>

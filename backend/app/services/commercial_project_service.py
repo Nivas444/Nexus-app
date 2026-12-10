@@ -1237,6 +1237,20 @@ class CommercialProjectService:
 
                         proj.project_status = "YTS"
 
+                    elif stat_clean.upper() == "COMPLETED":
+
+                        proj.project_status = "Completed"
+                        # If project status is Completed and total jms_qty == 0, move to PM JMS with 'JMS To Be Validate'
+                        po_lines_q = self.db.query(TelecomIndusPo)
+                        if proj.po_no:
+                            po_lines_q = po_lines_q.filter(func.lower(TelecomIndusPo.po_no) == proj.po_no.strip().lower())
+                        if proj.site_id:
+                            po_lines_q = po_lines_q.filter(func.lower(TelecomIndusPo.site_id) == proj.site_id.strip().lower())
+                        po_lines = po_lines_q.all()
+                        total_jms_qty = sum(float(l.jms_qty or 0) for l in po_lines)
+                        if abs(total_jms_qty) < 1e-9:
+                            proj.current_task = "JMS To Be Validate"
+
                     else:
 
                         proj.project_status = stat_clean
@@ -2263,6 +2277,7 @@ class CommercialProjectService:
                     TRIM(site_id) AS site_id,
                     MAX(customer_name) AS customer_name,
                     COALESCE(SUM(COALESCE(po_total_amount, po_amount, 0)), 0) AS total_amount,
+                    COALESCE(SUM(COALESCE(jms_qty, 0)), 0) AS total_jms_qty,
                     COUNT(*) AS line_count,
                     MIN(created_at) AS first_created_at
                 FROM telecom_indus_po
@@ -2286,6 +2301,7 @@ class CommercialProjectService:
                 tp.po_date,
                 tp.completion_date,
                 tp.current_task,
+                tp.project_status,
                 tp.support_required,
                 tp.pending_with,
                 tp.remarks,
@@ -2293,7 +2309,8 @@ class CommercialProjectService:
                 tp.po_reference_number,
                 tp.wcc_no,
                 tp.wcc_submission_date,
-                tp.receipt_no
+                tp.receipt_no,
+                COALESCE(ps.total_jms_qty, 0) AS total_jms_qty
             FROM po_summary ps
             LEFT JOIN telecom_project tp
                 ON LOWER(TRIM(tp.po_no)) = LOWER(ps.po_no)
@@ -2307,12 +2324,14 @@ class CommercialProjectService:
             (
                 first_po_id, po_no, site_id, customer_name, total_amount, line_count, first_created_at,
                 project_id, project_code, site_name, project_type, sub_project_type, po_type,
-                po_date, completion_date, current_task, support_required, pending_with, remarks,
-                po_amendment_ref_id, po_reference_number, wcc_no, wcc_submission_date, receipt_no
+                po_date, completion_date, current_task, project_status, support_required, pending_with, remarks,
+                po_amendment_ref_id, po_reference_number, wcc_no, wcc_submission_date, receipt_no,
+                total_jms_qty
             ) = r
 
             raw_task = str(current_task or "").strip()
             t_low = raw_task.lower()
+            p_stat_low = str(project_status or "").strip().lower()
             if (
                 t_low == "to be submit"
                 or any(skip in t_low for skip in ("wcc", "po amend", "amendment", "receivable", "invoice"))
@@ -2326,8 +2345,10 @@ class CommercialProjectService:
                 norm_task = "Rejected"
             elif "pending" in t_low or "approval" in t_low:
                 norm_task = "Approval Pending"
+            elif t_low == "jms to be validate" or (p_stat_low == "completed" and abs(float(total_jms_qty or 0)) < 1e-9):
+                norm_task = "JMS To Be Validate"
             else:
-                norm_task = "JMS to be validate"
+                norm_task = "JMS To Be Validate"
 
             if po_date:
                 date_str = po_date.strftime("%d/%m/%Y")

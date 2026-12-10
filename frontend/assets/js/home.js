@@ -322,9 +322,11 @@ async function loadCommercialProjectsFromApi() {
             return rawT !== 'jms to be process';
           })
           .map((item, idx) => {
-            const rawT = (item.task || '').toLowerCase();
+            const rawT = (item.task || '').trim().toLowerCase();
             let normTask = pmTasks[idx % pmTasks.length];
-            if (item._userModified && (item.task === 'Approval Pending' || item.task === 'Rejected')) {
+            if (rawT === 'jms to be validate') {
+              normTask = 'JMS To Be Validate';
+            } else if (item._userModified && (item.task === 'Approval Pending' || item.task === 'Rejected' || item.task === 'JMS To Be Validate')) {
               normTask = item.task;
             } else if (rawT.includes('reject')) {
               normTask = 'Rejected';
@@ -1106,7 +1108,11 @@ window.loadProjectDprDataFromApi = async function() {
     const res = await fetch(`/api/v1/commercial/dpr?${params.toString()}`);
     if (res.ok) {
       const json = await res.json();
-      projectDprData = Array.isArray(json.data) ? json.data : [];
+      const rawList = Array.isArray(json.data) ? json.data : [];
+      projectDprData = rawList.filter(r => {
+        const act = String(r.activity || r.taskname || '').trim().toLowerCase();
+        return act === 'project to be complete';
+      });
     } else {
       projectDprData = [];
     }
@@ -18057,6 +18063,8 @@ window.closePmMaterialsDetailModal = function() {
 
 window.renderPmMaterialDetailTable = function() {
   const tbody = document.getElementById('tblPmMaterialDetailsBody');
+  const tickBtn = document.getElementById('btnPmMatDetailTick');
+  const submitWrap = document.getElementById('pmMatDetailSubmitContainer');
   if (!tbody) return;
 
   const allItems = window.currentPmMaterialItems || [];
@@ -18075,67 +18083,77 @@ window.renderPmMaterialDetailTable = function() {
   // Update filter button appearance
   const btnName = document.getElementById('btnFilterPmMatName');
   if (btnName) {
-    if (window.activePmMaterialDetailFilters && window.activePmMaterialDetailFilters['materialName']) {
+    if (window.activePmMaterialDetailFilters && (window.activePmMaterialDetailFilters['materialsDescription'] || window.activePmMaterialDetailFilters['materialName'])) {
       btnName.classList.add('has-active-filter');
     } else {
       btnName.classList.remove('has-active-filter');
     }
   }
 
-  // Group into unique Item Names
-  const uniqueItemNames = [];
-  const seenNames = new Set();
-  filtered.forEach(item => {
-    const name = String(item.materialName || '').trim();
-    const key = name.toLowerCase();
-    if (name && !seenNames.has(key)) {
-      seenNames.add(key);
-      uniqueItemNames.push(name);
-    }
-  });
+  const hasSelected = allItems.some(it => !!it.selected && !it.highlighted);
+  if (tickBtn) {
+    tickBtn.style.display = hasSelected ? 'inline-flex' : 'none';
+  }
 
-  const submitWrap = document.getElementById('pmMatDetailSubmitContainer');
-
-  if (uniqueItemNames.length === 0) {
-    tbody.innerHTML = `<tr><td style="text-align: center; padding: 32px; color: #64748b; font-size: 0.95rem;">No material items available.</td></tr>`;
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 32px; color: #64748b; font-size: 0.95rem;">No material items available.</td></tr>`;
     if (submitWrap) submitWrap.style.display = 'none';
     return;
   }
 
   const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  let allItemNamesHighlighted = uniqueItemNames.length > 0;
-  tbody.innerHTML = uniqueItemNames.map(itemName => {
-    const groupItems = allItems.filter(it => String(it.materialName || '').trim().toLowerCase() === itemName.toLowerCase());
-    const allApproved = groupItems.length > 0 && groupItems.every(it => !!it.highlighted);
-    if (!allApproved) allItemNamesHighlighted = false;
-    const rowBgStyle = allApproved ? 'background-color: #dcfce7 !important;' : '';
+  const fmtMoney = (n) => {
+    const num = parseFloat(String(n ?? '0').replace(/,/g, '').trim());
+    if (isNaN(num)) return '0.00';
+    return num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+
+  tbody.innerHTML = filtered.map(item => {
+    const rawQty = parseFloat(String(item.qty ?? '0').replace(/,/g, '').trim());
+    const qtyNum = !isNaN(rawQty) ? rawQty : 0;
+    const formattedQty = !isNaN(rawQty) ? rawQty.toFixed(2) : (item.qty || '0.00');
+    const rateNum = parseFloat(String(item.rate ?? '0').replace(/,/g, '').trim()) || 0;
+    const amtNum = qtyNum * rateNum;
+    const isSelected = !!item.selected;
+    const isHighlighted = !!item.highlighted;
+    const desc = String(item.materialsDescription || item.materialName || '').trim();
+    const rowBg = isHighlighted
+      ? 'background-color: #dcfce7 !important;'
+      : (isSelected ? 'background-color: rgba(0, 203, 160, 0.08) !important;' : 'background-color: #ffffff;');
     return `
-      <tr data-item-name="${esc(itemName)}" onclick="openPmMaterialItemDetailModal(this.dataset.itemName); return false;" style="border-bottom: 1px solid #e2e8f0; cursor: pointer; ${rowBgStyle}">
-        <td style="text-align: left !important; vertical-align: middle; padding: 10px 14px; font-weight: 600; color: #0454e4;" title="${esc(itemName)}">
-          <a href="#" class="clickable-project-link" data-item-name="${esc(itemName)}" onclick="event.stopPropagation(); openPmMaterialItemDetailModal(this.dataset.itemName); return false;" style="color: #0454e4; font-weight: 600; text-decoration: none; cursor: pointer;">${esc(itemName)}</a>
+      <tr class="${isSelected ? 'row-selected' : ''} ${isHighlighted ? 'row-highlighted' : ''}" style="border-bottom: 1px solid #e2e8f0; ${rowBg}">
+        <td class="td-select" style="width: 7%; text-align: center !important; vertical-align: middle; padding: 10px 6px;">
+          ${isHighlighted ? '' : `<div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="togglePmMaterialItemRowSelect('${String(item.id).replace(/'/g, "\\'")}')" aria-label="Select row" style="margin: 0 auto; cursor: pointer;"></div>`}
         </td>
+        <td style="width: 45%; text-align: left !important; vertical-align: middle; padding: 10px 10px; font-weight: 500; color: #0454e4; white-space: normal; word-break: break-word;" title="${esc(desc)}">
+          <a href="#" class="clickable-project-link" data-item-desc="${esc(desc)}" onclick="event.stopPropagation(); openPmMaterialItemDetailModal(this.dataset.itemDesc); return false;" style="color: #0454e4; font-weight: 600; text-decoration: none; cursor: pointer;">${esc(desc)}</a>
+        </td>
+        <td style="width: 10%; text-align: center !important; vertical-align: middle; padding: 10px 6px; color: #334155;">${esc(item.uom || '')}</td>
+        <td style="width: 12%; text-align: right !important; vertical-align: middle; padding: 10px 8px; font-weight: 600; color: #0f172a;">${formattedQty}</td>
+        <td style="width: 13%; text-align: right !important; vertical-align: middle; padding: 10px 8px; color: #1e293b;">${fmtMoney(rateNum)}</td>
+        <td style="width: 13%; text-align: right !important; vertical-align: middle; padding: 10px 8px; font-weight: 600; color: #0f172a;">${fmtMoney(amtNum)}</td>
       </tr>
     `;
   }).join('');
 
   if (submitWrap) {
     const allSiteItemsHighlighted = allItems.length > 0 && allItems.every(it => !!it.highlighted);
-    submitWrap.style.display = (allItemNamesHighlighted && allSiteItemsHighlighted) ? 'flex' : 'none';
+    submitWrap.style.display = allSiteItemsHighlighted ? 'flex' : 'none';
   }
 };
 
-window.openPmMaterialItemDetailModal = function(itemName) {
+window.openPmMaterialItemDetailModal = function(itemDescription) {
   const overlay = document.getElementById('sideFormOverlay');
   const parentModal = document.getElementById('pmMaterialsDetailModal');
   const modal = document.getElementById('pmMaterialItemDetailModal');
   const titleEl = document.getElementById('lblPmMatItemDetailTitle');
   if (!overlay || !modal) return;
 
-  window.activePmMaterialItemName = String(itemName || '').trim();
-  if (titleEl) titleEl.textContent = window.activePmMaterialItemName || 'Item Details';
+  window.activePmMaterialItemName = String(itemDescription || '').trim();
+  if (titleEl) titleEl.textContent = window.activePmMaterialItemName || 'Item Name';
 
   if (parentModal) parentModal.style.display = 'none';
-  modal.style.display = 'flex';
+  modal.style.display = 'block';
   overlay.style.display = 'flex';
 
   renderPmMaterialItemDetailTable();
@@ -18154,61 +18172,36 @@ window.closePmMaterialItemDetailModal = function() {
 
 window.renderPmMaterialItemDetailTable = function() {
   const tbody = document.getElementById('tblPmMatItemDetailsBody');
-  const tickBtn = document.getElementById('btnPmMatItemDetailTick');
-  const submitWrap = document.getElementById('pmMatItemSubmitContainer');
   if (!tbody) return;
 
-  const targetName = String(window.activePmMaterialItemName || '').trim().toLowerCase();
-  const itemRows = (window.currentPmMaterialItems || []).filter(
-    it => String(it.materialName || '').trim().toLowerCase() === targetName
+  const targetDesc = String(window.activePmMaterialItemName || '').trim().toLowerCase();
+  const matchedRows = (window.currentPmMaterialItems || []).filter(
+    it => String(it.materialsDescription || it.materialName || '').trim().toLowerCase() === targetDesc
   );
 
-  const hasSelected = itemRows.some(it => !!it.selected && !it.highlighted);
-  if (tickBtn) {
-    tickBtn.style.display = hasSelected ? 'inline-flex' : 'none';
-  }
+  // Deduplicate respective Item Name(s) for this Item Description
+  const uniqueNames = [];
+  const seen = new Set();
+  matchedRows.forEach(it => {
+    const name = String(it.materialName || '').trim();
+    const k = name.toLowerCase();
+    if (name && !seen.has(k)) {
+      seen.add(k);
+      uniqueNames.push(name);
+    }
+  });
 
-  // Submit icon must NOT appear inside the inner Item Name modal (it appears in the parent Item Name list once all rows are highlighted)
-  if (submitWrap) {
-    submitWrap.style.display = 'none';
-  }
-
-  if (itemRows.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 28px; color: #64748b;">No details available for this item.</td></tr>`;
+  if (uniqueNames.length === 0) {
+    tbody.innerHTML = `<tr><td style="text-align: center; padding: 28px; color: #64748b;">No respective item name available.</td></tr>`;
     return;
   }
 
   const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const fmtMoney = (n) => {
-    const num = parseFloat(String(n ?? '0').replace(/,/g, '').trim());
-    if (isNaN(num)) return '0.00';
-    return num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  };
-  tbody.innerHTML = itemRows.map(item => {
-    const rawQty = parseFloat(String(item.qty ?? '0').replace(/,/g, '').trim());
-    const qtyNum = !isNaN(rawQty) ? rawQty : 0;
-    const formattedQty = !isNaN(rawQty) ? rawQty.toFixed(2) : (item.qty || '0.00');
-    const rateNum = parseFloat(String(item.rate ?? '0').replace(/,/g, '').trim()) || 0;
-    const amtNum = qtyNum * rateNum;
-    const isSelected = !!item.selected;
-    const isHighlighted = !!item.highlighted;
-    const desc = item.materialsDescription || item.materialName || '';
-    const rowBg = isHighlighted
-      ? 'background-color: #dcfce7 !important;'
-      : (isSelected ? 'background-color: rgba(0, 203, 160, 0.08) !important;' : 'background-color: #ffffff;');
-    return `
-      <tr class="${isSelected ? 'row-selected' : ''} ${isHighlighted ? 'row-highlighted' : ''}" style="border-bottom: 1px solid #e2e8f0; ${rowBg}">
-        <td class="td-select" style="width: 8%; text-align: center !important; vertical-align: middle; padding: 10px 6px;">
-          ${isHighlighted ? '' : `<div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="togglePmMaterialItemRowSelect('${String(item.id).replace(/'/g, "\\'")}')" aria-label="Select row" style="margin: 0 auto; cursor: pointer;"></div>`}
-        </td>
-        <td style="width: 42%; text-align: left !important; vertical-align: middle; padding: 10px 10px; font-weight: 500; color: #1e293b; white-space: normal; word-break: break-word;" title="${esc(desc)}">${esc(desc)}</td>
-        <td style="width: 10%; text-align: center !important; vertical-align: middle; padding: 10px 6px; color: #334155;">${esc(item.uom || '')}</td>
-        <td style="width: 12%; text-align: right !important; vertical-align: middle; padding: 10px 8px; font-weight: 600; color: #0f172a;">${formattedQty}</td>
-        <td style="width: 14%; text-align: right !important; vertical-align: middle; padding: 10px 8px; color: #1e293b;">${fmtMoney(rateNum)}</td>
-        <td style="width: 14%; text-align: right !important; vertical-align: middle; padding: 10px 8px; font-weight: 600; color: #0f172a;">${fmtMoney(amtNum)}</td>
-      </tr>
-    `;
-  }).join('');
+  tbody.innerHTML = uniqueNames.map(name => `
+    <tr style="border-bottom: 1px solid #e2e8f0; background-color: #ffffff;">
+      <td style="text-align: left !important; vertical-align: middle; padding: 10px 14px; font-weight: 600; color: #1e293b;" title="${esc(name)}">${esc(name)}</td>
+    </tr>
+  `).join('');
 };
 
 window.togglePmMaterialItemRowSelect = function(itemId) {
@@ -18216,13 +18209,12 @@ window.togglePmMaterialItemRowSelect = function(itemId) {
   if (item && !item.highlighted) {
     item.selected = !item.selected;
   }
-  renderPmMaterialItemDetailTable();
+  renderPmMaterialDetailTable();
 };
 
-window.confirmPmMaterialItemSelection = function() {
-  const targetName = String(window.activePmMaterialItemName || '').trim().toLowerCase();
+window.confirmPmMaterialDetailSelection = function() {
   const selectedRows = (window.currentPmMaterialItems || []).filter(
-    it => String(it.materialName || '').trim().toLowerCase() === targetName && it.selected && !it.highlighted
+    it => !!it.selected && !it.highlighted
   );
   if (selectedRows.length === 0) return;
 
@@ -18231,12 +18223,13 @@ window.confirmPmMaterialItemSelection = function() {
     it.selected = false;
   });
 
-  // Automatically return to parent Item Name tab once row(s) are highlighted
-  closePmMaterialItemDetailModal();
+  renderPmMaterialDetailTable();
   if (typeof showToast === 'function') {
     showToast(`${selectedRows.length} row${selectedRows.length > 1 ? 's' : ''} highlighted`);
   }
 };
+
+window.confirmPmMaterialItemSelection = window.confirmPmMaterialDetailSelection;
 
 window.submitPmSiteMaterialsToWarehouse = async function() {
   const modalRow = window.activePmMaterialModalRow;
@@ -24516,6 +24509,9 @@ function renderProjectsTableHead() {
   }
 
   if (currentProjectsView === 'project_dpr') {
+    const dprIds = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
+    const dprProjType = String(dprIds.projectType || (window.activePmProjectRow && window.activePmProjectRow.projectType) || (filteredDataset && filteredDataset[0] && filteredDataset[0].projectType) || '').trim().toLowerCase();
+    const showDprImapCol = (dprProjType === 'new build');
     thead.innerHTML = `
       <tr class="master-view-header projects-view-header">
         <th rowspan="2" style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle;">
@@ -24533,9 +24529,11 @@ function renderProjectsTableHead() {
         <th colspan="3" style="text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-bottom: 1px solid #ffffff !important;">
           <span>PTW</span>
         </th>
+        ${showDprImapCol ? `
         <th colspan="2" style="text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-bottom: 1px solid #ffffff !important;">
           <span>I - Map</span>
         </th>
+        ` : ''}
         <th rowspan="2" style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle;">
           <span>Photo</span>
         </th>
@@ -24553,12 +24551,14 @@ function renderProjectsTableHead() {
         <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-top: 1px solid #ffffff !important;">
           <span>Status</span>
         </th>
+        ${showDprImapCol ? `
         <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-top: 1px solid #ffffff !important;">
           <span>Check - In</span>
         </th>
         <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-top: 1px solid #ffffff !important;">
           <span>Check - Out</span>
         </th>
+        ` : ''}
       </tr>
     `;
     rebindFilterButtons();
@@ -42093,43 +42093,20 @@ window.openProjectBoqSubTable = function(boqName) {
   if (thead) {
     thead.innerHTML = `
       <tr class="master-view-header projects-view-header">
-        <th rowspan="2" style="width: 35ch; min-width: 35ch; max-width: 35ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle;">
-          <span>Material Description</span>
+        <th style="width: 42ch; min-width: 35ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; padding: 10px 8px;">
+          <span>Material Name</span>
         </th>
-        <th rowspan="2" style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle;">
-          <span>Uom</span>
+        <th style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; padding: 10px 8px;">
+          <span>UOM</span>
         </th>
-        <th colspan="7" style="text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-bottom: 1px solid #ffffff !important;">
+        <th style="width: 14ch; min-width: 14ch; max-width: 14ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; padding: 10px 8px;">
           <span>Qty</span>
         </th>
-        <th rowspan="2" style="width: 14ch; min-width: 14ch; max-width: 14ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-left: 1px solid #ffffff !important; vertical-align: middle; white-space: nowrap;">
+        <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; white-space: nowrap; padding: 10px 8px;">
           <span>Rate</span>
         </th>
-        <th rowspan="2" style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; white-space: nowrap;">
+        <th style="width: 16ch; min-width: 16ch; max-width: 16ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; white-space: nowrap; padding: 10px 8px;">
           <span>Amount</span>
-        </th>
-      </tr>
-      <tr class="master-view-header projects-view-header">
-        <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
-          <span>MIR</span>
-        </th>
-        <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
-          <span>MIN</span>
-        </th>
-        <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
-          <span>MRR</span>
-        </th>
-        <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
-          <span>MRN</span>
-        </th>
-        <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
-          <span>Net</span>
-        </th>
-        <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff;">
-          <span>JMS</span>
-        </th>
-        <th style="width: 16ch; min-width: 16ch; max-width: 16ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap;">
-          <span>Difference</span>
         </th>
       </tr>
     `;
@@ -42193,25 +42170,20 @@ window.openProjectBoqSubTable = function(boqName) {
   }
 
   if (tbody) {
-    const getMatQtyColor = (val) => {
-      const num = parseFloat(String(val ?? '0').replace(/,/g, '').trim());
-      return (!isNaN(num) && Math.abs(num) < 0.0001) ? '#16a34a' : '#ef4444';
-    };
-    tbody.innerHTML = rows.map(r => `
+    tbody.innerHTML = rows.map(r => {
+      const qtyVal = (r.qty !== undefined && r.qty !== null && String(r.qty).trim() !== '')
+        ? r.qty
+        : (r.net || r.mir || '0.00');
+      return `
       <tr class="projects-data-row" data-row-id="${r.id}" style="border-bottom: 1px solid #f1f5f9;">
-        <td style="width: 35ch; min-width: 35ch; max-width: 35ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">${r.materialDescription || ''}</td>
+        <td style="width: 42ch; min-width: 35ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">${r.materialDescription || r.materialName || ''}</td>
         <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; padding: 10px 14px;">${r.uom || ''}</td>
-        <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: ${getMatQtyColor(r.mir)} !important; font-weight: 600;">${r.mir || '0.00'}</td>
-        <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: ${getMatQtyColor(r.min)} !important; font-weight: 600;">${r.min || '0.00'}</td>
-        <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: ${getMatQtyColor(r.mrr)} !important; font-weight: 600;">${r.mrr || '0.00'}</td>
-        <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: ${getMatQtyColor(r.mrn)} !important; font-weight: 600;">${r.mrn || '0.00'}</td>
-        <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: ${getMatQtyColor(r.net)} !important; font-weight: 600;">${r.net || '0.00'}</td>
-        <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: ${getMatQtyColor(r.jms)} !important; font-weight: 600;">${r.jms || '0.00'}</td>
-        <td style="width: 16ch; min-width: 16ch; max-width: 16ch; text-align: right !important; padding: 10px 14px; white-space: nowrap; color: ${getMatQtyColor(r.difference)} !important; font-weight: 600;">${r.difference || '0.00'}</td>
-        <td style="width: 14ch; min-width: 14ch; max-width: 14ch; text-align: right !important; padding: 10px 14px; border-left: 1px solid #e2e8f0; white-space: nowrap;">${r.rate || '0.00'}</td>
-        <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; padding: 10px 14px; font-weight: 600; white-space: nowrap;">${r.amount || '0.00'}</td>
+        <td style="width: 14ch; min-width: 14ch; max-width: 14ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${qtyVal}</td>
+        <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; padding: 10px 14px; white-space: nowrap;">${r.rate || '0.00'}</td>
+        <td style="width: 16ch; min-width: 16ch; max-width: 16ch; text-align: right !important; padding: 10px 14px; font-weight: 600; white-space: nowrap;">${r.amount || '0.00'}</td>
       </tr>
-    `).join('');
+    `;
+    }).join('');
   }
 
   if (overlay) {
@@ -49444,12 +49416,9 @@ function applyFiltersAndRender() {
               </div>
             </td>
             `}
-            <!-- 2. Site Name: 25ch & left (Plain text on Active Projects; clickable link on YTS/WIP/HOLD/NR) -->
+            <!-- 2. Site Name: 25ch & left (Clickable link on Active Projects, YTS, WIP, HOLD, NR) -->
             <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; padding: 10px 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${(row.siteName || '').replace(/"/g, '&quot;')}">
-              ${isActiveProjectsView
-                ? `${row.siteName || ''}`
-                : `<a href="#" class="site-name-modal-trigger clickable-project-link" onclick="openPmSiteProjectLandingPage('${row.id}'); return false;" style="color: #0454e4; text-decoration: none !important; font-weight: 500; cursor: pointer;">${row.siteName || ''}</a>`
-              }
+              <a href="#" class="site-name-modal-trigger clickable-project-link" onclick="openPmSiteProjectLandingPage('${row.id}'); return false;" style="color: #0454e4; text-decoration: none !important; font-weight: 500; cursor: pointer;">${row.siteName || ''}</a>
             </td>
             <!-- 3. Status: 10ch & center -->
             <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 14px; white-space: nowrap; color: #1e293b; font-weight: 500;">
@@ -49471,16 +49440,16 @@ function applyFiltersAndRender() {
             <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; padding: 10px 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${(row.subProjectType || '').replace(/"/g, '&quot;')}">
               ${row.subProjectType || ''}
             </td>
-            <!-- 8. STN: 24ch & center -->
-            <td style="width: 24ch; min-width: 24ch; max-width: 24ch; text-align: center !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${(row.stn || '').replace(/"/g, '&quot;')}">
+            <!-- 8. STN: 24ch & left -->
+            <td style="width: 24ch; min-width: 24ch; max-width: 24ch; text-align: left !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${(row.stn || '').replace(/"/g, '&quot;')}">
               ${row.stn || ''}
             </td>
-            <!-- 9. SRN: 24ch & center -->
-            <td style="width: 24ch; min-width: 24ch; max-width: 24ch; text-align: center !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${(row.srn || '').replace(/"/g, '&quot;')}">
+            <!-- 9. SRN: 24ch & left -->
+            <td style="width: 24ch; min-width: 24ch; max-width: 24ch; text-align: left !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${(row.srn || '').replace(/"/g, '&quot;')}">
               ${row.srn || ''}
             </td>
-            <!-- 10. Materials: 20ch & center (Status from WH MIN page by Site Name) -->
-            <td style="width: 20ch; min-width: 20ch; max-width: 20ch; text-align: center !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${((typeof window.resolveWhMinStatusForSite === 'function' ? window.resolveWhMinStatusForSite(row) : (row.materials || '')) || '').replace(/"/g, '&quot;')}">
+            <!-- 10. Materials: 20ch & left (Status from WH MIN page by Site Name) -->
+            <td style="width: 20ch; min-width: 20ch; max-width: 20ch; text-align: left !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${((typeof window.resolveWhMinStatusForSite === 'function' ? window.resolveWhMinStatusForSite(row) : (row.materials || '')) || '').replace(/"/g, '&quot;')}">
               ${(typeof window.resolveWhMinStatusForSite === 'function' ? window.resolveWhMinStatusForSite(row) : (row.materials || '')) || ''}
             </td>
             ${isPmColumnsExpanded ? `
@@ -52056,6 +52025,9 @@ function applyFiltersAndRender() {
         </tr>
       `).join('');
     } else if (currentProjectsView === 'project_dpr') {
+      const dprIds = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
+      const dprProjType = String(dprIds.projectType || (window.activePmProjectRow && window.activePmProjectRow.projectType) || (filteredDataset && filteredDataset[0] && filteredDataset[0].projectType) || '').trim().toLowerCase();
+      const showDprImapCol = (dprProjType === 'new build');
       tbody.innerHTML = filteredDataset.map(row => `
         <tr class="projects-data-row" data-row-id="${row.id}">
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.date || ''}</td>
@@ -52066,8 +52038,10 @@ function applyFiltersAndRender() {
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 14px;">${row.ptwType || ''}</td>
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.ptwNumber || row.ptwNo || ''}</td>
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: left !important; padding: 10px 14px;">${row.ptwStatus || ''}</td>
+          ${showDprImapCol ? `
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 14px;">${row.checkIn || ''}</td>
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 14px;">${row.checkOut || ''}</td>
+          ` : ''}
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.photo || row.photoStart || row.startPhoto || ''}</td>
           <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; padding: 10px 14px; border-left: 1px solid #e2e8f0;">${row.updateBy || row.teamLeader || row.supervisor || ''}</td>
         </tr>
@@ -52097,7 +52071,12 @@ function applyFiltersAndRender() {
       `; }).join('');
     } else if (currentProjectsView === 'project_material') {
       tbody.innerHTML = filteredDataset.map(row => {
-        const matTitle = String(row.materialName || row.boqName || row.materials_name || '').trim();
+        const gbpaDesc = (Array.isArray(row.gbpaMaterials) && row.gbpaMaterials.length > 0 && row.gbpaMaterials[0].materialDescription)
+          ? String(row.gbpaMaterials[0].materialDescription).trim()
+          : '';
+        const matKey = String(row.materialName || row.boqName || row.materials_name || '').trim();
+        const matTitle = String(row.materialsDescription || row.materialDescription || gbpaDesc || matKey).trim();
+        const safeMatKeyAttr = (matKey || matTitle).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         const safeMatTitleAttr = matTitle.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         const netNum = parseFloat(String(row.net ?? '0').replace(/,/g, '').trim()) || 0;
         const jmsNum = parseFloat(String(row.jms ?? '0').replace(/,/g, '').trim()) || 0;
@@ -52109,7 +52088,7 @@ function applyFiltersAndRender() {
         return `
         <tr class="projects-data-row" data-row-id="${row.id}">
           <td style="width: 40ch; min-width: 40ch; max-width: 40ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">
-            <a href="#" class="req-link td-link-blue clickable-boq-item-link" data-boq-name="${safeMatTitleAttr}" onclick="openProjectBoqSubTable(this.dataset.boqName); return false;" style="color: #0454e4; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; font-weight: 600;">${safeMatTitleAttr}</a>
+            <a href="#" class="req-link td-link-blue clickable-boq-item-link" data-boq-name="${safeMatKeyAttr}" onclick="openProjectBoqSubTable(this.dataset.boqName); return false;" style="color: #0454e4; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; font-weight: 600;">${safeMatTitleAttr}</a>
           </td>
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.uom || ''}</td>
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${row.mir || '0.00'}</td>
@@ -65660,7 +65639,12 @@ window._activeDprSurveyPhoto = { data: '', name: 'survey_photo.png' };
 
 window.viewDprSurveyPhoto = async function(itemId) {
   try {
-    const res = await fetch(`/api/v1/commercial/dpr/survey/${encodeURIComponent(itemId)}/photo`);
+    const ids = (typeof window.getActiveDprProjectIdentifiers === 'function') ? window.getActiveDprProjectIdentifiers() : {};
+    const qs = new URLSearchParams();
+    if (ids.poNo) qs.set('po_no', ids.poNo);
+    if (ids.siteId) qs.set('site_id', ids.siteId);
+    const url = `/api/v1/commercial/dpr/survey/${encodeURIComponent(itemId)}/photo${qs.toString() ? `?${qs.toString()}` : ''}`;
+    const res = await fetch(url);
     if (!res.ok) {
       showToast('Failed to load survey photo from database.');
       return;
@@ -65677,11 +65661,17 @@ window.viewDprSurveyPhoto = async function(itemId) {
     if (titleEl) titleEl.textContent = json.photoName || 'Survey Photo';
 
     if (json.hasPhoto && json.photoData) {
-      const src = json.photoData.startsWith('data:') ? json.photoData : `data:image/png;base64,${json.photoData}`;
+      const raw = String(json.photoData).trim();
+      let src = raw;
+      if (!raw.startsWith('data:') && !raw.startsWith('http://') && !raw.startsWith('https://') && !raw.startsWith('/')) {
+        const mime = raw.startsWith('/9j/') ? 'image/jpeg' : (raw.startsWith('R0lGOD') ? 'image/gif' : (raw.startsWith('UklGR') ? 'image/webp' : 'image/png'));
+        src = `data:${mime};base64,${raw}`;
+      }
       window._activeDprSurveyPhoto = { data: src, name: json.photoName || `survey_photo_${itemId}.png` };
       if (imgEl) {
         imgEl.src = src;
         imgEl.style.display = 'block';
+        imgEl.style.objectFit = 'contain';
       }
       if (emptyEl) emptyEl.style.display = 'none';
       if (btnDl) btnDl.style.display = 'inline-block';

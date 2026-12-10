@@ -1467,37 +1467,14 @@ def list_dpr_records(
         q = q.filter(DprRecord.site_id == site_id.strip())
     if project_code and project_code.strip():
         q = q.filter(DprRecord.project_code == project_code.strip())
-    rows = q.order_by(DprRecord.activity_tracking_id.asc()).all()
+    all_rows = q.order_by(DprRecord.activity_tracking_id.asc()).all()
 
-    if not rows and not po_no and not site_id and not project_code:
-        from datetime import date
-        seed_dpr = [
-            DprRecord(
-                company_name="Nexus", customer_name="Indus Towers Ltd", project_code="PRJ-2026-001",
-                po_no="PRJ-2026-001", site_id="IN-123456", site_name="Guindy Central Hub",
-                date=date(2026, 8, 10), stage="Foundation", activity="Survey & Excavation",
-                e_ptw_number="E-PTW-2026-001", h_ptw_number="H-PTW-2026-001", m_ptw_number="M-PTW-2026-001",
-                e_ptw_status="Approved", h_ptw_status="Approved", m_ptw_status="Approved"
-            ),
-            DprRecord(
-                company_name="Nexus", customer_name="Indus Towers Ltd", project_code="PRJ-2026-002",
-                po_no="PRJ-2026-002", site_id="IN-123457", site_name="Ambattur Industrial Estate",
-                date=date(2026, 8, 12), stage="Erection", activity="Tower Member Erection",
-                e_ptw_number="E-PTW-2026-002", h_ptw_number="H-PTW-2026-002", m_ptw_number="M-PTW-2026-002",
-                e_ptw_status="Approved", h_ptw_status="Approved", m_ptw_status="Approved"
-            ),
-            DprRecord(
-                company_name="Nexus", customer_name="Indus Towers Ltd", project_code="PRJ-2026-003",
-                po_no="PRJ-2026-003", site_id="IN-123458", site_name="Madurai East Tower",
-                date=date(2026, 8, 15), stage="Electrical", activity="DG & Transformer Commissioning",
-                e_ptw_number="E-PTW-2026-003", h_ptw_number="H-PTW-2026-003", m_ptw_number="M-PTW-2026-003",
-                e_ptw_status="Approved", h_ptw_status="Approved", m_ptw_status="Approved"
-            ),
-        ]
-        for s in seed_dpr:
-            db.add(s)
-        db.commit()
-        rows = q.order_by(DprRecord.activity_tracking_id.asc()).all()
+    # Only include 'Project to be complete' tasks in the DPR page
+    rows = [
+        r for r in all_rows
+        if (str(r.activity or "").strip().lower() == "project to be complete")
+        or (str(r.taskname or "").strip().lower() == "project to be complete")
+    ]
     data = []
     for r in rows:
         data.append({
@@ -1511,10 +1488,10 @@ def list_dpr_records(
             "ptwDate": r.date.strftime("%d/%m/%Y") if r.date else "",
             "requestDate": r.date.strftime("%d/%m/%Y") if r.date else "",
             "stage": r.stage or "Stage 1",
-            "activity": r.activity or "",
+            "activity": r.activity or r.taskname or "",
             "startPhoto": r.start_photo or "View",
             "endPhoto": r.end_photo or "View",
-            "status": r.status or "Pending",
+            "status": r.status or "",
             "ptwStatus": r.ptw_status or ("Approval Pending" if (r.ptw_number or r.h_ptw_number or r.e_ptw_number or r.c_ptw_number or r.m_ptw_number) else ""),
             "ptwType": r.ptw_type or ("H-PTW" if r.h_ptw_number else ("E-PTW" if r.e_ptw_number else ("M-PTW" if r.m_ptw_number else ("C-PTW" if r.c_ptw_number else "")))),
             "ptwNo": r.ptw_number or r.h_ptw_number or r.e_ptw_number or r.c_ptw_number or r.m_ptw_number or "",
@@ -2373,20 +2350,90 @@ def list_dpr_survey(
 @router.get("/dpr/survey/{item_id}/photo", summary="Get Survey Photo from Master DB")
 def get_dpr_survey_photo(
     item_id: int,
-    master_db: Session = Depends(get_db)
+    po_no: Optional[str] = Query(None),
+    site_id: Optional[str] = Query(None),
+    master_db: Session = Depends(get_db),
+    project_db: Session = Depends(get_project_db)
 ):
+    import base64
+    from sqlalchemy import text
     from app.models.indus_project import IndusCustomerProjectTypeSupply
+
+    def _normalize_image_src(raw_val) -> str:
+        if raw_val is None:
+            return ""
+        if isinstance(raw_val, (bytes, bytearray, memoryview)):
+            b64 = base64.b64encode(bytes(raw_val)).decode("ascii")
+            raw_str = b64
+        else:
+            raw_str = str(raw_val).strip()
+        if not raw_str:
+            return ""
+        if raw_str.startswith("data:image/"):
+            return raw_str
+        if raw_str.startswith(("http://", "https://", "/")):
+            return raw_str
+        # Detect common image base64 headers
+        if raw_str.startswith("/9j/"):
+            return f"data:image/jpeg;base64,{raw_str}"
+        if raw_str.startswith("iVBOR"):
+            return f"data:image/png;base64,{raw_str}"
+        if raw_str.startswith("R0lGOD"):
+            return f"data:image/gif;base64,{raw_str}"
+        if raw_str.startswith("UklGR"):
+            return f"data:image/webp;base64,{raw_str}"
+        if len(raw_str) > 64 and not raw_str.lower().endswith((".jpg", ".jpeg", ".png", ".gif", ".webp", ".pdf")):
+            return f"data:image/jpeg;base64,{raw_str}"
+        return ""
+
     rec = master_db.query(IndusCustomerProjectTypeSupply).filter(
         IndusCustomerProjectTypeSupply.sub_project_type_detail_id == item_id
     ).first()
-    if not rec:
+
+    raw_photo = rec.photo_data if rec else None
+    photo_name = (rec.photo_name if rec and rec.photo_name else f"survey_photo_{item_id}.png")
+    photo_src = _normalize_image_src(raw_photo)
+
+    # Fallback 1: check project_db indus_customer_project_type_supply
+    if not photo_src:
+        try:
+            row = project_db.execute(
+                text("SELECT photo_data, photo_name FROM indus_customer_project_type_supply WHERE sub_project_type_detail_id = :id LIMIT 1"),
+                {"id": item_id}
+            ).fetchone()
+            if row and row[0]:
+                photo_src = _normalize_image_src(row[0])
+                if row[1]:
+                    photo_name = row[1]
+        except Exception:
+            pass
+
+    # Fallback 2: check project_db dpr start_photo / end_photo for this PO/Site
+    if not photo_src and (po_no or site_id):
+        try:
+            from app.models.commercial_project import DprRecord
+            dq = project_db.query(DprRecord)
+            if po_no and po_no.strip():
+                dq = dq.filter(DprRecord.po_no == po_no.strip())
+            if site_id and site_id.strip():
+                dq = dq.filter(DprRecord.site_id == site_id.strip())
+            for drec in dq.order_by(DprRecord.activity_tracking_id.desc()).limit(10).all():
+                cand = _normalize_image_src(drec.start_photo) or _normalize_image_src(drec.end_photo)
+                if cand:
+                    photo_src = cand
+                    break
+        except Exception:
+            pass
+
+    if not rec and not photo_src:
         raise HTTPException(status_code=404, detail="Survey item not found")
+
     return {
         "success": True,
-        "id": rec.sub_project_type_detail_id,
-        "hasPhoto": bool(rec.photo_data),
-        "photoData": rec.photo_data or "",
-        "photoName": rec.photo_name or f"survey_photo_{rec.sub_project_type_detail_id}.png"
+        "id": item_id,
+        "hasPhoto": bool(photo_src),
+        "photoData": photo_src,
+        "photoName": photo_name
     }
 
 

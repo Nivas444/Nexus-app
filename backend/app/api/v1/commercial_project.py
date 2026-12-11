@@ -892,9 +892,34 @@ def get_project_infra_items(
     po_no: Optional[str] = Query(None, description="PO Number"),
     site_id: Optional[str] = Query(None, description="Site ID"),
     project_db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
     _auth: AuthenticatedUser = Depends(get_current_user)
 ):
     from app.models.commercial_project import IndusProjectInfra
+    from app.models.indus_gbpa_infra import IndusCustomerGbpaInfra
+
+    # Lookup real infra_description from Master DB indus_customer_gbpa_infra
+    gbpa_desc_by_name: Dict[str, str] = {}
+    gbpa_desc_by_cat: Dict[str, str] = {}
+    try:
+        gbpa_rows = master_db.query(
+            IndusCustomerGbpaInfra.item_name,
+            IndusCustomerGbpaInfra.infra_category,
+            IndusCustomerGbpaInfra.infra_description,
+            IndusCustomerGbpaInfra.status,
+        ).all()
+        for g in gbpa_rows:
+            if g.status and str(g.status).strip().lower() == "inactive":
+                continue
+            desc = str(g.infra_description or "").strip()
+            if not desc:
+                continue
+            if g.item_name:
+                gbpa_desc_by_name.setdefault(str(g.item_name).strip().lower(), desc)
+            if g.infra_category:
+                gbpa_desc_by_cat.setdefault(str(g.infra_category).strip().lower(), desc)
+    except Exception:
+        pass
 
     q = project_db.query(IndusProjectInfra)
     if po_no and str(po_no).strip():
@@ -904,18 +929,31 @@ def get_project_infra_items(
     rows = q.order_by(IndusProjectInfra.infrastructure_management_id.asc()).all()
     data = []
     for r in rows:
+        cat_str = str(r.infra_category or "").strip()
+        cat_low = cat_str.lower()
+        saved_desc = str(r.infra_description or "").strip()
+        gbpa_desc = gbpa_desc_by_name.get(cat_low) or gbpa_desc_by_cat.get(cat_low) or ""
+        # Prefer GBPA infra_description if saved_desc is empty or mirrors item_name/category
+        resolved_desc = gbpa_desc if (gbpa_desc and (not saved_desc or saved_desc.lower() == cat_low)) else (saved_desc or gbpa_desc)
+        raw_status = str(r.status or "").strip()
+        if raw_status.lower() == "active":
+            dt_up = str(r.document_type or "").strip().upper()
+            if r.boq_number and str(r.boq_number).strip():
+                raw_status = "Document Request Pending" if dt_up == "SRN" else "Dispatch Request Pending"
+            else:
+                raw_status = "BOQ Request Pending"
         data.append({
             "id": r.infrastructure_management_id,
             "po_no": r.po_no or "",
             "site_id": r.site_id or "",
-            "category": r.infra_category or "",
+            "category": cat_str,
             "docType": r.document_type or "",
             "boqNo": r.boq_number or "",
             "boqDate": r.boq_date.isoformat() if r.boq_date else "",
-            "infraDescription": r.infra_description or "",
+            "infraDescription": resolved_desc,
             "installationType": r.installation_type or "",
             "qy": str(r.qty) if r.qty is not None and float(r.qty) != 0 else "",
-            "status": r.status or "",
+            "status": raw_status,
         })
     return {"success": True, "count": len(data), "data": data}
 
@@ -956,7 +994,15 @@ def save_project_infra_item(
         qty_val = Decimal(qty_raw) if qty_raw else Decimal("0")
     except Exception:
         qty_val = Decimal("0")
-    status_val = str((payload or {}).get("status") or "Active").strip() or "Active"
+    raw_status = str((payload or {}).get("status") or "").strip()
+    dt_up = str(doc_type or "").strip().upper()
+    if not raw_status or raw_status.lower() == "active":
+        if boq_no:
+            status_val = "Document Request Pending" if dt_up == "SRN" else "Dispatch Request Pending"
+        else:
+            status_val = "BOQ Request Pending"
+    else:
+        status_val = raw_status
 
     q = project_db.query(IndusProjectInfra).filter(
         func.lower(func.trim(IndusProjectInfra.infra_category)) == category.lower()
@@ -1383,6 +1429,134 @@ def update_warehouse_min_status(
     return {"success": True, "updated": len(rows), "status": new_status}
 
 
+@router.post("/warehouse/dispatch-tasks", summary="Create 'Goods To Be Delivered' and 'MIN/STN To Be Receive' tasks in task table on WH Transport Submit")
+def create_warehouse_dispatch_tasks(
+    payload: dict,
+    db: Session = Depends(get_project_db),
+):
+    """
+    On Warehouse Login MIN / STN Transport Details Submit:
+    For each selected row, creates two rows in `task` table of Project DB:
+      1. 'Goods To Be Delivered' assigned to Driver Name entered in Transport Details.
+      2. 'MIN To Be Receive' (for MIN) / 'STN To Be Receive' (for STN) assigned to
+         the person assigned in the 'MIR to be receive' task for that PO/Site.
+    """
+    from datetime import date as _date
+    from sqlalchemy import func
+    from app.models.commercial_project import ProjectTask
+
+    doc_type = str((payload or {}).get("docType") or (payload or {}).get("doc_type") or "MIN").strip().upper()
+    driver_name = str((payload or {}).get("driverName") or (payload or {}).get("driver_name") or "").strip()
+    rows_in = (payload or {}).get("rows")
+    if not isinstance(rows_in, list) or len(rows_in) == 0:
+        rows_in = [payload]
+
+    receive_task_name = "STN To Be Receive" if doc_type == "STN" else "MIN To Be Receive"
+    created_tasks = []
+
+    for r in rows_in:
+        po_no = str((r or {}).get("poNo") or (r or {}).get("po_no") or "").strip()
+        site_id = str((r or {}).get("siteId") or (r or {}).get("site_id") or "").strip()
+        project_id = str((r or {}).get("projectId") or (r or {}).get("project_id") or "").strip()
+        boq_no = str((r or {}).get("boqNo") or (r or {}).get("boq_no") or "").strip()
+        infra_cat = str((r or {}).get("infraCategory") or (r or {}).get("infra_category") or "").strip()
+        qty_raw = (r or {}).get("qty")
+        qty_val = None
+        if qty_raw is not None and str(qty_raw).strip() != "":
+            try:
+                qty_val = float(str(qty_raw).replace(",", "").strip())
+            except Exception:
+                qty_val = None
+
+        # Lookup person assigned in 'MIR to be receive' task (fallback to any MIR task) for this PO / Site
+        mir_assignee = ""
+        mir_emp_id = ""
+        try:
+            q_mir = db.query(ProjectTask).filter(
+                func.lower(func.trim(ProjectTask.task_name)).in_([
+                    "mir to be receive",
+                    "mir to be received",
+                    "mir to be raise",
+                    "mir to be raised",
+                ])
+            )
+            if po_no and site_id:
+                mir_rec = q_mir.filter(
+                    func.lower(func.trim(ProjectTask.po_no)) == po_no.lower(),
+                    func.lower(func.trim(ProjectTask.site_id)) == site_id.lower(),
+                ).order_by(ProjectTask.id.desc()).first()
+            else:
+                mir_rec = None
+            if not mir_rec and site_id:
+                mir_rec = q_mir.filter(func.lower(func.trim(ProjectTask.site_id)) == site_id.lower()).order_by(ProjectTask.id.desc()).first()
+            if not mir_rec and po_no:
+                mir_rec = q_mir.filter(func.lower(func.trim(ProjectTask.po_no)) == po_no.lower()).order_by(ProjectTask.id.desc()).first()
+            if mir_rec:
+                mir_assignee = str(mir_rec.supervisor_name or mir_rec.responsible or "").strip()
+                mir_emp_id = str(mir_rec.employee_id or "").strip()
+        except Exception:
+            pass
+
+        # 1. Task: Goods To Be Delivered -> assigned to Driver Name
+        t_goods = ProjectTask(
+            task_name="Goods To Be Delivered",
+            activity_date=_date.today(),
+            site_visit_required=False,
+            e_ptw=False,
+            h_ptw=False,
+            m_ptw=False,
+            supervisor_name=driver_name or None,
+            po_no=po_no or None,
+            site_id=site_id or None,
+            boq_no=boq_no or None,
+            project_id=project_id or None,
+            infra_category=infra_cat or None,
+            status="Goods To Be Delivered",
+            responsible=driver_name or None,
+            qty=qty_val,
+            doc_type=doc_type,
+        )
+        db.add(t_goods)
+
+        # 2. Task: MIN/STN To Be Receive -> assigned to MIR to be receive assignee
+        t_recv = ProjectTask(
+            task_name=receive_task_name,
+            activity_date=_date.today(),
+            site_visit_required=False,
+            e_ptw=False,
+            h_ptw=False,
+            m_ptw=False,
+            supervisor_name=mir_assignee or None,
+            employee_id=mir_emp_id or None,
+            po_no=po_no or None,
+            site_id=site_id or None,
+            boq_no=boq_no or None,
+            project_id=project_id or None,
+            infra_category=infra_cat or None,
+            status=receive_task_name,
+            responsible=mir_assignee or None,
+            qty=qty_val,
+            doc_type=doc_type,
+        )
+        db.add(t_recv)
+        db.flush()
+
+        created_tasks.append({
+            "goodsTaskId": t_goods.id,
+            "goodsTaskName": t_goods.task_name,
+            "goodsAssignee": t_goods.supervisor_name or "",
+            "receiveTaskId": t_recv.id,
+            "receiveTaskName": t_recv.task_name,
+            "receiveAssignee": t_recv.supervisor_name or "",
+            "poNo": po_no,
+            "siteId": site_id,
+            "docType": doc_type,
+        })
+
+    db.commit()
+    return {"success": True, "createdCount": len(created_tasks) * 2, "tasks": created_tasks}
+
+
 # ==========================================================================
 # DPR, ATTENDANCE, MEMBERS, SURVEY, POLE MOUNT, AND CIVIL WORKS ENDPOINTS
 # ==========================================================================
@@ -1477,56 +1651,82 @@ def list_dpr_records(
     ]
     data = []
     for r in rows:
-        data.append({
-            "id": r.activity_tracking_id,
-            "poNo": r.po_no or "",
-            "siteId": r.site_id or "",
-            "siteName": r.site_name or "",
-            "projectCode": r.project_code or "",
-            "projectId": r.project_code or "",
-            "date": r.date.strftime("%d/%m/%Y") if r.date else "",
-            "ptwDate": r.date.strftime("%d/%m/%Y") if r.date else "",
-            "requestDate": r.date.strftime("%d/%m/%Y") if r.date else "",
-            "stage": r.stage or "Stage 1",
-            "activity": r.activity or r.taskname or "",
-            "startPhoto": r.start_photo or "View",
-            "endPhoto": r.end_photo or "View",
-            "status": r.status or "",
-            "ptwStatus": r.ptw_status or ("Approval Pending" if (r.ptw_number or r.h_ptw_number or r.e_ptw_number or r.c_ptw_number or r.m_ptw_number) else ""),
-            "ptwType": r.ptw_type or ("H-PTW" if r.h_ptw_number else ("E-PTW" if r.e_ptw_number else ("M-PTW" if r.m_ptw_number else ("C-PTW" if r.c_ptw_number else "")))),
-            "ptwNo": r.ptw_number or r.h_ptw_number or r.e_ptw_number or r.c_ptw_number or r.m_ptw_number or "",
-            "ptwNumber": r.ptw_number or r.e_ptw_number or r.h_ptw_number or r.m_ptw_number or r.c_ptw_number or "",
-            "updateBy": r.team_leader or r.e_stag_supervisor or r.h_stag_supervisor or r.c_ptw_supervisor or "",
-            "photo": r.start_photo or r.end_photo or "",
-            "projectType": r.project_type or "New Build",
-            "subProjectType": r.sub_project_type or r.activity or "Civil Work",
-            "supervisor": r.team_leader or r.e_stag_supervisor or r.h_stag_supervisor or r.c_ptw_supervisor or "",
-            "teamLeader": r.team_leader or r.e_stag_supervisor or r.h_stag_supervisor or r.c_ptw_supervisor or "",
-            "auditEngineer": r.audit_engineer_name or "",
-            "auditEngineerName": r.audit_engineer_name or "",
-            "auditEngineerContactNumber": r.audit_engineer_contact_number or "",
-            "mobileNumber": r.audit_engineer_contact_number or "",
-            "imapOffer": r.imap_offer or ("Completed" if r.i_map_check_out else "Pending"),
-            "checkIn": r.i_map_check_in.strftime("%I:%M %p") if r.i_map_check_in else "-",
-            "checkOut": r.i_map_check_out.strftime("%I:%M %p") if r.i_map_check_out else "-",
-            "hPtwNo": r.h_ptw_number or "-",
-            "hPtwDocs": r.h_ptw_documents or "View",
-            "hPtwStatus": r.h_ptw_status or "Pending",
-            "ePtwNo": r.e_ptw_number or "-",
-            "ePtwDocs": r.e_ptw_documents or "View",
-            "ePtwStatus": r.e_ptw_status or "Pending",
-            "cPtwNo": r.c_ptw_number or "-",
-            "cPtwDocs": r.c_ptw_documents or "View",
-            "cPtwStatus": r.c_ptw_status or "Pending",
-            "mPtwNo": r.m_ptw_number or "-",
-            "mPtwDocs": r.m_ptw_documents or "View",
-            "mPtwStatus": r.m_ptw_status or "Pending",
-            "taskname": r.taskname or "",
-            "siteVisitRequired": bool(r.site_visit_required),
-            "eStagSupervisor": r.e_stag_supervisor or "",
-            "hStagSupervisor": r.h_stag_supervisor or "",
-            "cPtwSupervisor": r.c_ptw_supervisor or ""
-        })
+        # Expand each PTW Type into its own separate row
+        ptw_entries = []
+        if r.ptw_type and "," in str(r.ptw_type):
+            t_parts = [p.strip() for p in str(r.ptw_type).split(",") if p.strip()]
+            n_parts = [p.strip() for p in str(r.ptw_number or "").split(",")] if r.ptw_number else []
+            s_parts = [p.strip() for p in str(r.ptw_status or "").split(",")] if r.ptw_status else []
+            for idx_p, pt in enumerate(t_parts):
+                p_num = n_parts[idx_p] if idx_p < len(n_parts) and n_parts[idx_p] else ""
+                p_stat = s_parts[idx_p] if idx_p < len(s_parts) and s_parts[idx_p] else (r.ptw_status or ("Approval Pending" if p_num else ""))
+                ptw_entries.append((pt, p_num, p_stat))
+        else:
+            if r.e_ptw_number:
+                ptw_entries.append(("E-PTW", r.e_ptw_number, r.e_ptw_status or "Approval Pending"))
+            if r.h_ptw_number:
+                ptw_entries.append(("H-PTW", r.h_ptw_number, r.h_ptw_status or "Approval Pending"))
+            if r.m_ptw_number:
+                ptw_entries.append(("M-PTW", r.m_ptw_number, r.m_ptw_status or "Approval Pending"))
+            if r.c_ptw_number:
+                ptw_entries.append(("C-PTW", r.c_ptw_number, r.c_ptw_status or "Approval Pending"))
+            if not ptw_entries:
+                p_num = r.ptw_number or ""
+                p_type = r.ptw_type or ""
+                p_stat = r.ptw_status or ("Approval Pending" if p_num else "")
+                ptw_entries.append((p_type, p_num, p_stat))
+
+        for pt_type, pt_num, pt_stat in ptw_entries:
+            data.append({
+                "id": r.activity_tracking_id,
+                "poNo": r.po_no or "",
+                "siteId": r.site_id or "",
+                "siteName": r.site_name or "",
+                "projectCode": r.project_code or "",
+                "projectId": r.project_code or "",
+                "date": r.date.strftime("%d/%m/%Y") if r.date else "",
+                "ptwDate": r.date.strftime("%d/%m/%Y") if r.date else "",
+                "requestDate": r.date.strftime("%d/%m/%Y") if r.date else "",
+                "stage": r.stage or "Stage 1",
+                "activity": r.activity or r.taskname or "",
+                "startPhoto": r.start_photo or "View",
+                "endPhoto": r.end_photo or "View",
+                "status": r.status or "",
+                "ptwStatus": pt_stat,
+                "ptwType": pt_type,
+                "ptwNo": pt_num,
+                "ptwNumber": pt_num,
+                "updateBy": r.team_leader or r.e_stag_supervisor or r.h_stag_supervisor or r.c_ptw_supervisor or "",
+                "photo": r.start_photo or r.end_photo or "",
+                "projectType": r.project_type or "New Build",
+                "subProjectType": r.sub_project_type or r.activity or "Civil Work",
+                "supervisor": r.team_leader or r.e_stag_supervisor or r.h_stag_supervisor or r.c_ptw_supervisor or "",
+                "teamLeader": r.team_leader or r.e_stag_supervisor or r.h_stag_supervisor or r.c_ptw_supervisor or "",
+                "auditEngineer": r.audit_engineer_name or "",
+                "auditEngineerName": r.audit_engineer_name or "",
+                "auditEngineerContactNumber": r.audit_engineer_contact_number or "",
+                "mobileNumber": r.audit_engineer_contact_number or "",
+                "imapOffer": r.imap_offer or ("Completed" if r.i_map_check_out else "Pending"),
+                "checkIn": r.i_map_check_in.strftime("%I:%M %p") if r.i_map_check_in else "-",
+                "checkOut": r.i_map_check_out.strftime("%I:%M %p") if r.i_map_check_out else "-",
+                "hPtwNo": r.h_ptw_number or "-",
+                "hPtwDocs": r.h_ptw_documents or "View",
+                "hPtwStatus": r.h_ptw_status or "Pending",
+                "ePtwNo": r.e_ptw_number or "-",
+                "ePtwDocs": r.e_ptw_documents or "View",
+                "ePtwStatus": r.e_ptw_status or "Pending",
+                "cPtwNo": r.c_ptw_number or "-",
+                "cPtwDocs": r.c_ptw_documents or "View",
+                "cPtwStatus": r.c_ptw_status or "Pending",
+                "mPtwNo": r.m_ptw_number or "-",
+                "mPtwDocs": r.m_ptw_documents or "View",
+                "mPtwStatus": r.m_ptw_status or "Pending",
+                "taskname": r.taskname or "",
+                "siteVisitRequired": bool(r.site_visit_required),
+                "eStagSupervisor": r.e_stag_supervisor or "",
+                "hStagSupervisor": r.h_stag_supervisor or "",
+                "cPtwSupervisor": r.c_ptw_supervisor or ""
+            })
     return {"success": True, "count": len(data), "data": data}
 
 
@@ -2935,31 +3135,35 @@ def _build_project_lookup_maps(db: Session):
 
 def _build_stn_role_name_map(master_db: Optional[Session]) -> Dict[str, str]:
     """
-    Looks up active employee names from Master `company_employees` by designation/role
-    for STN Responsible column resolution.
+    Looks up active employee names from Master `company_employee_details` by designation
+    for STN / SRN Responsible column resolution.
     """
     role_names: Dict[str, str] = {}
     if master_db is None:
         return role_names
     try:
+        import re as _re
         from app.models.employee import CompanyEmployee
         emps = master_db.query(
             CompanyEmployee.employee_name,
             CompanyEmployee.designation,
-            CompanyEmployee.department,
-        ).all()
+            CompanyEmployee.status,
+        ).order_by(CompanyEmployee.employee_id.asc()).all()
         for e in emps:
+            if e.status and str(e.status).strip().lower() == "inactive":
+                continue
             name = str(e.employee_name or "").strip()
             if not name:
                 continue
-            desig = f"{e.designation or ''} {e.department or ''}".strip().lower()
-            if ("i-warehouse" in desig or "i warehouse" in desig or "indus warehouse" in desig) and "i_warehouse_manager" not in role_names:
+            desig_raw = str(e.designation or "").strip().lower()
+            desig_compact = _re.sub(r"[\s\-_]+", "", desig_raw)
+            if ("iwh" in desig_compact or "iwarehouse" in desig_compact or "induswarehouse" in desig_compact) and "i_warehouse_manager" not in role_names:
                 role_names["i_warehouse_manager"] = name
-            elif "warehouse manager" in desig and "warehouse_manager" not in role_names:
+            elif ("warehousemanager" in desig_compact or "whmanager" in desig_compact) and "warehouse_manager" not in role_names:
                 role_names["warehouse_manager"] = name
-            elif "project manager" in desig and "project_manager" not in role_names:
+            elif "projectmanager" in desig_compact and "project_manager" not in role_names:
                 role_names["project_manager"] = name
-            elif "supervisor" in desig and "supervisor" not in role_names:
+            elif "supervisor" in desig_compact and "supervisor" not in role_names:
                 role_names["supervisor"] = name
     except Exception:
         pass
@@ -2970,11 +3174,12 @@ def _resolve_stn_responsible(
     status_val: Optional[str],
     role_names: Optional[Dict[str, str]] = None,
     project_manager_name: Optional[str] = None,
+    has_ship_to: bool = False,
 ) -> str:
     """
     Resolves the STN Responsible column value strictly according to status rules:
-      - BOQ Request Pending / BOQ Pending / Dispatch Pending -> Project Manager name or 'Project Manager'
-      - Dispatch Request Pending / Dispatch Approval Pending / Dispatch Planned -> I-Warehouse Manager name or 'I-Warehouse Manager'
+      - BOQ Request Pending / BOQ Pending / Dispatch Pending / Dispatch Request Pending (before Ship To) -> Project Manager name or 'Project Manager'
+      - Dispatch Request Pending (after Ship To) / Dispatch Approval Pending / Dispatch Planned -> I-Warehouse Manager name or 'I-Warehouse Manager'
       - To be receive -> Supervisor / Warehouse Manager name or 'Supervisor / Warehouse Manager'
       - Taken -> Warehouse Manager name or 'Warehouse Manager'
       - I-map pending -> Supervisor name or 'Supervisor'
@@ -2988,7 +3193,11 @@ def _resolve_stn_responsible(
 
     if st in ("boq request pending", "boq pending", "dispatch pending"):
         return pm_name or "Project Manager"
-    if st in ("dispatch request pending", "dispatch approval pending", "dispatch planned"):
+    if st == "dispatch request pending":
+        if has_ship_to:
+            return iwh_name or "I-Warehouse Manager"
+        return pm_name or "Project Manager"
+    if st in ("dispatch approval pending", "dispatch planned"):
         return iwh_name or "I-Warehouse Manager"
     if st in ("to be receive", "to be received"):
         if sup_name and wh_name and sup_name.lower() != wh_name.lower():
@@ -3037,7 +3246,8 @@ def list_stn_infra_items(
         pk = str(r.po_no or "").strip().lower()
         sk = str(r.site_id or "").strip().lower()
         pinfo = by_po_site.get((pk, sk)) or by_po.get(pk) or {}
-        resolved_resp = _resolve_stn_responsible(st, role_names, pinfo.get("project_manager"))
+        has_ship_to = bool(r.received_location and str(r.received_location).strip())
+        resolved_resp = _resolve_stn_responsible(st, role_names, pinfo.get("project_manager"), has_ship_to=has_ship_to)
         if resolved_resp and (r.responsible or "").strip() != resolved_resp:
             r.responsible = resolved_resp
             dirty_commit = True
@@ -3467,7 +3677,7 @@ def update_stn_boq_details(
         record = db.query(IndusProjectInfra).filter(IndusProjectInfra.document_number == str(stn_no).strip()).first()
 
     role_names = _build_stn_role_name_map(master_db)
-    resolved_resp = _resolve_stn_responsible("Dispatch Request Pending", role_names)
+    resolved_resp = _resolve_stn_responsible("Dispatch Request Pending", role_names, has_ship_to=False)
 
     if not record:
         record = IndusProjectInfra(

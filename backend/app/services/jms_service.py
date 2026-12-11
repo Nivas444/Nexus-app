@@ -608,6 +608,7 @@ class JmsService:
             # Idempotently update status
             proj.current_task = "JMS approval pending"
             proj.project_status = "JMS Approval Pending"
+            proj.pending_with = "Project Manager"
             self.project_db.commit()
             self.project_db.refresh(proj)
         except HTTPException:

@@ -1250,6 +1250,9 @@ class CommercialProjectService:
                         total_jms_qty = sum(float(l.jms_qty or 0) for l in po_lines)
                         if abs(total_jms_qty) < 1e-9:
                             proj.current_task = "JMS To Be Validate"
+                            proj.pending_with = "Project Manager"
+                            for l in po_lines:
+                                l.jms_status = "Not Approved"
 
                     else:
 
@@ -2339,16 +2342,39 @@ class CommercialProjectService:
             ):
                 continue
 
+            # Only include rows that have entered the JMS workflow:
+            # - Completed project with jms_qty == 0
+            # - Or explicit JMS task ('JMS To Be Validate', 'Approval Pending', 'JMS Approval Pending', 'JMS To Be Process', 'Rejected')
+            has_explicit_jms_task = bool(t_low) and (
+                "jms" in t_low or "approval" in t_low or "pending" in t_low or "reject" in t_low
+            )
+            is_completed_zero_jms = (p_stat_low == "completed" and abs(float(total_jms_qty or 0)) < 1e-9)
+            if not has_explicit_jms_task and not is_completed_zero_jms:
+                continue
+
             if "jms to be process" in t_low:
                 norm_task = "JMS To Be Process"
             elif "reject" in t_low:
                 norm_task = "Rejected"
             elif "pending" in t_low or "approval" in t_low:
                 norm_task = "Approval Pending"
-            elif t_low == "jms to be validate" or (p_stat_low == "completed" and abs(float(total_jms_qty or 0)) < 1e-9):
-                norm_task = "JMS To Be Validate"
             else:
                 norm_task = "JMS To Be Validate"
+
+            # Resolve owner queue ('Project Manager' vs 'Commercial Manager')
+            pw_clean = str(pending_with or "").strip()
+            pw_low = pw_clean.lower()
+            if norm_task == "JMS To Be Process":
+                pending_with = "Commercial Manager"
+            elif norm_task == "Approval Pending":
+                pending_with = "Project Manager"
+            elif norm_task == "JMS To Be Validate":
+                if "commercial" in pw_low:
+                    pending_with = "Commercial Manager"
+                elif "project" in pw_low or is_completed_zero_jms:
+                    pending_with = "Project Manager"
+                else:
+                    pending_with = "Commercial Manager"
 
             if po_date:
                 date_str = po_date.strftime("%d/%m/%Y")

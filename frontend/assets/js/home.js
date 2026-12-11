@@ -946,15 +946,36 @@ window.loadProjectInfraFromApi = async function() {
 
     const activePoNo = ids.poNo || (activeProj && (activeProj.poNo || activeProj.po_no)) || '';
 
-    let poGbpaItems = [];
-    if (activePoNo && window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.getCurrentPoGbpaItems === 'function') {
-      const resp = await window.NexusApi.commercial.getCurrentPoGbpaItems({
-        po_no: activePoNo,
-        toggle: 'infra',
-        customer_name: activeCust
-      });
-      poGbpaItems = (resp && Array.isArray(resp.data)) ? resp.data : [];
-    }
+    // Fetch PO GBPA items, saved indus_project_infra rows, and (cached) Master GBPA Infra items IN PARALLEL for speed
+    const pGbpa = (activePoNo && window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.getCurrentPoGbpaItems === 'function')
+      ? window.NexusApi.commercial.getCurrentPoGbpaItems({
+          po_no: activePoNo,
+          toggle: 'infra',
+          customer_name: activeCust
+        }).catch(() => null)
+      : Promise.resolve(null);
+
+    const pDbInfra = (activePoNo && window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.getProjectInfraItems === 'function')
+      ? window.NexusApi.commercial.getProjectInfraItems(activePoNo, ids.siteId || '').catch(e => {
+          console.warn('Failed to fetch saved project infra rows from DB:', e);
+          return null;
+        })
+      : Promise.resolve(null);
+
+    const pMasterGbpaInfra = Array.isArray(window._gbpaInfraItemsCache) && window._gbpaInfraItemsCache.length > 0
+      ? Promise.resolve({ items: window._gbpaInfraItemsCache })
+      : (window.NexusApi && window.NexusApi.indusGbpaInfra && typeof window.NexusApi.indusGbpaInfra.getAll === 'function'
+          ? window.NexusApi.indusGbpaInfra.getAll({ status: 'Active', page: 1, page_size: 500 }).then(r => {
+              if (r && Array.isArray(r.items) && r.items.length > 0) {
+                window._gbpaInfraItemsCache = r.items;
+              }
+              return r;
+            }).catch(() => null)
+          : Promise.resolve(null));
+
+    const [resp, dbRes, gInfraRes] = await Promise.all([pGbpa, pDbInfra, pMasterGbpaInfra]);
+
+    const poGbpaItems = (resp && Array.isArray(resp.data)) ? resp.data : [];
 
     const itemCodeByCat = {};
     const infraTypeByCat = {};
@@ -978,22 +999,14 @@ window.loadProjectInfraFromApi = async function() {
       ? window._pmInfraAddedCategoriesByKey[projKey]
       : [];
 
-    // Also load DB-saved indus_project_infra rows for this PO + Site
     const dbFilledByCat = {};
-    if (activePoNo && window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.getProjectInfraItems === 'function') {
-      try {
-        const dbRes = await window.NexusApi.commercial.getProjectInfraItems(activePoNo, ids.siteId || '');
-        const dbItems = (dbRes && Array.isArray(dbRes.data)) ? dbRes.data : [];
-        dbItems.forEach(d => {
-          const k = String(d.category || '').trim().toLowerCase();
-          if (k) dbFilledByCat[k] = d;
-        });
-      } catch (e) {
-        console.warn('Failed to fetch saved project infra rows from DB:', e);
-      }
-    }
+    const dbItems = (dbRes && Array.isArray(dbRes.data)) ? dbRes.data : [];
+    dbItems.forEach(d => {
+      const k = String(d.category || '').trim().toLowerCase();
+      if (k) dbFilledByCat[k] = d;
+    });
 
-    // Also fetch GBPA Infra table descriptions so Infra Description shows actual GBPA Infra description (not Item Description)
+    // Also resolve GBPA Infra table descriptions so Infra Description shows actual GBPA Infra description (not Item Description)
     const gbpaInfraDescByCat = {};
     const gbpaInfraDescByCode = {};
     const gbpaValidDescsByKey = {};
@@ -1002,32 +1015,27 @@ window.loadProjectInfraFromApi = async function() {
       if (!gbpaValidDescsByKey[key]) gbpaValidDescsByKey[key] = new Set();
       gbpaValidDescsByKey[key].add(desc.toLowerCase());
     };
-    if (window.NexusApi && window.NexusApi.indusGbpaInfra && typeof window.NexusApi.indusGbpaInfra.getAll === 'function') {
-      try {
-        const gInfraRes = await window.NexusApi.indusGbpaInfra.getAll({ status: 'Active', page: 1, page_size: 500 });
-        const gInfraItems = (gInfraRes && Array.isArray(gInfraRes.items)) ? gInfraRes.items : [];
-        gInfraItems.forEach(it => {
-          if (String(it.status || 'Active').trim().toLowerCase() === 'inactive') return;
-          const desc = String(it.infra_description || it.infraDescription || '').trim();
-          if (!desc) return;
-          const iName = String(it.item_name || it.itemName || '').trim().toLowerCase();
-          const iCat = String(it.infra_category || it.infraCategory || '').trim().toLowerCase();
-          const iCode = String(it.item_code || it.itemCode || '').trim().toLowerCase();
-          if (iName) {
-            if (!gbpaInfraDescByCat[iName]) gbpaInfraDescByCat[iName] = desc;
-            _addValidDesc(iName, desc);
-          }
-          if (iCat) {
-            if (!gbpaInfraDescByCat[iCat]) gbpaInfraDescByCat[iCat] = desc;
-            _addValidDesc(iCat, desc);
-          }
-          if (iCode) {
-            if (!gbpaInfraDescByCode[iCode]) gbpaInfraDescByCode[iCode] = desc;
-            _addValidDesc(iCode, desc);
-          }
-        });
-      } catch (e) {}
-    }
+    const gInfraItems = (gInfraRes && Array.isArray(gInfraRes.items)) ? gInfraRes.items : [];
+    gInfraItems.forEach(it => {
+      if (String(it.status || 'Active').trim().toLowerCase() === 'inactive') return;
+      const desc = String(it.infra_description || it.infraDescription || '').trim();
+      if (!desc) return;
+      const iName = String(it.item_name || it.itemName || '').trim().toLowerCase();
+      const iCat = String(it.infra_category || it.infraCategory || '').trim().toLowerCase();
+      const iCode = String(it.item_code || it.itemCode || '').trim().toLowerCase();
+      if (iName) {
+        if (!gbpaInfraDescByCat[iName]) gbpaInfraDescByCat[iName] = desc;
+        _addValidDesc(iName, desc);
+      }
+      if (iCat) {
+        if (!gbpaInfraDescByCat[iCat]) gbpaInfraDescByCat[iCat] = desc;
+        _addValidDesc(iCat, desc);
+      }
+      if (iCode) {
+        if (!gbpaInfraDescByCode[iCode]) gbpaInfraDescByCode[iCode] = desc;
+        _addValidDesc(iCode, desc);
+      }
+    });
 
     const uniqueCategories = Array.from(new Set([...gbpaNames, ...addedManual]));
     const filledMap = window._pmInfraFilledByKey[projKey] || {};
@@ -16582,6 +16590,7 @@ window.loadPmCivilWorksFromApi = async function() {
       const rows = Array.isArray(json.data) ? json.data : [];
       pmCivilWorksData = rows.map(r => ({
         id: r.id || `pm-cw-${r.projectId || Date.now()}`,
+        civilWorkId: r.civilWorkId || null,
         foundationName: r.drawingName || '',
         hasPdf: !!r.hasDocument,
         pdfFileName: r.fileName || `${(r.drawingName || 'Drawing').replace(/\s+/g, '_')}.pdf`
@@ -16617,7 +16626,7 @@ function renderPmCivilWorksTable() {
       </td>
       <td style="text-align: left !important; vertical-align: middle; padding: 10px 14px; font-size: 0.95rem;">
         ${item.hasPdf ? `
-          <a href="javascript:void(0)" onclick="downloadPmCivilWorkPdf('${item.pdfFileName || item.foundationName + '_Drawing.pdf'}', '${item.foundationName}')" style="color: #0454e4; text-decoration: underline !important; text-underline-offset: 3px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;" title="Download Drawing PDF">
+          <a href="javascript:void(0)" onclick="downloadPmCivilWorkPdf('${(item.pdfFileName || item.foundationName + '_Drawing.pdf').replace(/'/g, "\\'")}', '${(item.foundationName || '').replace(/'/g, "\\'")}', ${item.civilWorkId ? Number(item.civilWorkId) : 'null'})" style="color: #0454e4; text-decoration: underline !important; text-underline-offset: 3px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;" title="Download Drawing PDF">
             <span>${item.foundationName}</span>
           </a>
         ` : `
@@ -16668,6 +16677,12 @@ window.deletePmSelectedCivilWork = async function() {
   if (ids.projectId) params.set('project_id', ids.projectId);
   if (ids.poNo) params.set('po_no', ids.poNo);
   if (ids.siteId) params.set('site_id', ids.siteId);
+  const selectedDbIds = pmCivilWorksData
+    .filter(item => pmSelectedCivilWorkIds.has(String(item.id)) && item.civilWorkId)
+    .map(item => String(item.civilWorkId));
+  if (selectedDbIds.length > 0) {
+    params.set('civil_work_ids', selectedDbIds.join(','));
+  }
   try {
     await fetch(`/api/v1/commercial/dpr/civil-works?${params.toString()}`, { method: 'DELETE' });
   } catch (err) {
@@ -16846,12 +16861,12 @@ window.savePmNewCivilWork = async function() {
     if (res.ok) {
       await window.loadPmCivilWorksFromApi();
     } else {
-      pmCivilWorksData = [{ id: Date.now(), foundationName, hasPdf: true, pdfFileName }];
+      pmCivilWorksData.push({ id: Date.now(), foundationName, hasPdf: true, pdfFileName });
       renderPmCivilWorksTable();
     }
   } catch (err) {
     console.warn('Error saving civil work to DB:', err);
-    pmCivilWorksData = [{ id: Date.now(), foundationName, hasPdf: true, pdfFileName }];
+    pmCivilWorksData.push({ id: Date.now(), foundationName, hasPdf: true, pdfFileName });
     renderPmCivilWorksTable();
   }
 
@@ -16859,7 +16874,7 @@ window.savePmNewCivilWork = async function() {
   showToast('Civil work added successfully');
 };
 
-window.downloadPmCivilWorkPdf = async function(fileName, drawingName) {
+window.downloadPmCivilWorkPdf = async function(fileName, drawingName, civilWorkId) {
   const safeName = fileName || 'Civil_Work_Drawing.pdf';
   const ids = window.getActiveDprProjectIdentifiers();
   const params = new URLSearchParams();
@@ -16867,6 +16882,7 @@ window.downloadPmCivilWorkPdf = async function(fileName, drawingName) {
   if (ids.poNo) params.set('po_no', ids.poNo);
   if (ids.siteId) params.set('site_id', ids.siteId);
   if (drawingName) params.set('drawing_name', drawingName);
+  if (civilWorkId) params.set('civil_work_id', String(civilWorkId));
   try {
     const res = await fetch(`/api/v1/commercial/dpr/civil-works/download?${params.toString()}`);
     if (res.ok) {
@@ -19040,23 +19056,39 @@ window.openSiteInfoModal = async function(titleText) {
     if (card.id !== 'siteInfoModal') card.style.display = 'none';
   });
 
-  let siteCode = window.selectedJmsSiteId || (activePmModalRow && activePmModalRow.siteId) || '';
-  let siteName = (activePmModalRow && activePmModalRow.siteName) || '';
+  const activeIds = (typeof window.getActiveDprProjectIdentifiers === 'function')
+    ? window.getActiveDprProjectIdentifiers()
+    : {};
+  const activeProj = (typeof getActivePmProject === 'function')
+    ? getActivePmProject()
+    : (window.activePmProjectRow || null);
+
+  let siteCode = activeIds.siteId || (activeProj && (activeProj.siteId || activeProj.site_id)) || (activePmModalRow && activePmModalRow.siteId) || window.selectedJmsSiteId || '';
+  let siteName = activeIds.siteName || (activeProj && (activeProj.siteName || activeProj.site_name)) || (activePmModalRow && activePmModalRow.siteName) || '';
 
   if (titleText && typeof titleText === 'string') {
-    const parts = titleText.split('/').map(p => p.trim());
-    if (parts[0] && parts[0].includes('IN-')) {
-      siteCode = parts[0];
-      if (parts[1]) siteName = parts[1];
-    } else if (parts[0] && !siteCode) {
-      siteCode = parts[0];
-      if (parts[1]) siteName = parts[1];
+    const cleanedTitle = titleText.trim();
+    const isPlaceholder = cleanedTitle.toLowerCase() === 'site id / site name' || cleanedTitle.toLowerCase() === 'site id';
+    if (cleanedTitle && !isPlaceholder) {
+      const parts = cleanedTitle.split('/').map(p => p.trim()).filter(Boolean);
+      if (parts.length >= 2) {
+        siteCode = parts[0];
+        siteName = parts.slice(1).join(' / ');
+      } else if (parts.length === 1) {
+        if (/^in-/i.test(parts[0]) || /^site-/i.test(parts[0]) || !siteCode) {
+          siteCode = parts[0];
+        } else {
+          siteName = parts[0];
+        }
+      }
     }
   }
 
   const titleBadge = document.getElementById('lblSiteInfoTitle');
   if (titleBadge) {
-    titleBadge.textContent = siteName ? `${siteCode} / ${siteName}` : (siteCode || 'Site Details');
+    titleBadge.textContent = (siteCode && siteName && siteCode.toLowerCase() !== siteName.toLowerCase())
+      ? `${siteCode} / ${siteName}`
+      : (siteCode || siteName || 'Site Details');
   }
 
   const modal = document.getElementById('siteInfoModal');
@@ -19068,17 +19100,50 @@ window.openSiteInfoModal = async function(titleText) {
   window.currentActiveSiteCode = siteCode;
   window.currentActiveSiteName = siteName;
   window.currentActiveMasterSiteId = null;
+  siteInfoDataStore = [];
+
+  const tbodyLoading = document.getElementById('tblSiteInfoBody');
+  if (tbodyLoading) {
+    tbodyLoading.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 24px; color: #64748b;">Loading site contact details...</td></tr>`;
+  }
 
   // Link to Master DB: load site details & contacts from indus_site_details
-  if (siteCode && typeof NexusApi !== 'undefined' && NexusApi.indusSites?.getAll) {
+  if ((siteCode || siteName) && typeof NexusApi !== 'undefined' && NexusApi.indusSites?.getAll) {
     try {
-      const res = await NexusApi.indusSites.getAll({ search: siteCode, limit: 10 });
-      const sites = (res && Array.isArray(res.items)) ? res.items : (Array.isArray(res) ? res : []);
-      const matchedSite = sites.find(s => (s.site_code && s.site_code.toLowerCase() === siteCode.toLowerCase()) || (s.site_name && s.site_name.toLowerCase() === siteName.toLowerCase())) || sites[0];
+      const findMatchingSite = (sites) => {
+        if (!Array.isArray(sites) || sites.length === 0) return null;
+        const scLow = String(siteCode || '').trim().toLowerCase();
+        const snLow = String(siteName || '').trim().toLowerCase();
+        return sites.find(s =>
+          (scLow && String(s.site_code || s.siteCode || s.siteId || '').trim().toLowerCase() === scLow) ||
+          (snLow && String(s.site_name || s.siteName || '').trim().toLowerCase() === snLow)
+        ) || sites[0];
+      };
+
+      let matchedSite = null;
+      if (siteCode) {
+        const res = await NexusApi.indusSites.getAll({ search: siteCode, page_size: 20 });
+        const sites = (res && Array.isArray(res.items)) ? res.items : (Array.isArray(res) ? res : []);
+        matchedSite = findMatchingSite(sites);
+      }
+      if (!matchedSite && siteName && siteName.toLowerCase() !== String(siteCode || '').toLowerCase()) {
+        const resByName = await NexusApi.indusSites.getAll({ search: siteName, page_size: 20 });
+        const sitesByName = (resByName && Array.isArray(resByName.items)) ? resByName.items : (Array.isArray(resByName) ? resByName : []);
+        matchedSite = findMatchingSite(sitesByName);
+      }
 
       if (matchedSite) {
-        window.currentActiveMasterSiteId = matchedSite.id || matchedSite.site_id;
-        const contacts = Array.isArray(matchedSite.contacts) && matchedSite.contacts.length > 0 ? matchedSite.contacts : [];
+        window.currentActiveMasterSiteId = matchedSite.site_id || matchedSite.id;
+        let contacts = Array.isArray(matchedSite.contacts) && matchedSite.contacts.length > 0 ? matchedSite.contacts : [];
+        if (contacts.length === 0 && window.currentActiveMasterSiteId && NexusApi.indusSites?.getContacts) {
+          try {
+            const cRes = await NexusApi.indusSites.getContacts(window.currentActiveMasterSiteId);
+            if (cRes && Array.isArray(cRes.items) && cRes.items.length > 0) {
+              contacts = cRes.items;
+            }
+          } catch (cErr) {}
+        }
+
         if (contacts.length > 0) {
           siteInfoDataStore = contacts.map((c, idx) => ({
             id: c.id || `site-contact-${idx + 1}`,
@@ -19091,7 +19156,7 @@ window.openSiteInfoModal = async function(titleText) {
           }));
         } else {
           siteInfoDataStore = [];
-          if (matchedSite.fse_name || matchedSite.fse_contact_number) {
+          if (matchedSite.fse_name || matchedSite.fse_contact_number || matchedSite.fse_email) {
             siteInfoDataStore.push({
               id: 'site-contact-fse',
               name: matchedSite.fse_name || 'Site Engineer',
@@ -19102,7 +19167,7 @@ window.openSiteInfoModal = async function(titleText) {
               selected: false
             });
           }
-          if (matchedSite.aom_name || matchedSite.aom_contact_number) {
+          if (matchedSite.aom_name || matchedSite.aom_contact_number || matchedSite.aom_email) {
             siteInfoDataStore.push({
               id: 'site-contact-aom',
               name: matchedSite.aom_name || 'Operations Officer',
@@ -57086,7 +57151,7 @@ function openSideForm() {
         } else {
           setSiteFormReadOnly(false);
         }
-        currentViewedSiteId = null;
+        currentViewedSiteId = window.currentViewedSiteId = null;
         if (typeof draftSiteContacts !== 'undefined') draftSiteContacts = [];
         if (typeof siteCurrentContactsList !== 'undefined') siteCurrentContactsList = [];
         isSiteFormEditing = false;
@@ -61749,9 +61814,10 @@ window.handleSiteClick = async function(siteId, siteName) {
     return;
   }
 
-  currentViewedSiteId = window.currentViewedSiteId = site.site_id || site.id || siteId;
+  const resolvedViewedSiteId = site.site_id || site.id || siteId;
   isSiteFormEditing = false;
   openSideForm();
+  currentViewedSiteId = window.currentViewedSiteId = resolvedViewedSiteId;
 
   const cards = document.querySelectorAll('.side-form-card, .side-contact-popup');
   cards.forEach(c => c.style.display = 'none');
@@ -66870,10 +66936,11 @@ window.toggleViewSiteContactEdit = async function() {
     const emailVal = inpEmail?.value?.trim() || '';
     const statusVal = (stToggle && stToggle.checked) ? 'Active' : 'In - Active';
 
-    if (currentViewedSiteId) {
+    const activeSiteId = currentViewedSiteId || window.currentViewedSiteId;
+    if (activeSiteId) {
       if (typeof NexusApi !== 'undefined' && NexusApi.indusSites) {
         try {
-          const resp = await NexusApi.indusSites.saveContact(currentViewedSiteId, {
+          const resp = await NexusApi.indusSites.saveContact(activeSiteId, {
             id: currentEditingContactId,
             name: nameVal,
             designation: desigVal,
@@ -66883,6 +66950,10 @@ window.toggleViewSiteContactEdit = async function() {
             status: statusVal
           });
           siteCurrentContactsList = (resp && resp.items) ? resp.items : [];
+          const cachedSite = (typeof indusSiteData !== 'undefined' && Array.isArray(indusSiteData))
+            ? indusSiteData.find(s => String(s.site_id || s.id) === String(activeSiteId))
+            : null;
+          if (cachedSite) cachedSite.contacts = [...siteCurrentContactsList];
           isViewSiteContactEditing = false;
           if (inpName) { inpName.setAttribute('readonly', 'true'); inpName.setAttribute('disabled', 'true'); inpName.style.background = '#f8fafc'; inpName.style.cursor = 'not-allowed'; }
           if (inpDesig) { inpDesig.setAttribute('readonly', 'true'); inpDesig.setAttribute('disabled', 'true'); inpDesig.style.background = '#f8fafc'; inpDesig.style.cursor = 'not-allowed'; }
@@ -67120,10 +67191,11 @@ window.saveSiteContact = async function() {
     return;
   }
 
-  if (currentViewedSiteId) {
+  const activeSiteId = currentViewedSiteId || window.currentViewedSiteId;
+  if (activeSiteId) {
     if (typeof NexusApi !== 'undefined' && NexusApi.indusSites) {
       try {
-        const resp = await NexusApi.indusSites.saveContact(currentViewedSiteId, {
+        const resp = await NexusApi.indusSites.saveContact(activeSiteId, {
           name: name,
           designation: desig,
           contact: mobile,
@@ -67132,6 +67204,10 @@ window.saveSiteContact = async function() {
           status: status
         });
         siteCurrentContactsList = (resp && resp.items) ? resp.items : [];
+        const cachedSite = (typeof indusSiteData !== 'undefined' && Array.isArray(indusSiteData))
+          ? indusSiteData.find(s => String(s.site_id || s.id) === String(activeSiteId))
+          : null;
+        if (cachedSite) cachedSite.contacts = [...siteCurrentContactsList];
         renderSiteContactTable();
         closeAddSiteContactForm();
         if (typeof showSvgSuccessPopup === 'function') {

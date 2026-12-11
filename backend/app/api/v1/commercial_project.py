@@ -630,34 +630,49 @@ def get_current_po_gbpa_items(
 
     toggle_clean = str(toggle or "expenses").strip().lower()
 
-    def _run_gbpa_query(use_customer: bool):
-        q = master_db.query(IndusCustomerGbpa).filter(
-            IndusCustomerGbpa.item_code.isnot(None),
-            func.lower(func.trim(IndusCustomerGbpa.item_code)).in_(ordered_codes),
-            ~func.lower(func.coalesce(IndusCustomerGbpa.status, "Active")).like("%in%")
-        )
-        if use_customer and customer_name and str(customer_name).strip():
-            q = q.filter(func.lower(func.trim(IndusCustomerGbpa.customer_name)) == str(customer_name).strip().lower())
-        if toggle_clean == "materials":
-            q = q.filter(IndusCustomerGbpa.materials_enabled.is_(True))
-        elif toggle_clean == "infra":
-            q = q.filter(IndusCustomerGbpa.infra_enabled.is_(True))
-        else:
-            q = q.filter(IndusCustomerGbpa.expenses_enabled.is_(True))
-        return q.all()
+    # Single Master DB query (avoiding 2 round-trips) — prefer customer-matching rows in Python
+    q = master_db.query(
+        IndusCustomerGbpa.item_id,
+        IndusCustomerGbpa.customer_name,
+        IndusCustomerGbpa.item_code,
+        IndusCustomerGbpa.item_name,
+        IndusCustomerGbpa.item_type,
+        IndusCustomerGbpa.infra_type,
+        IndusCustomerGbpa.uom,
+        IndusCustomerGbpa.rate,
+    ).filter(
+        IndusCustomerGbpa.item_code.isnot(None),
+        func.lower(func.trim(IndusCustomerGbpa.item_code)).in_(ordered_codes),
+        ~func.lower(func.coalesce(IndusCustomerGbpa.status, "Active")).like("%in%")
+    )
+    if toggle_clean == "materials":
+        q = q.filter(IndusCustomerGbpa.materials_enabled.is_(True))
+    elif toggle_clean == "infra":
+        q = q.filter(IndusCustomerGbpa.infra_enabled.is_(True))
+    else:
+        q = q.filter(IndusCustomerGbpa.expenses_enabled.is_(True))
+    all_gbpa_rows = q.all()
 
-    gbpa_rows = _run_gbpa_query(use_customer=True)
-    all_gbpa_rows = _run_gbpa_query(use_customer=False) if (customer_name and str(customer_name).strip()) else gbpa_rows
+    cust_low = str(customer_name or "").strip().lower()
+    gbpa_rows = [
+        g for g in all_gbpa_rows
+        if cust_low and str(g.customer_name or "").strip().lower() == cust_low
+    ] if cust_low else all_gbpa_rows
     if not gbpa_rows:
         gbpa_rows = all_gbpa_rows
 
-    # Resolve best infra_type per item_code across matching GBPA rows
+    # Resolve best non-empty infra_type per item_code and item_name across all matching GBPA rows
     infra_type_by_code = {}
+    infra_type_by_name = {}
     for g in all_gbpa_rows:
         c_low = str(g.item_code or "").strip().lower()
+        n_low = str(g.item_name or "").strip().lower()
         it_val = str(g.infra_type or "").strip()
-        if c_low and it_val and c_low not in infra_type_by_code:
-            infra_type_by_code[c_low] = it_val
+        if it_val:
+            if c_low and c_low not in infra_type_by_code:
+                infra_type_by_code[c_low] = it_val
+            if n_low and n_low not in infra_type_by_name:
+                infra_type_by_name[n_low] = it_val
 
     gbpa_by_code = {}
     for g in gbpa_rows:
@@ -677,12 +692,18 @@ def get_current_po_gbpa_items(
         if not name or name.lower() in seen_names:
             continue
         seen_names.add(name.lower())
+        resolved_infra_type = (
+            str(g.infra_type or "").strip()
+            or infra_type_by_code.get(c_low)
+            or infra_type_by_name.get(name.lower())
+            or ""
+        )
         data.append({
             "item_id": g.item_id,
             "item_code": g.item_code or "",
             "item_name": name,
             "item_type": g.item_type or "",
-            "infra_type": (g.infra_type or infra_type_by_code.get(c_low) or ""),
+            "infra_type": resolved_infra_type,
             "uom": g.uom or "",
             "rate": float(g.rate) if g.rate is not None else 0.0
         })
@@ -900,9 +921,12 @@ def get_project_infra_items(
     from app.models.indus_gbpa_infra import IndusCustomerGbpaInfra
 
     # Lookup real infra_description from Master DB indus_customer_gbpa_infra
+    # AND infra_type (Doc Type: STN/SRN) from Master DB indus_customer_gbpa
+    from app.models.indus_gbpa import IndusCustomerGbpa
     gbpa_desc_by_name: Dict[str, str] = {}
     gbpa_desc_by_cat: Dict[str, str] = {}
     gbpa_valid_descs_by_key: Dict[str, set] = {}
+    gbpa_doc_type_by_name: Dict[str, str] = {}
     try:
         gbpa_rows = master_db.query(
             IndusCustomerGbpaInfra.item_name,
@@ -924,6 +948,19 @@ def get_project_infra_items(
                 ck = str(g.infra_category).strip().lower()
                 gbpa_desc_by_cat.setdefault(ck, desc)
                 gbpa_valid_descs_by_key.setdefault(ck, set()).add(desc.lower())
+        for g_item_name, g_infra_type, g_status in master_db.query(
+            IndusCustomerGbpa.item_name,
+            IndusCustomerGbpa.infra_type,
+            IndusCustomerGbpa.status,
+        ).filter(
+            IndusCustomerGbpa.infra_type.isnot(None)
+        ).all():
+            if g_status and str(g_status).strip().lower() == "inactive":
+                continue
+            dt_val = str(g_infra_type or "").strip()
+            nm_low = str(g_item_name or "").strip().lower()
+            if nm_low and dt_val:
+                gbpa_doc_type_by_name.setdefault(nm_low, dt_val)
     except Exception:
         pass
 
@@ -957,7 +994,7 @@ def get_project_infra_items(
             "po_no": r.po_no or "",
             "site_id": r.site_id or "",
             "category": cat_str,
-            "docType": r.document_type or "",
+            "docType": str(r.document_type or "").strip() or gbpa_doc_type_by_name.get(cat_low, ""),
             "boqNo": r.boq_number or "",
             "boqDate": r.boq_date.isoformat() if r.boq_date else "",
             "infraDescription": resolved_desc,
@@ -2915,35 +2952,80 @@ def delete_dpr_pole_mount(
 # CIVIL WORKS ENDPOINTS (telecom_project / indus_project in Project DB by project_id & po_no)
 # --------------------------------------------------------------------------
 
-@router.get("/dpr/civil-works", summary="Get Civil Works details from telecom_project in Project DB")
+def _ensure_project_civil_works_table(db: Session) -> None:
+    from sqlalchemy import text
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS project_civil_works (
+            id SERIAL PRIMARY KEY,
+            project_id INTEGER,
+            po_no VARCHAR(100),
+            site_id VARCHAR(100),
+            drawing_name VARCHAR(255) NOT NULL,
+            file_name VARCHAR(255),
+            drawing_documents TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """))
+    db.commit()
+
+
+@router.get("/dpr/civil-works", summary="Get Civil Works details from Project DB (supports multiple rows)")
 def list_dpr_civil_works(
     project_id: Optional[str] = Query(None),
     po_no: Optional[str] = Query(None),
     site_id: Optional[str] = Query(None),
     db: Session = Depends(get_project_db)
 ):
+    from sqlalchemy import text
     proj = _find_telecom_project(db, project_id=project_id, po_no=po_no, site_id=site_id)
-    if not proj or not proj.drawing_name:
-        return {"success": True, "count": 0, "data": []}
+    _ensure_project_civil_works_table(db)
 
-    items = [{
-        "id": f"pm-cw-{proj.project_id}",
-        "projectId": proj.project_id,
-        "poNo": proj.po_no or "",
-        "siteId": proj.site_id or "",
-        "drawingName": proj.drawing_name,
-        "fileName": f"{proj.drawing_name.replace(' ', '_')}.pdf",
-        "hasDocument": bool(proj.drawing_documents)
-    }]
+    items = []
+    if proj:
+        rows = db.execute(
+            text("""
+                SELECT id, project_id, po_no, site_id, drawing_name, file_name,
+                       (drawing_documents IS NOT NULL AND drawing_documents <> '') AS has_doc
+                FROM project_civil_works
+                WHERE project_id = :pid
+                   OR (po_no = :pno AND site_id = :sid)
+                ORDER BY id ASC
+            """),
+            {"pid": proj.project_id, "pno": proj.po_no or "", "sid": proj.site_id or ""},
+        ).fetchall()
+        for r in rows:
+            dname = r[4] or ""
+            items.append({
+                "id": f"pm-cw-{r[0]}",
+                "civilWorkId": r[0],
+                "projectId": r[1] or proj.project_id,
+                "poNo": r[2] or proj.po_no or "",
+                "siteId": r[3] or proj.site_id or "",
+                "drawingName": dname,
+                "fileName": r[5] or f"{dname.replace(' ', '_')}.pdf",
+                "hasDocument": bool(r[6]),
+            })
+
+    if not items and proj and proj.drawing_name:
+        items.append({
+            "id": f"pm-cw-legacy-{proj.project_id}",
+            "projectId": proj.project_id,
+            "poNo": proj.po_no or "",
+            "siteId": proj.site_id or "",
+            "drawingName": proj.drawing_name,
+            "fileName": f"{proj.drawing_name.replace(' ', '_')}.pdf",
+            "hasDocument": bool(proj.drawing_documents)
+        })
     return {"success": True, "count": len(items), "data": items}
 
 
-@router.post("/dpr/civil-works", summary="Save Civil Works details in telecom_project in Project DB")
+@router.post("/dpr/civil-works", summary="Add Civil Works entry in Project DB (supports multiple rows per project)")
 def save_dpr_civil_works(
     payload: dict,
     db: Session = Depends(get_project_db)
 ):
     import base64
+    from sqlalchemy import text
     project_id = payload.get("projectId") or payload.get("project_id")
     po_no = payload.get("poNo") or payload.get("po_no")
     site_id = payload.get("siteId") or payload.get("site_id")
@@ -2955,11 +3037,54 @@ def save_dpr_civil_works(
     if not proj:
         raise HTTPException(status_code=404, detail="Project not found in telecom_project table")
 
+    _ensure_project_civil_works_table(db)
+
     drawing_name = (payload.get("drawingName") or payload.get("drawing_name") or "").strip()
+    file_name = (payload.get("fileName") or payload.get("file_name") or "").strip() or f"{drawing_name.replace(' ', '_')}.pdf"
     doc_data = payload.get("drawingDocuments") or payload.get("drawing_documents") or payload.get("fileData")
     if not doc_data:
         minimal_pdf = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj 3 0 obj<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R>>endobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000052 00000 n \n0000000101 00000 n \ntrailer<</Size 4/Root 1 0 R>>\nstartxref\n164\n%%EOF"
         doc_data = "data:application/pdf;base64," + base64.b64encode(minimal_pdf).decode("utf-8")
+
+    # Preserve any legacy single civil work on telecom_project before appending new rows
+    existing_cnt = db.execute(
+        text("""
+            SELECT COUNT(*) FROM project_civil_works
+            WHERE project_id = :pid OR (po_no = :pno AND site_id = :sid)
+        """),
+        {"pid": proj.project_id, "pno": proj.po_no or "", "sid": proj.site_id or ""},
+    ).scalar() or 0
+    if existing_cnt == 0 and proj.drawing_name:
+        db.execute(
+            text("""
+                INSERT INTO project_civil_works (project_id, po_no, site_id, drawing_name, file_name, drawing_documents)
+                VALUES (:pid, :pno, :sid, :dname, :fname, :docs)
+            """),
+            {
+                "pid": proj.project_id,
+                "pno": proj.po_no or "",
+                "sid": proj.site_id or "",
+                "dname": proj.drawing_name,
+                "fname": f"{proj.drawing_name.replace(' ', '_')}.pdf",
+                "docs": proj.drawing_documents,
+            },
+        )
+
+    new_id = db.execute(
+        text("""
+            INSERT INTO project_civil_works (project_id, po_no, site_id, drawing_name, file_name, drawing_documents)
+            VALUES (:pid, :pno, :sid, :dname, :fname, :docs)
+            RETURNING id
+        """),
+        {
+            "pid": proj.project_id,
+            "pno": proj.po_no or "",
+            "sid": proj.site_id or "",
+            "dname": drawing_name,
+            "fname": file_name,
+            "docs": doc_data,
+        },
+    ).scalar()
 
     proj.civil_works = True
     proj.drawing_name = drawing_name
@@ -2971,54 +3096,112 @@ def save_dpr_civil_works(
     return {
         "success": True,
         "data": {
-            "id": f"pm-cw-{proj.project_id}",
+            "id": f"pm-cw-{new_id}",
+            "civilWorkId": new_id,
             "projectId": proj.project_id,
             "poNo": proj.po_no or "",
             "siteId": proj.site_id or "",
-            "drawingName": proj.drawing_name,
-            "fileName": payload.get("fileName") or f"{proj.drawing_name.replace(' ', '_')}.pdf",
+            "drawingName": drawing_name,
+            "fileName": file_name,
             "hasDocument": True
         }
     }
 
 
-@router.delete("/dpr/civil-works", summary="Delete Civil Works details from telecom_project in Project DB")
+@router.delete("/dpr/civil-works", summary="Delete Civil Works details from Project DB")
 def delete_dpr_civil_works(
     project_id: Optional[str] = Query(None),
     po_no: Optional[str] = Query(None),
     site_id: Optional[str] = Query(None),
+    civil_work_ids: Optional[str] = Query(None),
     db: Session = Depends(get_project_db)
 ):
+    from sqlalchemy import text
     proj = _find_telecom_project(db, project_id=project_id, po_no=po_no, site_id=site_id)
-    if not proj:
-        from app.models.commercial_project import TelecomProject
-        proj = db.query(TelecomProject).filter(TelecomProject.drawing_name.isnot(None)).first()
-    if proj:
+    _ensure_project_civil_works_table(db)
+
+    id_list = []
+    if civil_work_ids:
+        for tok in str(civil_work_ids).split(","):
+            tok = tok.strip()
+            if tok.isdigit():
+                id_list.append(int(tok))
+
+    if id_list:
+        for cid in id_list:
+            db.execute(text("DELETE FROM project_civil_works WHERE id = :cid"), {"cid": cid})
+        if proj:
+            rem = db.execute(
+                text("SELECT COUNT(*) FROM project_civil_works WHERE project_id = :pid OR (po_no = :pno AND site_id = :sid)"),
+                {"pid": proj.project_id, "pno": proj.po_no or "", "sid": proj.site_id or ""},
+            ).scalar() or 0
+            if rem == 0:
+                proj.drawing_name = None
+                proj.drawing_documents = None
+        db.commit()
+    elif proj:
+        db.execute(
+            text("DELETE FROM project_civil_works WHERE project_id = :pid OR (po_no = :pno AND site_id = :sid)"),
+            {"pid": proj.project_id, "pno": proj.po_no or "", "sid": proj.site_id or ""},
+        )
         proj.drawing_name = None
         proj.drawing_documents = None
         db.commit()
     return {"success": True}
 
 
-@router.get("/dpr/civil-works/download", summary="Download Civil Works PDF from telecom_project in Project DB")
+@router.get("/dpr/civil-works/download", summary="Download Civil Works PDF from Project DB")
 def download_dpr_civil_works_pdf(
     project_id: Optional[str] = Query(None),
     po_no: Optional[str] = Query(None),
     site_id: Optional[str] = Query(None),
     drawing_name: Optional[str] = Query(None),
+    civil_work_id: Optional[int] = Query(None),
     db: Session = Depends(get_project_db)
 ):
     import base64
+    from sqlalchemy import text
+    _ensure_project_civil_works_table(db)
+
+    content = None
+    fname = f"{(drawing_name or 'Civil_Works_Drawing').replace(' ', '_')}.pdf"
+
+    if civil_work_id is not None:
+        row = db.execute(
+            text("SELECT drawing_name, file_name, drawing_documents FROM project_civil_works WHERE id = :cid"),
+            {"cid": civil_work_id},
+        ).fetchone()
+        if row and row[2]:
+            content = row[2]
+            fname = row[1] or f"{(row[0] or drawing_name or 'Civil_Works_Drawing').replace(' ', '_')}.pdf"
+
     proj = _find_telecom_project(db, project_id=project_id, po_no=po_no, site_id=site_id)
-    if not proj and drawing_name:
-        from app.models.commercial_project import TelecomProject
-        proj = db.query(TelecomProject).filter(TelecomProject.drawing_name == drawing_name).first()
-    if not proj or not proj.drawing_documents:
+    if not content and proj and drawing_name:
+        row = db.execute(
+            text("""
+                SELECT drawing_name, file_name, drawing_documents FROM project_civil_works
+                WHERE (project_id = :pid OR (po_no = :pno AND site_id = :sid))
+                  AND LOWER(TRIM(drawing_name)) = LOWER(TRIM(:dname))
+                ORDER BY id DESC LIMIT 1
+            """),
+            {"pid": proj.project_id, "pno": proj.po_no or "", "sid": proj.site_id or "", "dname": drawing_name},
+        ).fetchone()
+        if row and row[2]:
+            content = row[2]
+            fname = row[1] or f"{(row[0] or drawing_name).replace(' ', '_')}.pdf"
+
+    if not content:
+        if not proj and drawing_name:
+            from app.models.commercial_project import TelecomProject
+            proj = db.query(TelecomProject).filter(TelecomProject.drawing_name == drawing_name).first()
+        if proj and proj.drawing_documents:
+            content = proj.drawing_documents
+            fname = f"{(proj.drawing_name or drawing_name or 'Civil_Works_Drawing').replace(' ', '_')}.pdf"
+
+    if not content:
         minimal_pdf = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj 3 0 obj<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R>>endobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000052 00000 n \n0000000101 00000 n \ntrailer<</Size 4/Root 1 0 R>>\nstartxref\n164\n%%EOF"
         raw_bytes = minimal_pdf
-        fname = f"{(drawing_name or 'Civil_Works_Drawing').replace(' ', '_')}.pdf"
     else:
-        content = proj.drawing_documents
         if content.startswith("data:application/pdf;base64,"):
             raw_bytes = base64.b64decode(content.split(",", 1)[1])
         else:
@@ -3026,7 +3209,6 @@ def download_dpr_civil_works_pdf(
                 raw_bytes = base64.b64decode(content)
             except Exception:
                 raw_bytes = content.encode("utf-8")
-        fname = f"{(proj.drawing_name or drawing_name or 'Civil_Works_Drawing').replace(' ', '_')}.pdf"
 
     return Response(
         content=raw_bytes,

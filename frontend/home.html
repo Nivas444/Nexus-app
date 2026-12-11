@@ -4400,7 +4400,7 @@
               </div>
               <!-- 3. Right: Site ID / Site Name + Copy Icon (Right aligned) -->
               <div style="display: flex; align-items: center; justify-content: flex-end; gap: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                <span id="lblPmHeaderSiteInfo" onclick="openSiteInfoModal('Site ID / Site Name')" style="cursor: pointer; text-decoration: none !important; font-weight: 700; color: #ffffff;" title="Open Site Details">Site ID / Site Name</span>
+                <span id="lblPmHeaderSiteInfo" onclick="openSiteInfoModal(this.textContent)" style="cursor: pointer; text-decoration: none !important; font-weight: 700; color: #ffffff;" title="Open Site Details">Site ID / Site Name</span>
                 <button type="button" class="btn-pm-copy" id="btnPmCopySiteId" onclick="copyPmHeaderValue('siteId', 'Site ID')" title="Copy Site ID" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center; flex-shrink: 0;">
                   <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 17px; height: 17px; display: block;">
                 </button>
@@ -17923,7 +17923,7 @@
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
   <script src="assets/js/components/excel-filters.js?v=20261205_03"></script>
-  <script src="assets/js/home.js?v=20261211_10"></script>
+  <script src="assets/js/home.js?v=20261211_14"></script>
 </body>
 
 </html>

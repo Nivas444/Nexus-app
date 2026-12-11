@@ -901,6 +901,7 @@ def get_project_infra_items(
     # Lookup real infra_description from Master DB indus_customer_gbpa_infra
     gbpa_desc_by_name: Dict[str, str] = {}
     gbpa_desc_by_cat: Dict[str, str] = {}
+    gbpa_valid_descs_by_key: Dict[str, set] = {}
     try:
         gbpa_rows = master_db.query(
             IndusCustomerGbpaInfra.item_name,
@@ -915,9 +916,13 @@ def get_project_infra_items(
             if not desc:
                 continue
             if g.item_name:
-                gbpa_desc_by_name.setdefault(str(g.item_name).strip().lower(), desc)
+                nk = str(g.item_name).strip().lower()
+                gbpa_desc_by_name.setdefault(nk, desc)
+                gbpa_valid_descs_by_key.setdefault(nk, set()).add(desc.lower())
             if g.infra_category:
-                gbpa_desc_by_cat.setdefault(str(g.infra_category).strip().lower(), desc)
+                ck = str(g.infra_category).strip().lower()
+                gbpa_desc_by_cat.setdefault(ck, desc)
+                gbpa_valid_descs_by_key.setdefault(ck, set()).add(desc.lower())
     except Exception:
         pass
 
@@ -933,8 +938,12 @@ def get_project_infra_items(
         cat_low = cat_str.lower()
         saved_desc = str(r.infra_description or "").strip()
         gbpa_desc = gbpa_desc_by_name.get(cat_low) or gbpa_desc_by_cat.get(cat_low) or ""
-        # Prefer GBPA infra_description if saved_desc is empty or mirrors item_name/category
-        resolved_desc = gbpa_desc if (gbpa_desc and (not saved_desc or saved_desc.lower() == cat_low)) else (saved_desc or gbpa_desc)
+        valid_descs = gbpa_valid_descs_by_key.get(cat_low) or set()
+        # Use GBPA infra_description if saved_desc is empty or is not a valid GBPA infra description (e.g. legacy item_description)
+        if gbpa_desc and (not saved_desc or (valid_descs and saved_desc.lower() not in valid_descs) or saved_desc.lower() == cat_low):
+            resolved_desc = gbpa_desc
+        else:
+            resolved_desc = saved_desc or gbpa_desc
         raw_status = str(r.status or "").strip()
         if raw_status.lower() == "active":
             dt_up = str(r.document_type or "").strip().upper()
@@ -1357,10 +1366,12 @@ def list_warehouse_min_records(
                 "transport": {},
                 "items": [],
             }
-        # Prefer Ready to Dispatch if any row reached it
+        # Prefer higher-stage MIN status (Ready to Dispatch > To Be Dispatch > To Be Prepare)
         row_st = str(m.get("minStatus") or "").strip()
-        if row_st == "Ready to Dispatch":
-            grouped[site_key]["status"] = "Ready to Dispatch"
+        _min_prio = {"ready to dispatch": 3, "to be dispatch": 2, "to be prepare": 1}
+        cur_st = str(grouped[site_key].get("status") or "").strip()
+        if _min_prio.get(row_st.lower(), 0) > _min_prio.get(cur_st.lower(), 0):
+            grouped[site_key]["status"] = row_st
 
         gbpa_list = m.get("gbpaMaterials") or []
         qty_val = float(m.get("raw_mir") or 0)

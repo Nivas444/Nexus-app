@@ -681,9 +681,17 @@ class CommercialProjectService:
         except Exception:
             pass
 
+        site_name_by_id: Dict[str, str] = {}
+        for p in projects:
+            sk_map = str(p.site_id or "").strip().lower()
+            sn_map = str(p.site_name or "").strip().lower()
+            if sk_map and sn_map:
+                site_name_by_id[sk_map] = sn_map
+
         mat_by_po_site: Dict[Tuple[str, str], List[Any]] = {}
         mat_by_po: Dict[str, List[Any]] = {}
         mat_by_site: Dict[str, List[Any]] = {}
+        mat_by_site_name: Dict[str, List[Any]] = {}
         try:
             mat_rows = self.db.query(
                 ProjectMaterial.po_no,
@@ -695,22 +703,32 @@ class CommercialProjectService:
                 ProjectMaterial.min_number,
                 ProjectMaterial.mr_number,
                 ProjectMaterial.min_received_by,
+                ProjectMaterial.min_status,
             ).all()
             for mr in mat_rows:
                 pk = str(mr[0] or "").strip().lower()
                 sk = str(mr[1] or "").strip().lower()
+                sn = site_name_by_id.get(sk, "")
                 if pk and sk:
                     mat_by_po_site.setdefault((pk, sk), []).append(mr)
                 if pk:
                     mat_by_po.setdefault(pk, []).append(mr)
                 if sk:
                     mat_by_site.setdefault(sk, []).append(mr)
+                if sn:
+                    mat_by_site_name.setdefault(sn, []).append(mr)
         except Exception:
             pass
 
         def _derive_mat_status(rows_list: List[Any], has_tsp: bool) -> str:
             if not rows_list:
                 return "Pending" if has_tsp else ""
+            # Prefer persisted Warehouse MIN status (min_status) if present
+            min_statuses = [str(m[9] or "").strip() for m in rows_list if len(m) > 9 and str(m[9] or "").strip()]
+            if min_statuses:
+                priority = {"ready to dispatch": 3, "to be dispatch": 2, "to be prepare": 1}
+                best = max(min_statuses, key=lambda s: priority.get(s.lower(), 0))
+                return best
             if any((float(m[5] or 0) > 0) or (m[8] and str(m[8]).strip()) for m in rows_list):
                 return "Received"
             if any((float(m[4] or 0) > 0) or (m[6] and str(m[6]).strip()) for m in rows_list):
@@ -727,9 +745,10 @@ class CommercialProjectService:
             item = self._map_project_to_item(p, today)
             pk = (p.po_no or "").strip().lower()
             sk = (p.site_id or "").strip().lower()
+            sn = (p.site_name or "").strip().lower()
             loc = (
                 site_loc_by_code.get(sk)
-                or site_loc_by_name.get((p.site_name or "").strip().lower())
+                or site_loc_by_name.get(sn)
             )
             if loc:
                 item.district = loc[0]
@@ -743,7 +762,13 @@ class CommercialProjectService:
             item.stn = ", ".join(dict.fromkeys(stn_list)) if stn_list else ""
             item.srn = ", ".join(dict.fromkeys(srn_list)) if srn_list else ""
 
-            m_rows = mat_by_po_site.get((pk, sk)) or mat_by_po.get(pk) or mat_by_site.get(sk) or []
+            m_rows = (
+                mat_by_po_site.get((pk, sk))
+                or mat_by_site.get(sk)
+                or mat_by_site_name.get(sn)
+                or mat_by_po.get(pk)
+                or []
+            )
             item.materials = _derive_mat_status(m_rows, bool(p.tsp_materials))
             items.append(item)
 

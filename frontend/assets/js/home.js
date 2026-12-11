@@ -993,6 +993,12 @@ window.loadProjectInfraFromApi = async function() {
     // Also fetch GBPA Infra table descriptions so Infra Description shows actual GBPA Infra description (not Item Description)
     const gbpaInfraDescByCat = {};
     const gbpaInfraDescByCode = {};
+    const gbpaValidDescsByKey = {};
+    const _addValidDesc = (key, desc) => {
+      if (!key || !desc) return;
+      if (!gbpaValidDescsByKey[key]) gbpaValidDescsByKey[key] = new Set();
+      gbpaValidDescsByKey[key].add(desc.toLowerCase());
+    };
     if (window.NexusApi && window.NexusApi.indusGbpaInfra && typeof window.NexusApi.indusGbpaInfra.getAll === 'function') {
       try {
         const gInfraRes = await window.NexusApi.indusGbpaInfra.getAll({ status: 'Active', page: 1, page_size: 500 });
@@ -1004,9 +1010,18 @@ window.loadProjectInfraFromApi = async function() {
           const iName = String(it.item_name || it.itemName || '').trim().toLowerCase();
           const iCat = String(it.infra_category || it.infraCategory || '').trim().toLowerCase();
           const iCode = String(it.item_code || it.itemCode || '').trim().toLowerCase();
-          if (iName && !gbpaInfraDescByCat[iName]) gbpaInfraDescByCat[iName] = desc;
-          if (iCat && !gbpaInfraDescByCat[iCat]) gbpaInfraDescByCat[iCat] = desc;
-          if (iCode && !gbpaInfraDescByCode[iCode]) gbpaInfraDescByCode[iCode] = desc;
+          if (iName) {
+            if (!gbpaInfraDescByCat[iName]) gbpaInfraDescByCat[iName] = desc;
+            _addValidDesc(iName, desc);
+          }
+          if (iCat) {
+            if (!gbpaInfraDescByCat[iCat]) gbpaInfraDescByCat[iCat] = desc;
+            _addValidDesc(iCat, desc);
+          }
+          if (iCode) {
+            if (!gbpaInfraDescByCode[iCode]) gbpaInfraDescByCode[iCode] = desc;
+            _addValidDesc(iCode, desc);
+          }
         });
       } catch (e) {}
     }
@@ -1021,10 +1036,15 @@ window.loadProjectInfraFromApi = async function() {
       const memSaved = filledMap[catKey] || {};
       const saved = { ...dbSaved, ...memSaved };
       const resolvedCode = itemCodeByCat[catKey] || saved.itemCode || '';
-      const resolvedDocType = (resolvedCode && infraTypeByCode[resolvedCode.toLowerCase()]) || infraTypeByCat[catKey] || saved.docType || '';
-      const gbpaDesc = (resolvedCode && gbpaInfraDescByCode[resolvedCode.toLowerCase()]) || gbpaInfraDescByCat[catKey] || '';
+      const codeKey = resolvedCode ? resolvedCode.toLowerCase() : '';
+      const resolvedDocType = (codeKey && infraTypeByCode[codeKey]) || infraTypeByCat[catKey] || saved.docType || '';
+      const gbpaDesc = (codeKey && gbpaInfraDescByCode[codeKey]) || gbpaInfraDescByCat[catKey] || '';
+      const validSet = (codeKey && gbpaValidDescsByKey[codeKey]) || gbpaValidDescsByKey[catKey] || null;
       const rawSavedDesc = String(saved.infraDescription || '').trim();
-      const resolvedInfraDesc = (gbpaDesc && (!rawSavedDesc || rawSavedDesc.toLowerCase() === catKey)) ? gbpaDesc : (rawSavedDesc || gbpaDesc);
+      const isSavedValidGbpa = rawSavedDesc && validSet && validSet.has(rawSavedDesc.toLowerCase());
+      const resolvedInfraDesc = (gbpaDesc && (!rawSavedDesc || rawSavedDesc.toLowerCase() === catKey || (validSet && !isSavedValidGbpa)))
+        ? gbpaDesc
+        : (rawSavedDesc || gbpaDesc);
       projectInfraData.push({
         id: `pm-infra-${idx + 1}`,
         category: catName,
@@ -18580,11 +18600,12 @@ window.submitPmMaterialsCompletion = function() {
 
 window.loadWmMinFromApi = async function() {
   try {
+    window._whMinLastFetchedAt = Date.now();
     const res = await fetch('/api/v1/commercial/warehouse/min');
     if (!res.ok) return;
     const json = await res.json();
     if (json && json.success && Array.isArray(json.data)) {
-      window._whMinStatusBySite = window._whMinStatusBySite || {};
+      window._whMinStatusBySite = {};
       const prevByKey = new Map();
       (Array.isArray(wmMinDataStore) ? wmMinDataStore : []).forEach(prev => {
         if (!prev || /^wm-min-[1-4]$/.test(String(prev.id || ''))) return;
@@ -18593,13 +18614,13 @@ window.loadWmMinFromApi = async function() {
       });
 
       const nextList = json.data.map(dbRow => {
-        if (dbRow.siteName) window._whMinStatusBySite[String(dbRow.siteName).trim().toLowerCase()] = dbRow.status || 'To Be Prepare';
-        if (dbRow.siteId) window._whMinStatusBySite[String(dbRow.siteId).trim().toLowerCase()] = dbRow.status || 'To Be Prepare';
+        const dbStatus = String(dbRow.status || 'To Be Prepare').trim();
+        if (dbRow.siteName) window._whMinStatusBySite[String(dbRow.siteName).trim().toLowerCase()] = dbStatus;
+        if (dbRow.siteId) window._whMinStatusBySite[String(dbRow.siteId).trim().toLowerCase()] = dbStatus;
         const prev = prevByKey.get(String(dbRow.id)) || (dbRow.siteId ? prevByKey.get(String(dbRow.siteId).trim().toLowerCase()) : null);
-        const merged = { ...dbRow, isApprovedFromPm: true };
-        if (prev && prev.status === 'Ready to Dispatch') {
-          merged.status = 'Ready to Dispatch';
-          merged.transport = prev.transport || merged.transport || {};
+        const merged = { ...dbRow, status: dbStatus, isApprovedFromPm: true };
+        if (prev && prev.transport && Object.keys(prev.transport).length > 0 && (!merged.transport || Object.keys(merged.transport).length === 0)) {
+          merged.transport = prev.transport;
         }
         return merged;
       });
@@ -38664,6 +38685,12 @@ function loadWorklistDataset() {
         loadCommercialProjectsFromApi().finally(() => {
           window._fetchingCommercialProjects = false;
         });
+      }
+    }
+    if (isPmProjectListView && typeof window.loadWmMinFromApi === 'function') {
+      const lastMinFetch = window._whMinLastFetchedAt || 0;
+      if ((Date.now() - lastMinFetch) > 1500) {
+        window.loadWmMinFromApi();
       }
     }
     if (currentWorklistView === 'new_project') {

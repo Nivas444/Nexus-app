@@ -247,31 +247,34 @@ async function loadCommercialProjectsFromApi() {
     }
   }
 
-  // Always re-sync all dependent commercial datasets when commercialWorklistData is updated
+  // Always re-sync all dependent commercial datasets in parallel when commercialWorklistData is updated
   if (typeof syncCommercialJmsDataWithNewProject === 'function') syncCommercialJmsDataWithNewProject();
   if (typeof syncCommercialPoAmendDataWithNewProject === 'function') syncCommercialPoAmendDataWithNewProject();
-  if (typeof loadCommercialPoAmendFromApi === 'function') {
-    try { await loadCommercialPoAmendFromApi(); } catch (e) { console.error('Failed to load PO Amend from API:', e); }
-  }
   if (typeof syncCommercialWccDataWithNewProject === 'function') syncCommercialWccDataWithNewProject();
-  if (typeof loadCommercialWccFromApi === 'function') {
-    try { await loadCommercialWccFromApi(); } catch (e) { console.error('Failed to load WCC from API:', e); }
-  }
   if (typeof syncCommercialInvoiceDataWithNewProject === 'function') syncCommercialInvoiceDataWithNewProject();
-
-  if (typeof loadCommercialInvoiceFromApi === 'function') {
-    try { await loadCommercialInvoiceFromApi(); } catch (e) { console.error('Failed to load Invoice from API:', e); }
-  }
   if (typeof syncCommercialReceivableDataWithNewProject === 'function') syncCommercialReceivableDataWithNewProject();
-
-  if (typeof loadCommercialReceivableFromApi === 'function') {
-    try { await loadCommercialReceivableFromApi(); } catch (e) { console.error('Failed to load Receivable from API:', e); }
-  }
-  if (typeof loadCommercialPoToBeOpenFromApi === 'function') {
-    loadCommercialPoToBeOpenFromApi().catch(e => console.error('Failed to load PO To Be Open from API:', e));
-  }
   if (typeof syncCommercialPoToBeOpenDataWithNewProject === 'function') syncCommercialPoToBeOpenDataWithNewProject();
   if (typeof syncCommercialEmailDataWithNewProject === 'function') syncCommercialEmailDataWithNewProject();
+
+  const _parallelCommercialLoads = [];
+  if (typeof loadCommercialPoAmendFromApi === 'function') {
+    _parallelCommercialLoads.push(loadCommercialPoAmendFromApi().catch(e => console.error('Failed to load PO Amend from API:', e)));
+  }
+  if (typeof loadCommercialWccFromApi === 'function') {
+    _parallelCommercialLoads.push(loadCommercialWccFromApi().catch(e => console.error('Failed to load WCC from API:', e)));
+  }
+  if (typeof loadCommercialInvoiceFromApi === 'function') {
+    _parallelCommercialLoads.push(loadCommercialInvoiceFromApi().catch(e => console.error('Failed to load Invoice from API:', e)));
+  }
+  if (typeof loadCommercialReceivableFromApi === 'function') {
+    _parallelCommercialLoads.push(loadCommercialReceivableFromApi().catch(e => console.error('Failed to load Receivable from API:', e)));
+  }
+  if (typeof loadCommercialPoToBeOpenFromApi === 'function') {
+    _parallelCommercialLoads.push(loadCommercialPoToBeOpenFromApi().catch(e => console.error('Failed to load PO To Be Open from API:', e)));
+  }
+  if (_parallelCommercialLoads.length > 0) {
+    await Promise.allSettled(_parallelCommercialLoads);
+  }
 
   if (currentModule === 'worklist' && typeof currentWorklistView !== 'undefined') {
     if (currentWorklistView === 'new_project') {
@@ -1103,19 +1106,25 @@ window.getActiveDprProjectIdentifiers = function() {
 window.loadProjectDprDataFromApi = async function() {
   try {
     const ids = window.getActiveDprProjectIdentifiers();
-    const params = new URLSearchParams();
-    if (ids.poNo) params.set('po_no', ids.poNo);
-    if (ids.siteId) params.set('site_id', ids.siteId);
-    const res = await fetch(`/api/v1/commercial/dpr?${params.toString()}`);
-    if (res.ok) {
-      const json = await res.json();
-      const rawList = Array.isArray(json.data) ? json.data : [];
-      projectDprData = rawList.filter(r => {
-        const act = String(r.activity || r.taskname || '').trim().toLowerCase();
-        return act === 'project to be complete';
-      });
-    } else {
+    if (!ids.poNo && !ids.siteId) {
       projectDprData = [];
+    } else {
+      const params = new URLSearchParams();
+      if (ids.poNo) params.set('po_no', ids.poNo);
+      if (ids.siteId) params.set('site_id', ids.siteId);
+      const res = await fetch(`/api/v1/commercial/dpr?${params.toString()}`);
+      if (res.ok) {
+        const json = await res.json();
+        const rawList = Array.isArray(json.data) ? json.data : [];
+        // Exclude any Task-tab rows (status='Assigned' with taskname) and keep only real dpr table rows
+        projectDprData = rawList.filter(r => {
+          const st = String(r.status || '').trim().toLowerCase();
+          const tn = String(r.taskname || '').trim();
+          return !(st === 'assigned' && tn);
+        });
+      } else {
+        projectDprData = [];
+      }
     }
   } catch (err) {
     console.warn('Error loading DPR records from DB:', err);
@@ -7087,20 +7096,16 @@ async function loadPoAmendDetailFromApi(poNo, siteId) {
 }
 window.loadPoAmendDetailFromApi = loadPoAmendDetailFromApi;
 
-window.backToPoAmendList = async function() {
+window.backToPoAmendList = function() {
   currentWorklistView = 'po_amend';
   activeColumnFilters = {};
-  if (typeof loadCommercialPoAmendFromApi === 'function') {
-    try {
-      await loadCommercialPoAmendFromApi();
-    } catch (e) {
-      console.warn('Failed reloading PO Amend data from API:', e);
-    }
-  }
   loadWorklistDataset();
   updateURL();
   renderApp();
   showToast('Returned to PO Amend list');
+  if (typeof loadCommercialPoAmendFromApi === 'function') {
+    loadCommercialPoAmendFromApi().catch(e => console.warn('Failed reloading PO Amend data from API:', e));
+  }
 };
 
 window.togglePoAmendDetailRowSelect = function(lineId) {
@@ -8323,9 +8328,7 @@ function getDefaultWccDetailItems(poNo, baseAmt) {
 function getWccDetailItems(rowId) {
   const key = rowId || selectedWccRowId || 'default';
   if (!wccDetailItemsMap[key]) {
-    const parentRow = (typeof commercialWccData !== 'undefined' ? commercialWccData : []).find(r => String(r.id) === String(key)) || (defaultWccItems && defaultWccItems[0]);
-    const rawAmt = parentRow ? (parentRow.rawAmount || 245000) : 245000;
-    wccDetailItemsMap[key] = getDefaultWccDetailItems(parentRow ? parentRow.poNo : '', rawAmt);
+    wccDetailItemsMap[key] = [];
   }
   return wccDetailItemsMap[key];
 }
@@ -8567,22 +8570,18 @@ async function loadWccDetailFromApi(poNo, siteId) {
 }
 window.loadWccDetailFromApi = loadWccDetailFromApi;
 
-window.backToWccList = async function() {
+window.backToWccList = function() {
   const wccApprovalArea = document.getElementById('wccApprovalPendingSubmitArea');
   if (wccApprovalArea) wccApprovalArea.style.display = 'none';
   currentWorklistView = 'wcc';
   activeColumnFilters = {};
-  if (typeof loadCommercialWccFromApi === 'function') {
-    try {
-      await loadCommercialWccFromApi();
-    } catch (e) {
-      console.warn('Failed reloading WCC data from API:', e);
-    }
-  }
   loadWorklistDataset();
   updateURL();
   renderApp();
   showToast('Returned to WCC list');
+  if (typeof loadCommercialWccFromApi === 'function') {
+    loadCommercialWccFromApi().catch(e => console.warn('Failed reloading WCC data from API:', e));
+  }
 };
 
 window.toggleWccDetailRowSelect = function(lineId) {
@@ -16371,12 +16370,12 @@ window.savePmNewMountDetail = async function() {
     if (res.ok) {
       await window.loadPmPoleMountsFromApi();
     } else {
-      pmPoleMountDetailsData = [{ id: Date.now(), mountType, sector, height, azimuth }];
+      pmPoleMountDetailsData.push({ id: Date.now(), mountType, sector, height, azimuth });
       renderPmPoleMountDetailsTable();
     }
   } catch (err) {
     console.warn('Error saving pole mount to DB:', err);
-    pmPoleMountDetailsData = [{ id: Date.now(), mountType, sector, height, azimuth }];
+    pmPoleMountDetailsData.push({ id: Date.now(), mountType, sector, height, azimuth });
     renderPmPoleMountDetailsTable();
   }
 
@@ -18083,16 +18082,26 @@ window.openPmMaterialsDetailModal = async function(rowId) {
       const res = await window.NexusApi.commercial.getProjectMaterials(row.poNo || null, row.siteId || null);
       const rows = (res && Array.isArray(res.data)) ? res.data : (Array.isArray(res) ? res : []);
       const mapped = [];
+      const _isNumericUom = (v) => /^\d+(\.\d+)?$/.test(String(v ?? '').trim());
+      const _cleanMatDesc = (v) => String(v ?? '').replace(/\s*(?:\((?:Parent|Child)\)|-\s*Child\s*(?:Name|Component))\s*$/i, '').trim();
       rows.forEach((m, idx) => {
         const resolvedItemName = String(m.itemName || m.materialName || m.boqName || '').trim();
         const gbpaList = Array.isArray(m.gbpaMaterials) ? m.gbpaMaterials : [];
-        const rawDesc = String(m.materialsDescription || '').trim();
+        const rawDesc = _cleanMatDesc(m.materialsDescription || '');
         const poDesc = String(m.poDescription || '').trim();
+        const parentUom = !_isNumericUom(m.uom) ? String(m.uom || '').trim() : '';
+        const parentQtyNum = parseFloat(String(m.raw_mir ?? m.qty ?? m.mir ?? '0').replace(/,/g, '').trim()) || 0;
         const isDescPoLike = !rawDesc ||
           (poDesc && rawDesc.toLowerCase() === poDesc.toLowerCase()) ||
           (resolvedItemName && rawDesc.toLowerCase() === resolvedItemName.toLowerCase());
-        if (gbpaList.length > 0 && (isDescPoLike || gbpaList.some(gm => String(gm.materialDescription || '').trim().toLowerCase() === rawDesc.toLowerCase()))) {
+        if (gbpaList.length > 0 && (isDescPoLike || gbpaList.some(gm => _cleanMatDesc(gm.materialDescription || '').toLowerCase() === rawDesc.toLowerCase()))) {
           gbpaList.forEach((gm, gIdx) => {
+            const gmUomRaw = String(gm.uom || '').trim();
+            const resolvedGmUom = (gmUomRaw && !_isNumericUom(gmUomRaw)) ? gmUomRaw : parentUom;
+            const qtyPerUnit = (gm.qtyPerUnit !== undefined && gm.qtyPerUnit !== null && !isNaN(Number(gm.qtyPerUnit)))
+              ? Number(gm.qtyPerUnit)
+              : (_isNumericUom(gmUomRaw) ? Number(gmUomRaw) : 1);
+            const childQtyNum = parentQtyNum * (qtyPerUnit > 0 ? qtyPerUnit : 1);
             mapped.push({
               id: `${m.id || `pmat-${row.id}-${idx + 1}`}-g${gIdx + 1}`,
               materialManagementId: m.materialManagementId,
@@ -18100,9 +18109,10 @@ window.openPmMaterialsDetailModal = async function(rowId) {
               materialName: resolvedItemName,
               itemCode: m.itemCode || '',
               materialCode: gm.materialCode || '',
-              materialsDescription: String(gm.materialDescription || rawDesc || resolvedItemName).trim(),
-              uom: gm.uom || m.uom || '',
-              qty: m.qty || m.mir || '0.00',
+              materialsDescription: _cleanMatDesc(gm.materialDescription || rawDesc || resolvedItemName),
+              uom: resolvedGmUom,
+              parentUom: parentUom || resolvedGmUom,
+              qty: childQtyNum.toFixed(2),
               rate: m.raw_rate || m.rate || 0,
               selected: false,
               highlighted: false
@@ -18115,9 +18125,10 @@ window.openPmMaterialsDetailModal = async function(rowId) {
             materialType: m.materialType || '',
             materialName: resolvedItemName,
             itemCode: m.itemCode || '',
-            materialsDescription: rawDesc || resolvedItemName,
-            uom: m.uom || '',
-            qty: m.qty || m.mir || '0.00',
+            materialsDescription: isDescPoLike ? resolvedItemName : (rawDesc || resolvedItemName),
+            uom: parentUom,
+            parentUom: parentUom,
+            qty: parentQtyNum.toFixed(2),
             rate: m.raw_rate || m.rate || 0,
             selected: false,
             highlighted: false
@@ -18287,7 +18298,9 @@ window.renderPmMaterialItemDetailTable = function() {
         const n = parseFloat(String(x.qty ?? '0').replace(/,/g, '').trim());
         return acc + (isNaN(n) ? 0 : n);
       }, 0);
-      const uomVal = String(it.uom || (itemGroup.find(x => x.uom)?.uom) || '').trim();
+      const _isNumUom = (v) => /^\d+(\.\d+)?$/.test(String(v ?? '').trim());
+      const rawUom = String(it.parentUom || it.uom || (itemGroup.find(x => x.parentUom || x.uom)?.parentUom) || (itemGroup.find(x => x.uom && !_isNumUom(x.uom))?.uom) || '').trim();
+      const uomVal = _isNumUom(rawUom) ? '' : rawUom;
       uniqueNames.push({ name, uom: uomVal, totalQty });
     }
   });
@@ -40190,14 +40203,14 @@ window.submitAddStnDispatchForm = async function() {
             row.id = resJson.data.id;
             if (storeRow) storeRow.id = resJson.data.id;
           }
-          const nextResp = resJson.data.responsible || resolveStnResponsibleLabel({ status: nextStatus });
+          const nextResp = resJson.data.responsible || resolveStnResponsibleLabel({ status: nextStatus, receivedLocation: savedDispatchedLoc, isPermanentHighlighted: isDispatchReqPending });
           row.responsible = nextResp;
           if (storeRow) storeRow.responsible = nextResp;
         }
       }
     } catch(e) {
       console.warn('API error saving STN Dispatch:', e);
-      row.responsible = resolveStnResponsibleLabel({ status: nextStatus });
+      row.responsible = resolveStnResponsibleLabel({ status: nextStatus, receivedLocation: savedDispatchedLoc, isPermanentHighlighted: isDispatchReqPending });
       if (storeRow) storeRow.responsible = row.responsible;
     }
   }
@@ -41987,20 +42000,14 @@ window.openProjectBoqSubTable = function(boqName) {
   if (thead) {
     thead.innerHTML = `
       <tr class="master-view-header projects-view-header">
-        <th style="width: 42ch; min-width: 35ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; padding: 10px 8px;">
+        <th style="width: 58ch; min-width: 35ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; padding: 10px 8px;">
           <span>Material Name</span>
         </th>
-        <th style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; padding: 10px 8px;">
+        <th style="width: 14ch; min-width: 12ch; max-width: 16ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; padding: 10px 8px;">
           <span>UOM</span>
         </th>
-        <th style="width: 14ch; min-width: 14ch; max-width: 14ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; padding: 10px 8px;">
+        <th style="width: 16ch; min-width: 14ch; max-width: 18ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; padding: 10px 8px;">
           <span>Qty</span>
-        </th>
-        <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; white-space: nowrap; padding: 10px 8px;">
-          <span>Rate</span>
-        </th>
-        <th style="width: 16ch; min-width: 16ch; max-width: 16ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; white-space: nowrap; padding: 10px 8px;">
-          <span>Amount</span>
         </th>
       </tr>
     `;
@@ -42047,7 +42054,7 @@ window.openProjectBoqSubTable = function(boqName) {
     rows = [
       {
         id: `sub-${Date.now()}`,
-        materialDescription: activeSelectedBoqName + " - Child Component",
+        materialDescription: activeSelectedBoqName,
         uom: parent ? parent.uom : "SET",
         mir: parent ? parent.mir : "1.00",
         min: parent ? parent.min : "1.00",
@@ -42068,13 +42075,12 @@ window.openProjectBoqSubTable = function(boqName) {
       const qtyVal = (r.qty !== undefined && r.qty !== null && String(r.qty).trim() !== '')
         ? r.qty
         : (r.net || r.mir || '0.00');
+      const cleanDesc = String(r.materialDescription || r.materialName || '').replace(/\s*-\s*child\s*(?:name|component)\b/gi, '').trim();
       return `
       <tr class="projects-data-row" data-row-id="${r.id}" style="border-bottom: 1px solid #f1f5f9;">
-        <td style="width: 42ch; min-width: 35ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">${r.materialDescription || r.materialName || ''}</td>
-        <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; padding: 10px 14px;">${r.uom || ''}</td>
-        <td style="width: 14ch; min-width: 14ch; max-width: 14ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${qtyVal}</td>
-        <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; padding: 10px 14px; white-space: nowrap;">${r.rate || '0.00'}</td>
-        <td style="width: 16ch; min-width: 16ch; max-width: 16ch; text-align: right !important; padding: 10px 14px; font-weight: 600; white-space: nowrap;">${r.amount || '0.00'}</td>
+        <td style="width: 58ch; min-width: 35ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">${cleanDesc}</td>
+        <td style="width: 14ch; min-width: 12ch; max-width: 16ch; text-align: center !important; padding: 10px 14px;">${r.uom || ''}</td>
+        <td style="width: 16ch; min-width: 14ch; max-width: 18ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${qtyVal}</td>
       </tr>
     `;
     }).join('');
@@ -42237,14 +42243,13 @@ window.resolveWhMinStatusForSite = function(row) {
   const sName = String(row.siteName || row.site_name || '').trim().toLowerCase();
   const sId = String(row.siteId || row.site_id || '').trim().toLowerCase();
   const map = window._whMinStatusBySite || {};
-  if (sName && map[sName]) return map[sName];
-  if (sId && map[sId]) return map[sId];
+  if ((sName && map[sName]) || (sId && map[sId])) return 'Dispatch Pending';
   if (typeof wmMinDataStore !== 'undefined' && Array.isArray(wmMinDataStore)) {
     const match = wmMinDataStore.find(m =>
       (sName && String(m.siteName || '').trim().toLowerCase() === sName) ||
       (sId && String(m.siteId || '').trim().toLowerCase() === sId)
     );
-    if (match && match.status) return match.status;
+    if (match && match.status) return 'Dispatch Pending';
   }
   return row.materials || '';
 };
@@ -52064,16 +52069,16 @@ function applyFiltersAndRender() {
         if (sLower === 'transferred' || sLower === 'completed' || sLower === 'paid' || (transNum > 0 && payNum <= 0.005)) {
           return { label: 'Transferred', color: '#008744' };
         }
-        if (sLower.startsWith('pending with ')) {
-          return { label: rawStatus, color: '#d97706' };
+        const empName = String(row.statusEmployeeName || '').trim();
+        if (empName && empName.toLowerCase() !== 'transferred') {
+          return { label: empName, color: '#d97706' };
         }
-        if (sLower === 'submitted to master' || sLower === 'master pending' || sLower === 'approved') {
-          return { label: 'Pending with Master', color: '#d97706' };
+        // Remove designation prefix/labels if no employee name is returned
+        const cleaned = rawStatus.replace(/^pending\s+with\s+/i, '').trim();
+        if (['project manager', 'master', 'accounts manager', 'pending', 'submitted to master', 'master pending', 'approved', 'master approved', 'accounts pending'].includes(cleaned.toLowerCase())) {
+          return { label: '', color: '#d97706' };
         }
-        if (sLower === 'master approved' || sLower === 'accounts pending') {
-          return { label: 'Pending with Accounts Manager', color: '#d97706' };
-        }
-        return { label: 'Pending with Project Manager', color: '#d97706' };
+        return { label: cleaned, color: '#d97706' };
       };
       tbody.innerHTML = filteredDataset.map(row => {
         const stInfo = formatProjectExpenseStatus(row);
@@ -68221,7 +68226,7 @@ function renderBulkUploadTable() {
   updateBulkUploadFilterBtnStates();
 }
 
-window.downloadBulkUploadErrors = function(logId) {
+window.downloadBulkUploadErrors = async function(logId) {
   const log = bulkUploadHistoryData.find(r => String(r.id) === String(logId));
   if (!log) {
     showToast('Upload log record not found.');
@@ -68234,7 +68239,126 @@ window.downloadBulkUploadErrors = function(logId) {
   }
 
   const pageName = log.page || 'Bulk_Upload';
+  const pageLow = String(pageName).trim().toLowerCase();
+  const tabKeyLow = String(log.tabKey || '').trim().toLowerCase();
   const errors = Array.isArray(log.errors) && log.errors.length > 0 ? log.errors : [];
+  const cleanPageName = pageName.replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  const isProjectsOrPoBulk =
+    pageLow.includes('project') ||
+    pageLow === 'po' ||
+    pageLow.startsWith('po ') ||
+    pageLow.includes('po bulk') ||
+    pageLow.includes('po to be open') ||
+    tabKeyLow.includes('project') ||
+    tabKeyLow === 'po' ||
+    tabKeyLow.startsWith('po_');
+
+  if (isProjectsOrPoBulk) {
+    const projectErrorHeaders = [
+      'Customer',
+      'PO No',
+      'PO Date',
+      'PO Type',
+      'Project ID',
+      'Project Type',
+      'Sub-Project Type',
+      'Site ID',
+      'Site Name',
+      'PO Amount',
+      'Error Remarks'
+    ];
+
+    const pickField = (obj, candidates) => {
+      if (!obj || typeof obj !== 'object') return '';
+      const keyMap = {};
+      Object.keys(obj).forEach(k => {
+        keyMap[String(k).trim().toLowerCase().replace(/[\s_-]+/g, '')] = obj[k];
+      });
+      for (const c of candidates) {
+        const nk = String(c).trim().toLowerCase().replace(/[\s_-]+/g, '');
+        if (keyMap[nk] !== undefined && keyMap[nk] !== null && String(keyMap[nk]).trim() !== '') {
+          return String(keyMap[nk]);
+        }
+      }
+      return '';
+    };
+
+    const excelRows = [];
+    if (Array.isArray(log.errorRows) && log.errorRows.length > 0) {
+      log.errorRows.forEach(errRow => {
+        excelRows.push([
+          pickField(errRow, ['Customer', 'Customer Name', 'customer_name']),
+          pickField(errRow, ['PO No', 'PO Number', 'po_no', 'poNo']),
+          pickField(errRow, ['PO Date', 'po_date', 'poDate']),
+          pickField(errRow, ['PO Type', 'po_type', 'poType']),
+          pickField(errRow, ['Project ID', 'Project Code', 'project_id', 'project_code', 'projectId']),
+          pickField(errRow, ['Project Type', 'project_type', 'projectType']),
+          pickField(errRow, ['Sub-Project Type', 'Sub Project Type', 'sub_project_type', 'subProjectType']),
+          pickField(errRow, ['Site ID', 'site_id', 'siteId']),
+          pickField(errRow, ['Site Name', 'site_name', 'siteName']),
+          pickField(errRow, ['PO Amount', 'Amount', 'PO Value', 'po_amount', 'poAmount', 'po_total_amount']),
+          pickField(errRow, ['Error Remarks', 'Error', 'Remarks', 'error_remarks'])
+        ]);
+      });
+    } else if (errors.length > 0) {
+      errors.forEach(errItem => {
+        const errMsg = typeof errItem === 'object' ? JSON.stringify(errItem) : String(errItem || '');
+        excelRows.push(['', '', '', '', '', '', '', '', '', '', errMsg]);
+      });
+    } else {
+      excelRows.push(['', '', '', '', '', '', '', '', '', '', log.status || 'Validation error encountered during upload']);
+    }
+
+    try {
+      const token = (typeof getAuthToken === 'function' ? getAuthToken() : '') || localStorage.getItem('nexus_token') || sessionStorage.getItem('nexus_token') || '';
+      const headersReq = { 'Content-Type': 'application/json' };
+      if (token) headersReq['Authorization'] = `Bearer ${token}`;
+      const res = await fetch('/api/v1/commercial/projects/export-styled-excel', {
+        method: 'POST',
+        headers: headersReq,
+        body: JSON.stringify({
+          headers: projectErrorHeaders,
+          rows: excelRows,
+          filename_prefix: `${cleanPageName}_Upload_Errors`,
+          sheet_name: 'Error Report'
+        })
+      });
+      if (res.ok) {
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        const fileName = `${cleanPageName}_Upload_Errors_${Date.now()}.xlsx`;
+        link.setAttribute('href', url);
+        link.setAttribute('download', fileName);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        showToast(`Downloaded error report: ${fileName}`);
+        return;
+      }
+    } catch (e) {
+      console.warn('Styled Excel error export failed, falling back to CSV:', e);
+    }
+
+    // Fallback CSV with exact same headers if styled Excel endpoint is unreachable
+    const escapeCsvFallback = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const csvLines = [projectErrorHeaders.map(escapeCsvFallback).join(',')];
+    excelRows.forEach(r => csvLines.push(r.map(escapeCsvFallback).join(',')));
+    const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const fileName = `${cleanPageName}_Upload_Errors_${Date.now()}.csv`;
+    link.setAttribute('href', url);
+    link.setAttribute('download', fileName);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast(`Downloaded error report: ${fileName}`);
+    return;
+  }
 
   function escapeCsv(val) {
     if (val === null || val === undefined) return '""';
@@ -68301,7 +68425,6 @@ window.downloadBulkUploadErrors = function(logId) {
   const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
-  const cleanPageName = pageName.replace(/[^a-zA-Z0-9_-]/g, '_');
   const fileName = `${cleanPageName}_Upload_Errors_${Date.now()}.csv`;
   link.setAttribute('href', url);
   link.setAttribute('download', fileName);

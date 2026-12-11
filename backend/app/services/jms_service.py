@@ -43,11 +43,59 @@ class JmsService:
             query = query.filter(TelecomProject.site_id == site_id)
         return query.first()
 
+    def _get_project_context_fast(
+        self, po_no: str, site_id: Optional[str] = None, include_expense_sum: bool = False
+    ):
+        """
+        Single-round-trip fetch of TelecomProject + boolean document presence flags
+        (avoiding 4 lazy-loaded BYTEA blob queries) and optional expense sum.
+        """
+        has_amend_expr = or_(
+            TelecomProject.po_amendment_merged_document.isnot(None),
+            TelecomProject.po_amendment_merged_documents.isnot(None),
+        ).label("has_amend_doc")
+        has_jms_expr = or_(
+            TelecomProject.jms_merged_document.isnot(None),
+            TelecomProject.jms_merged_documents.isnot(None),
+        ).label("has_jms_doc")
+
+        cols = [TelecomProject, has_amend_expr, has_jms_expr]
+        if include_expense_sum:
+            exp_subq = self.project_db.query(
+                func.coalesce(func.sum(ProjectExpense.amount), 0)
+            ).filter(ProjectExpense.po_no == po_no)
+            if site_id:
+                exp_subq = exp_subq.filter(ProjectExpense.site_id == site_id)
+            cols.append(exp_subq.scalar_subquery().label("total_exp"))
+
+        query = self.project_db.query(*cols).filter(TelecomProject.po_no == po_no)
+        if site_id:
+            query = query.filter(TelecomProject.site_id == site_id)
+        row = query.first()
+        if not row:
+            exp_val = Decimal("0")
+            if include_expense_sum:
+                exp_q = self.project_db.query(
+                    func.coalesce(func.sum(ProjectExpense.amount), 0)
+                ).filter(ProjectExpense.po_no == po_no)
+                if site_id:
+                    exp_q = exp_q.filter(ProjectExpense.site_id == site_id)
+                exp_val = Decimal(str(exp_q.scalar() or 0))
+            return None, False, False, exp_val
+
+        proj = row[0]
+        has_amend = bool(row[1])
+        has_jms = bool(row[2])
+        exp_val = Decimal(str(row[3] or 0)) if include_expense_sum else Decimal("0")
+        return proj, has_amend, has_jms, exp_val
+
     def get_jms_po_details(self, po_no: str, site_id: Optional[str] = None) -> JmsPoDetailResponse:
         """
         Retrieve PO details, line items, and summary calculations from Nexus_Project DB.
         """
-        proj = self._get_project_context(po_no, site_id)
+        proj, _has_amend_doc, _has_jms_doc, total_expense_amount = self._get_project_context_fast(
+            po_no, site_id, include_expense_sum=True
+        )
         
         # Query line items for this PO (and site if provided)
         lines_query = self.project_db.query(TelecomIndusPo).filter(TelecomIndusPo.po_no == po_no)
@@ -142,13 +190,7 @@ class JmsService:
                 isAddedItem=is_added_item
             ))
 
-        # Query project expenses for scoped sum
-        exp_query = self.project_db.query(func.coalesce(func.sum(ProjectExpense.amount), 0)).filter(
-            ProjectExpense.po_no == po_no
-        )
-        if site_id:
-            exp_query = exp_query.filter(ProjectExpense.site_id == site_id)
-        total_expense_amount = Decimal(str(exp_query.scalar() or 0))
+        # Expense sum already fetched in _get_project_context_fast (single DB round-trip)
 
         # Check if submit is permitted
         can_submit = (len(line_items) > 0 and all(item.jmsStatus == "Approved" for item in line_items))
@@ -1000,7 +1042,7 @@ class JmsService:
         """
         Retrieve routed WCC PO details and line items (PO Difference >= 0 and JMS Qty != 0).
         """
-        proj = self._get_project_context(po_no, site_id)
+        proj, has_amend_doc, has_jms_doc, _ = self._get_project_context_fast(po_no, site_id)
 
         lines_query = self.project_db.query(TelecomIndusPo).filter(TelecomIndusPo.po_no == po_no)
         if site_id:
@@ -1062,14 +1104,9 @@ class JmsService:
         else:
             task = "WCC to be submit"
 
-        has_merged = bool(
-            proj and (
-                proj.po_amendment_merged_document or proj.po_amendment_merged_documents or
-                proj.jms_merged_document or proj.jms_merged_documents
-            )
-        )
+        has_merged = bool(proj and (has_amend_doc or has_jms_doc))
         if proj and proj.current_task == "Rejected":
-            has_merged = bool(proj.jms_merged_document or proj.jms_merged_documents)
+            has_merged = bool(has_jms_doc)
         wcc_date_str = proj.wcc_date.strftime("%d/%m/%Y") if (proj and getattr(proj, 'wcc_date', None)) else (proj.wcc_submission_date.strftime("%d/%m/%Y") if (proj and proj.wcc_submission_date) else None)
         po_date_str = proj.po_date.strftime("%d/%m/%Y") if (proj and proj.po_date) else None
         comp_date_str = proj.completion_date.strftime("%d/%m/%Y") if (proj and proj.completion_date) else (proj.po_amendment_completion_date.strftime("%d/%m/%Y") if (proj and proj.po_amendment_completion_date) else None)
@@ -1108,7 +1145,7 @@ class JmsService:
         """
         Retrieve routed PO Amend details and line items (PO Difference < 0).
         """
-        proj = self._get_project_context(po_no, site_id)
+        proj, has_amend_doc, has_jms_doc, _ = self._get_project_context_fast(po_no, site_id)
 
         lines_query = self.project_db.query(TelecomIndusPo).filter(TelecomIndusPo.po_no == po_no)
         if site_id:
@@ -1176,14 +1213,9 @@ class JmsService:
             task = "To Be Submit"
             po_status = "To Be Submit" if (proj and ("PO Amend" in (proj.po_status or "") or "to be submit" in (proj.po_status or "").lower())) else (proj.po_status if proj and proj.po_status else "Amend Requested")
 
-        has_merged = bool(
-            proj and (
-                proj.po_amendment_merged_document or proj.po_amendment_merged_documents or
-                proj.jms_merged_document or proj.jms_merged_documents
-            )
-        )
+        has_merged = bool(proj and (has_amend_doc or has_jms_doc))
         if proj and proj.current_task == "Rejected":
-            has_merged = bool(proj.jms_merged_document or proj.jms_merged_documents)
+            has_merged = bool(has_jms_doc)
         comp_date_str = proj.po_amendment_completion_date.strftime("%d/%m/%Y") if (proj and proj.po_amendment_completion_date) else None
         ref_id_val = (proj.po_reference_number or proj.po_amendment_ref_id) if proj else None
 

@@ -465,13 +465,14 @@ def get_project_expenses(
     po_no: Optional[str] = Query(None, description="PO Number to filter expenses"),
     site_id: Optional[str] = Query(None, description="Site ID to filter expenses"),
     db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
     _auth: AuthenticatedUser = Depends(get_current_user)
 ):
     """
     Returns expenses from project_expenses table linked to the specified PO Number.
     """
     service = CommercialProjectService(db)
-    items = service.get_project_expenses(po_no=po_no, site_id=site_id)
+    items = service.get_project_expenses(po_no=po_no, site_id=site_id, master_db=master_db)
     return {"success": True, "count": len(items), "data": items}
 
 
@@ -1150,7 +1151,7 @@ def export_pm_worklist_excel(
             val = ws.cell(row=row_idx, column=col_idx).value
             if val is not None:
                 max_len = max(max_len, len(str(val)))
-        ws.column_dimensions[col_letter].width = min(max(max_len + 4, 12), 45)
+        ws.column_dimensions[col_letter].width = min(max(max_len + 4, 12), 80)
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -1219,7 +1220,7 @@ def export_styled_excel(
             val = ws.cell(row=row_idx, column=col_idx).value
             if val is not None:
                 max_len = max(max_len, len(str(val)))
-        ws.column_dimensions[col_letter].width = min(max(max_len + 4, 12), 45)
+        ws.column_dimensions[col_letter].width = min(max(max_len + 4, 12), 80)
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -1654,11 +1655,11 @@ def list_dpr_records(
         q = q.filter(DprRecord.project_code == project_code.strip())
     all_rows = q.order_by(DprRecord.activity_tracking_id.asc()).all()
 
-    # Only include 'Project to be complete' tasks in the DPR page
+    # Exclude rows auto-inserted from the Task tab (status='Assigned' with taskname set);
+    # return real DPR records directly linked to the dpr table columns.
     rows = [
         r for r in all_rows
-        if (str(r.activity or "").strip().lower() == "project to be complete")
-        or (str(r.taskname or "").strip().lower() == "project to be complete")
+        if not (str(r.status or "").strip().lower() == "assigned" and str(r.taskname or "").strip())
     ]
     data = []
     for r in rows:
@@ -1670,21 +1671,21 @@ def list_dpr_records(
             s_parts = [p.strip() for p in str(r.ptw_status or "").split(",")] if r.ptw_status else []
             for idx_p, pt in enumerate(t_parts):
                 p_num = n_parts[idx_p] if idx_p < len(n_parts) and n_parts[idx_p] else ""
-                p_stat = s_parts[idx_p] if idx_p < len(s_parts) and s_parts[idx_p] else (r.ptw_status or ("Approval Pending" if p_num else ""))
+                p_stat = s_parts[idx_p] if idx_p < len(s_parts) and s_parts[idx_p] else (r.ptw_status or "")
                 ptw_entries.append((pt, p_num, p_stat))
         else:
             if r.e_ptw_number:
-                ptw_entries.append(("E-PTW", r.e_ptw_number, r.e_ptw_status or "Approval Pending"))
+                ptw_entries.append(("E-PTW", r.e_ptw_number, r.e_ptw_status or ""))
             if r.h_ptw_number:
-                ptw_entries.append(("H-PTW", r.h_ptw_number, r.h_ptw_status or "Approval Pending"))
+                ptw_entries.append(("H-PTW", r.h_ptw_number, r.h_ptw_status or ""))
             if r.m_ptw_number:
-                ptw_entries.append(("M-PTW", r.m_ptw_number, r.m_ptw_status or "Approval Pending"))
+                ptw_entries.append(("M-PTW", r.m_ptw_number, r.m_ptw_status or ""))
             if r.c_ptw_number:
-                ptw_entries.append(("C-PTW", r.c_ptw_number, r.c_ptw_status or "Approval Pending"))
+                ptw_entries.append(("C-PTW", r.c_ptw_number, r.c_ptw_status or ""))
             if not ptw_entries:
                 p_num = r.ptw_number or ""
                 p_type = r.ptw_type or ""
-                p_stat = r.ptw_status or ("Approval Pending" if p_num else "")
+                p_stat = r.ptw_status or ""
                 ptw_entries.append((p_type, p_num, p_stat))
 
         for pt_type, pt_num, pt_stat in ptw_entries:
@@ -1698,10 +1699,10 @@ def list_dpr_records(
                 "date": r.date.strftime("%d/%m/%Y") if r.date else "",
                 "ptwDate": r.date.strftime("%d/%m/%Y") if r.date else "",
                 "requestDate": r.date.strftime("%d/%m/%Y") if r.date else "",
-                "stage": r.stage or "Stage 1",
-                "activity": r.activity or r.taskname or "",
-                "startPhoto": r.start_photo or "View",
-                "endPhoto": r.end_photo or "View",
+                "stage": r.stage or "",
+                "activity": r.activity or "",
+                "startPhoto": r.start_photo or "",
+                "endPhoto": r.end_photo or "",
                 "status": r.status or "",
                 "ptwStatus": pt_stat,
                 "ptwType": pt_type,
@@ -1709,29 +1710,29 @@ def list_dpr_records(
                 "ptwNumber": pt_num,
                 "updateBy": r.team_leader or r.e_stag_supervisor or r.h_stag_supervisor or r.c_ptw_supervisor or "",
                 "photo": r.start_photo or r.end_photo or "",
-                "projectType": r.project_type or "New Build",
-                "subProjectType": r.sub_project_type or r.activity or "Civil Work",
+                "projectType": r.project_type or "",
+                "subProjectType": r.sub_project_type or "",
                 "supervisor": r.team_leader or r.e_stag_supervisor or r.h_stag_supervisor or r.c_ptw_supervisor or "",
                 "teamLeader": r.team_leader or r.e_stag_supervisor or r.h_stag_supervisor or r.c_ptw_supervisor or "",
                 "auditEngineer": r.audit_engineer_name or "",
                 "auditEngineerName": r.audit_engineer_name or "",
                 "auditEngineerContactNumber": r.audit_engineer_contact_number or "",
                 "mobileNumber": r.audit_engineer_contact_number or "",
-                "imapOffer": r.imap_offer or ("Completed" if r.i_map_check_out else "Pending"),
-                "checkIn": r.i_map_check_in.strftime("%I:%M %p") if r.i_map_check_in else "-",
-                "checkOut": r.i_map_check_out.strftime("%I:%M %p") if r.i_map_check_out else "-",
-                "hPtwNo": r.h_ptw_number or "-",
-                "hPtwDocs": r.h_ptw_documents or "View",
-                "hPtwStatus": r.h_ptw_status or "Pending",
-                "ePtwNo": r.e_ptw_number or "-",
-                "ePtwDocs": r.e_ptw_documents or "View",
-                "ePtwStatus": r.e_ptw_status or "Pending",
-                "cPtwNo": r.c_ptw_number or "-",
-                "cPtwDocs": r.c_ptw_documents or "View",
-                "cPtwStatus": r.c_ptw_status or "Pending",
-                "mPtwNo": r.m_ptw_number or "-",
-                "mPtwDocs": r.m_ptw_documents or "View",
-                "mPtwStatus": r.m_ptw_status or "Pending",
+                "imapOffer": r.imap_offer or "",
+                "checkIn": r.i_map_check_in.strftime("%I:%M %p") if r.i_map_check_in else "",
+                "checkOut": r.i_map_check_out.strftime("%I:%M %p") if r.i_map_check_out else "",
+                "hPtwNo": r.h_ptw_number or "",
+                "hPtwDocs": r.h_ptw_documents or "",
+                "hPtwStatus": r.h_ptw_status or "",
+                "ePtwNo": r.e_ptw_number or "",
+                "ePtwDocs": r.e_ptw_documents or "",
+                "ePtwStatus": r.e_ptw_status or "",
+                "cPtwNo": r.c_ptw_number or "",
+                "cPtwDocs": r.c_ptw_documents or "",
+                "cPtwStatus": r.c_ptw_status or "",
+                "mPtwNo": r.m_ptw_number or "",
+                "mPtwDocs": r.m_ptw_documents or "",
+                "mPtwStatus": r.m_ptw_status or "",
                 "taskname": r.taskname or "",
                 "siteVisitRequired": bool(r.site_visit_required),
                 "eStagSupervisor": r.e_stag_supervisor or "",
@@ -2455,50 +2456,6 @@ def create_dpr_tasks(
     for rec in created_rows:
         db.refresh(rec)
 
-    # Also insert a corresponding DPR record so the assigned task & members appear in the DPR page
-    try:
-        from app.models.commercial_project import DprRecord
-        assigned_names = ", ".join(dict.fromkeys(r.supervisor_name for r in created_rows if r.supervisor_name))
-        ptw_types = []
-        ptw_nums = []
-        if e_ptw:
-            ptw_types.append("E-PTW")
-            if e_ptw_id:
-                ptw_nums.append(e_ptw_id)
-        if h_ptw:
-            ptw_types.append("H-PTW")
-            if h_ptw_id:
-                ptw_nums.append(h_ptw_id)
-        if m_ptw:
-            ptw_types.append("M-PTW")
-            if m_ptw_id:
-                ptw_nums.append(m_ptw_id)
-        has_ptw = len(ptw_types) > 0
-        dpr_rec = DprRecord(
-            company_name="Nexus",
-            po_no=po_no,
-            site_id=site_id,
-            date=activity_date,
-            activity=task_name,
-            taskname=task_name,
-            status="Assigned",
-            site_visit_required=site_visit_required,
-            ptw_type=", ".join(ptw_types) if has_ptw else None,
-            ptw_number=", ".join(ptw_nums) if ptw_nums else None,
-            ptw_status="Approval Pending" if has_ptw else None,
-            e_ptw_number=e_ptw_id,
-            h_ptw_number=h_ptw_id,
-            m_ptw_number=m_ptw_id,
-            e_ptw_status="Approval Pending" if e_ptw else None,
-            h_ptw_status="Approval Pending" if h_ptw else None,
-            m_ptw_status="Approval Pending" if m_ptw else None,
-            team_leader=assigned_names or None,
-        )
-        db.add(dpr_rec)
-        db.commit()
-    except Exception:
-        db.rollback()
-
     return {
         "success": True,
         "count": len(created_rows),
@@ -2747,45 +2704,87 @@ def delete_dpr_survey(
 # POLE MOUNT ENDPOINTS (telecom_project / indus_project in Project DB by project_id & po_no)
 # --------------------------------------------------------------------------
 
-@router.get("/dpr/pole-mounts", summary="Get Pole Mount details from telecom_project in Project DB")
+def _ensure_project_pole_mounts_table(db: Session) -> None:
+    from sqlalchemy import text
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS project_pole_mounts (
+            id SERIAL PRIMARY KEY,
+            project_id INTEGER,
+            po_no VARCHAR(100),
+            site_id VARCHAR(100),
+            mount_type VARCHAR(100) NOT NULL,
+            sector VARCHAR(50),
+            height VARCHAR(50),
+            azimuth VARCHAR(50),
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """))
+    db.commit()
+
+
+@router.get("/dpr/pole-mounts", summary="Get Pole Mount details from Project DB")
 def list_dpr_pole_mounts(
     project_id: Optional[str] = Query(None),
     po_no: Optional[str] = Query(None),
     site_id: Optional[str] = Query(None),
     db: Session = Depends(get_project_db)
 ):
+    from sqlalchemy import text
     proj = _find_telecom_project(db, project_id=project_id, po_no=po_no, site_id=site_id)
-    if not proj or not proj.mount_type:
-        return {"success": True, "count": 0, "data": []}
+    _ensure_project_pole_mounts_table(db)
 
-    import json
     items = []
-    # Check if mount_type has single value while planning_boq or JSON stores multiple, or parse mount_type
-    sec_val = f"Sector {int(proj.sector)}" if proj.sector is not None and float(proj.sector).is_integer() else (str(proj.sector) if proj.sector is not None else "Sector 1")
-    if sec_val and not sec_val.lower().startswith("sector"):
-        sec_val = f"Sector {sec_val}"
-    h_val = f"{int(proj.height)}m" if proj.height is not None and float(proj.height).is_integer() else (f"{proj.height}m" if proj.height is not None else "30m")
-    az_val = str(int(proj.azimuth)) if proj.azimuth is not None and float(proj.azimuth).is_integer() else (str(proj.azimuth) if proj.azimuth is not None else "0")
+    if proj:
+        rows = db.execute(
+            text("""
+                SELECT id, project_id, po_no, site_id, mount_type, sector, height, azimuth
+                FROM project_pole_mounts
+                WHERE project_id = :pid
+                   OR (po_no = :pno AND site_id = :sid)
+                ORDER BY id ASC
+            """),
+            {"pid": proj.project_id, "pno": proj.po_no or "", "sid": proj.site_id or ""},
+        ).fetchall()
+        for r in rows:
+            items.append({
+                "id": f"pm-mount-{r[0]}",
+                "mountId": r[0],
+                "projectId": r[1] or proj.project_id,
+                "poNo": r[2] or proj.po_no or "",
+                "siteId": r[3] or proj.site_id or "",
+                "mountType": r[4] or "",
+                "sector": r[5] or "",
+                "height": r[6] or "",
+                "azimuth": r[7] or "",
+            })
 
-    items.append({
-        "id": f"pm-mount-{proj.project_id}",
-        "projectId": proj.project_id,
-        "poNo": proj.po_no or "",
-        "siteId": proj.site_id or "",
-        "mountType": proj.mount_type,
-        "sector": sec_val,
-        "height": h_val,
-        "azimuth": az_val
-    })
+    if not items and proj and proj.mount_type:
+        sec_val = f"Sector {int(proj.sector)}" if proj.sector is not None and float(proj.sector).is_integer() else (str(proj.sector) if proj.sector is not None else "Sector 1")
+        if sec_val and not sec_val.lower().startswith("sector"):
+            sec_val = f"Sector {sec_val}"
+        h_val = f"{int(proj.height)}m" if proj.height is not None and float(proj.height).is_integer() else (f"{proj.height}m" if proj.height is not None else "30m")
+        az_val = str(int(proj.azimuth)) if proj.azimuth is not None and float(proj.azimuth).is_integer() else (str(proj.azimuth) if proj.azimuth is not None else "0")
+
+        items.append({
+            "id": f"pm-mount-legacy-{proj.project_id}",
+            "projectId": proj.project_id,
+            "poNo": proj.po_no or "",
+            "siteId": proj.site_id or "",
+            "mountType": proj.mount_type,
+            "sector": sec_val,
+            "height": h_val,
+            "azimuth": az_val
+        })
     return {"success": True, "count": len(items), "data": items}
 
 
-@router.post("/dpr/pole-mounts", summary="Save Pole Mount details in telecom_project in Project DB")
+@router.post("/dpr/pole-mounts", summary="Add Pole Mount entry in Project DB (supports multiple rows per project)")
 def save_dpr_pole_mount(
     payload: dict,
     db: Session = Depends(get_project_db)
 ):
     from decimal import Decimal
+    from sqlalchemy import text
     project_id = payload.get("projectId") or payload.get("project_id")
     po_no = payload.get("poNo") or payload.get("po_no")
     site_id = payload.get("siteId") or payload.get("site_id")
@@ -2797,6 +2796,8 @@ def save_dpr_pole_mount(
     if not proj:
         raise HTTPException(status_code=404, detail="Project not found in telecom_project table")
 
+    _ensure_project_pole_mounts_table(db)
+
     mount_type = (payload.get("mountType") or payload.get("mount_type") or "").strip()
     sector_raw = payload.get("sector")
     height_raw = payload.get("height")
@@ -2805,6 +2806,57 @@ def save_dpr_pole_mount(
     sec_num = _parse_num_val(sector_raw, 1.0)
     h_num = _parse_num_val(height_raw, 30.0)
     az_num = _parse_num_val(azimuth_raw, 0.0)
+
+    sec_str = str(sector_raw).strip() if sector_raw and "sector" in str(sector_raw).lower() else f"Sector {int(sec_num)}"
+    h_str = str(height_raw).strip() if height_raw and "m" in str(height_raw).lower() else f"{int(h_num)}m"
+    az_str = str(int(az_num)) if float(az_num).is_integer() else str(az_num)
+
+    # Preserve any legacy single pole mount on telecom_project before appending new rows
+    existing_cnt = db.execute(
+        text("""
+            SELECT COUNT(*) FROM project_pole_mounts
+            WHERE project_id = :pid OR (po_no = :pno AND site_id = :sid)
+        """),
+        {"pid": proj.project_id, "pno": proj.po_no or "", "sid": proj.site_id or ""},
+    ).scalar() or 0
+    if existing_cnt == 0 and proj.mount_type:
+        leg_sec = f"Sector {int(proj.sector)}" if proj.sector is not None and float(proj.sector).is_integer() else (str(proj.sector) if proj.sector is not None else "Sector 1")
+        if leg_sec and not leg_sec.lower().startswith("sector"):
+            leg_sec = f"Sector {leg_sec}"
+        leg_h = f"{int(proj.height)}m" if proj.height is not None and float(proj.height).is_integer() else (f"{proj.height}m" if proj.height is not None else "30m")
+        leg_az = str(int(proj.azimuth)) if proj.azimuth is not None and float(proj.azimuth).is_integer() else (str(proj.azimuth) if proj.azimuth is not None else "0")
+        db.execute(
+            text("""
+                INSERT INTO project_pole_mounts (project_id, po_no, site_id, mount_type, sector, height, azimuth)
+                VALUES (:pid, :pno, :sid, :mtype, :sec, :h, :az)
+            """),
+            {
+                "pid": proj.project_id,
+                "pno": proj.po_no or "",
+                "sid": proj.site_id or "",
+                "mtype": proj.mount_type,
+                "sec": leg_sec,
+                "h": leg_h,
+                "az": leg_az,
+            },
+        )
+
+    new_id = db.execute(
+        text("""
+            INSERT INTO project_pole_mounts (project_id, po_no, site_id, mount_type, sector, height, azimuth)
+            VALUES (:pid, :pno, :sid, :mtype, :sec, :h, :az)
+            RETURNING id
+        """),
+        {
+            "pid": proj.project_id,
+            "pno": proj.po_no or "",
+            "sid": proj.site_id or "",
+            "mtype": mount_type,
+            "sec": sec_str,
+            "h": h_str,
+            "az": az_str,
+        },
+    ).scalar()
 
     proj.pole_mounts = True
     proj.mount_type = mount_type
@@ -2815,18 +2867,15 @@ def save_dpr_pole_mount(
     db.commit()
     db.refresh(proj)
 
-    sec_str = str(sector_raw) if sector_raw and "sector" in str(sector_raw).lower() else f"Sector {int(sec_num)}"
-    h_str = str(height_raw) if height_raw and "m" in str(height_raw).lower() else f"{int(h_num)}m"
-    az_str = str(int(az_num)) if float(az_num).is_integer() else str(az_num)
-
     return {
         "success": True,
         "data": {
-            "id": f"pm-mount-{proj.project_id}",
+            "id": f"pm-mount-{new_id}",
+            "mountId": new_id,
             "projectId": proj.project_id,
             "poNo": proj.po_no or "",
             "siteId": proj.site_id or "",
-            "mountType": proj.mount_type,
+            "mountType": mount_type,
             "sector": sec_str,
             "height": h_str,
             "azimuth": az_str
@@ -2834,18 +2883,26 @@ def save_dpr_pole_mount(
     }
 
 
-@router.delete("/dpr/pole-mounts", summary="Delete Pole Mount details from telecom_project in Project DB")
+@router.delete("/dpr/pole-mounts", summary="Delete Pole Mount details from Project DB")
 def delete_dpr_pole_mount(
     project_id: Optional[str] = Query(None),
     po_no: Optional[str] = Query(None),
     site_id: Optional[str] = Query(None),
+    mount_id: Optional[int] = Query(None),
     db: Session = Depends(get_project_db)
 ):
+    from sqlalchemy import text
     proj = _find_telecom_project(db, project_id=project_id, po_no=po_no, site_id=site_id)
-    if not proj:
-        from app.models.commercial_project import TelecomProject
-        proj = db.query(TelecomProject).filter(TelecomProject.mount_type.isnot(None)).first()
-    if proj:
+    _ensure_project_pole_mounts_table(db)
+
+    if mount_id is not None:
+        db.execute(text("DELETE FROM project_pole_mounts WHERE id = :mid"), {"mid": mount_id})
+        db.commit()
+    elif proj:
+        db.execute(
+            text("DELETE FROM project_pole_mounts WHERE project_id = :pid OR (po_no = :pno AND site_id = :sid)"),
+            {"pid": proj.project_id, "pno": proj.po_no or "", "sid": proj.site_id or ""},
+        )
         proj.mount_type = None
         proj.sector = None
         proj.height = None
@@ -3765,7 +3822,8 @@ def update_stn_dispatch_details(
         record = db.query(IndusProjectInfra).filter(IndusProjectInfra.document_number == str(stn_no).strip()).first()
 
     role_names = _build_stn_role_name_map(master_db)
-    resolved_resp = _resolve_stn_responsible(final_status, role_names)
+    has_ship_to = bool(final_location)
+    resolved_resp = _resolve_stn_responsible(final_status, role_names, has_ship_to=has_ship_to)
 
     if not record:
         record = IndusProjectInfra(

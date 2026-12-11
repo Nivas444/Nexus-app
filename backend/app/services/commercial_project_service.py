@@ -723,12 +723,10 @@ class CommercialProjectService:
         def _derive_mat_status(rows_list: List[Any], has_tsp: bool) -> str:
             if not rows_list:
                 return "Pending" if has_tsp else ""
-            # Prefer persisted Warehouse MIN status (min_status) if present
+            # When any status is updated/present in Warehouse MIN for this site, show "Dispatch Pending"
             min_statuses = [str(m[9] or "").strip() for m in rows_list if len(m) > 9 and str(m[9] or "").strip()]
             if min_statuses:
-                priority = {"ready to dispatch": 3, "to be dispatch": 2, "to be prepare": 1}
-                best = max(min_statuses, key=lambda s: priority.get(s.lower(), 0))
-                return best
+                return "Dispatch Pending"
             if any((float(m[5] or 0) > 0) or (m[8] and str(m[8]).strip()) for m in rows_list):
                 return "Received"
             if any((float(m[4] or 0) > 0) or (m[6] and str(m[6]).strip()) for m in rows_list):
@@ -4329,7 +4327,7 @@ class CommercialProjectService:
 
 
 
-    def get_project_expenses(self, po_no: Optional[str] = None, site_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    def get_project_expenses(self, po_no: Optional[str] = None, site_id: Optional[str] = None, master_db: Optional[Session] = None) -> List[Dict[str, Any]]:
 
         """
 
@@ -4435,6 +4433,54 @@ class CommercialProjectService:
                         site_name_by_id[sid] = sname
         except Exception:
             pass
+
+        # Build Master DB employee name lookup by designation for Expense Status column
+        emp_by_role: Dict[str, str] = {}
+        _opened_emp_mdb = False
+        _emp_mdb = master_db
+        try:
+            if _emp_mdb is None:
+                from app.db.session import SessionLocal
+                _emp_mdb = SessionLocal()
+                _opened_emp_mdb = True
+            from app.models.employee import CompanyEmployee
+            for emp_name, emp_desig, emp_st in _emp_mdb.query(
+                CompanyEmployee.employee_name,
+                CompanyEmployee.designation,
+                CompanyEmployee.status,
+            ).all():
+                if emp_st and str(emp_st).strip().lower() == "inactive":
+                    continue
+                nm = str(emp_name or "").strip()
+                dg = str(emp_desig or "").strip().lower()
+                if not nm or not dg:
+                    continue
+                if "project manager" in dg:
+                    emp_by_role.setdefault("project_manager", nm)
+                elif "account" in dg:
+                    emp_by_role.setdefault("accounts_manager", nm)
+                elif "master" in dg or dg == "manager":
+                    emp_by_role.setdefault("master", nm)
+                elif "supervisor" in dg:
+                    emp_by_role.setdefault("supervisor", nm)
+        except Exception:
+            pass
+        finally:
+            if _opened_emp_mdb and _emp_mdb is not None:
+                try:
+                    _emp_mdb.close()
+                except Exception:
+                    pass
+
+        def _resolve_expense_status_employee(raw_st: str, trans_v: float, pay_v: float) -> str:
+            sl = str(raw_st or "").strip().lower()
+            if sl in ("transferred", "completed", "paid") or (trans_v > 0 and pay_v <= 0.005):
+                return "Transferred"
+            if sl in ("submitted to master", "master pending", "approved") or "master" in sl:
+                return emp_by_role.get("master") or emp_by_role.get("project_manager") or ""
+            if sl in ("master approved", "accounts pending") or "account" in sl:
+                return emp_by_role.get("accounts_manager") or emp_by_role.get("master") or ""
+            return emp_by_role.get("project_manager") or ""
 
         # Build Master GST rate lookup by item code (with name/description fallback)
         gst_by_code = {}
@@ -4638,7 +4684,9 @@ class CommercialProjectService:
 
                 "whatsappNumber": exp.whatsapp_number or "",
 
-                "status": exp.status or ("Completed" if pay_amt == 0 and trans_amt > 0 else "Partially Transferred" if trans_amt > 0 else "Pending")
+                "status": exp.status or ("Completed" if pay_amt == 0 and trans_amt > 0 else "Partially Transferred" if trans_amt > 0 else "Pending"),
+
+                "statusEmployeeName": _resolve_expense_status_employee(exp.status or "", trans_amt, pay_amt)
 
             })
 
@@ -5270,6 +5318,31 @@ class CommercialProjectService:
                         gbpa_name_by_desc.setdefault(g_desc.lower(), g_name)
                         gbpa_desc_by_name.setdefault(g_name.lower(), g_desc)
 
+            prod_uom_by_desc: Dict[str, str] = {}
+            try:
+                from app.models.product import CompanyProduct
+                for cp_desc, cp_name, cp_uom in _mdb.query(
+                    CompanyProduct.material_description,
+                    CompanyProduct.product_name,
+                    CompanyProduct.uom,
+                ).all():
+                    u_str = str(cp_uom or "").strip()
+                    if not u_str:
+                        continue
+                    if cp_desc and str(cp_desc).strip():
+                        prod_uom_by_desc.setdefault(str(cp_desc).strip().lower(), u_str)
+                    if cp_name and str(cp_name).strip():
+                        prod_uom_by_desc.setdefault(str(cp_name).strip().lower(), u_str)
+            except Exception:
+                pass
+
+            def _is_numeric_str(val: str) -> bool:
+                try:
+                    float(str(val or "").strip())
+                    return True
+                except (ValueError, TypeError):
+                    return False
+
             for gm in _mdb.query(
                 IndusCustomerGbpaMaterial.item_code,
                 IndusCustomerGbpaMaterial.item_name,
@@ -5281,11 +5354,19 @@ class CommercialProjectService:
                 m_desc = str(gm.material_description or "").strip()
                 if not m_desc:
                     continue
+                raw_gm_uom = str(gm.uom or "").strip()
+                if raw_gm_uom and _is_numeric_str(raw_gm_uom):
+                    qty_per_unit = float(raw_gm_uom)
+                    resolved_gm_uom = prod_uom_by_desc.get(m_desc.lower(), "")
+                else:
+                    qty_per_unit = 1.0
+                    resolved_gm_uom = prod_uom_by_desc.get(m_desc.lower()) or raw_gm_uom
                 entry = {
                     "materialCode": str(gm.material_code or "").strip(),
                     "materialDescription": m_desc,
                     "materialType": str(gm.material_type or "").strip(),
-                    "uom": str(gm.uom or "").strip(),
+                    "uom": resolved_gm_uom,
+                    "qtyPerUnit": qty_per_unit,
                 }
                 gm_code = str(gm.item_code or "").strip().lower()
                 gm_name = str(gm.item_name or "").strip().lower()
@@ -5346,19 +5427,23 @@ class CommercialProjectService:
                     seen_gm.add(dk)
                     dedup_gbpa_mats.append(gm)
 
-            # Ensure Material Description is the actual material description, not the PO description
+            # Ensure Material Description is the actual material description, not the PO/GBPA description
+            import re as _re_mat
+            cleaned_raw_desc = _re_mat.sub(r"\s*(?:\((?:Parent|Child)\)|-\s*Child\s*(?:Name|Component))\s*$", "", raw_mat_desc, flags=_re_mat.IGNORECASE).strip()
             gbpa_po_desc = gbpa_desc_by_name.get(resolved_item_name.lower(), "")
             is_raw_desc_po_like = (
-                not raw_mat_desc
-                or (po_desc and raw_mat_desc.lower() == po_desc.lower())
-                or (gbpa_po_desc and raw_mat_desc.lower() == gbpa_po_desc.lower())
-                or (raw_mat_name and raw_mat_desc.lower() == raw_mat_name.lower())
-                or (resolved_item_name and raw_mat_desc.lower() == resolved_item_name.lower())
+                not cleaned_raw_desc
+                or (po_desc and cleaned_raw_desc.lower() == po_desc.lower())
+                or (gbpa_po_desc and cleaned_raw_desc.lower() == gbpa_po_desc.lower())
+                or (raw_mat_name and cleaned_raw_desc.lower() == raw_mat_name.lower())
+                or (resolved_item_name and cleaned_raw_desc.lower() == resolved_item_name.lower())
             )
             if dedup_gbpa_mats and is_raw_desc_po_like:
                 resolved_mat_desc = dedup_gbpa_mats[0]["materialDescription"]
+            elif is_raw_desc_po_like:
+                resolved_mat_desc = resolved_item_name
             else:
-                resolved_mat_desc = raw_mat_desc or resolved_item_name
+                resolved_mat_desc = cleaned_raw_desc or resolved_item_name
 
             req_qty = float(mat.request_qty or 0)
             disp_qty = float(mat.dispatched_qty or 0)

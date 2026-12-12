@@ -309,16 +309,21 @@ class IndusGbpaService:
         infra_enabled: bool,
         infra_type: Optional[str],
         old_item_name: Optional[str] = None,
+        customer_name: Optional[str] = None,
     ) -> None:
         """
-        Propagates GBPA infra_type changes (STN / SRN) to Project DB `indus_project_infra`
-        so both Projects -> Infra and Project Login -> STN/SRN stay immediately in sync.
+        Propagates GBPA infra_type changes (STN / SRN / STN / SRN) to Project DB `indus_project_infra`
+        so both Projects -> Infra (Doc Type column) and Project Login -> STN/SRN stay immediately in sync.
         """
         clean_name = str(item_name or "").strip()
         clean_old = str(old_item_name or "").strip()
         clean_code = str(item_code or "").strip()
-        clean_type = str(infra_type or "").strip().upper()
-        if clean_type not in ("STN", "SRN"):
+        raw_type = str(infra_type or "").strip().upper()
+        if raw_type in ("STN/SRN", "STN / SRN", "STN, SRN", "STN & SRN", "BOTH"):
+            clean_type = "STN / SRN"
+        elif raw_type in ("STN", "SRN"):
+            clean_type = raw_type
+        else:
             clean_type = None
         if not infra_enabled:
             clean_type = None
@@ -350,7 +355,7 @@ class IndusGbpaService:
                             er.infra_category = clean_name
 
                 # 2. If infra_enabled & STN/SRN, ensure rows exist for matching PO lines (or standalone GBPA item)
-                if infra_enabled and clean_type in ("STN", "SRN"):
+                if infra_enabled and clean_type in ("STN", "SRN", "STN / SRN"):
                     matched_po_lines = []
                     if clean_code:
                         matched_po_lines = (
@@ -380,7 +385,7 @@ class IndusGbpaService:
                                 pdb.add(
                                     IndusProjectInfra(
                                         company_name="Nexus",
-                                        customer_name=pl.customer_name or "Indus Tower Ltd",
+                                        customer_name=pl.customer_name or customer_name or "Indus Tower Ltd",
                                         po_no=pl.po_no,
                                         site_id=pl.site_id,
                                         document_type=clean_type,
@@ -396,7 +401,7 @@ class IndusGbpaService:
                         pdb.add(
                             IndusProjectInfra(
                                 company_name="Nexus",
-                                customer_name="Indus Tower Ltd",
+                                customer_name=customer_name or "Indus Tower Ltd",
                                 po_no=None,
                                 site_id=None,
                                 document_type=clean_type,
@@ -438,7 +443,12 @@ class IndusGbpaService:
         if resolved_default_cname:
             default_customer_name = resolved_default_cname
 
-        GBPA_TEMPLATE_HEADERS = [
+        GBPA_TEMPLATE_HEADERS_WITH_STN_SRN = [
+            "Item Code", "Item Name", "ItemType", "Item Description",
+            "Uom", "Rate", "HSN / SAC", "HSN / SAC Code", "Budget (%)",
+            "Non-standard", "Expenses", "Materials", "Infra", "STN", "SRN",
+        ]
+        GBPA_TEMPLATE_HEADERS_LEGACY = [
             "Item Code", "Item Name", "ItemType", "Item Description",
             "Uom", "Rate", "HSN / SAC", "HSN / SAC Code", "Budget (%)",
             "Non-standard", "Expenses", "Materials", "Infra",
@@ -448,7 +458,7 @@ class IndusGbpaService:
             file_content=file_content,
             filename=filename,
             template_label="GBPA",
-            expected_header_sets=[GBPA_TEMPLATE_HEADERS],
+            expected_header_sets=[GBPA_TEMPLATE_HEADERS_WITH_STN_SRN, GBPA_TEMPLATE_HEADERS_LEGACY],
         )
 
         def norm(h: str) -> str:
@@ -504,6 +514,22 @@ class IndusGbpaService:
                 materials_enabled_bool = _parse_bool(mat_val) if mat_val is not None else False
                 inf_val = get_val("Infra", "infra_enabled", default=None)
                 infra_enabled_bool = _parse_bool(inf_val) if inf_val is not None else False
+                stn_val = get_val("STN", "stn", default=None)
+                srn_val = get_val("SRN", "srn", default=None)
+                stn_bool = _parse_bool(stn_val) if stn_val is not None else False
+                srn_bool = _parse_bool(srn_val) if srn_val is not None else False
+
+                if stn_bool and srn_bool:
+                    infra_type_val = "STN / SRN"
+                elif stn_bool:
+                    infra_type_val = "STN"
+                elif srn_bool:
+                    infra_type_val = "SRN"
+                else:
+                    infra_type_val = None
+
+                if infra_type_val and not infra_enabled_bool:
+                    infra_enabled_bool = True
 
                 gbpa_record = IndusCustomerGbpa(
                     company_name="Nexus",
@@ -523,6 +549,7 @@ class IndusGbpaService:
                     expenses_enabled=expenses_enabled_bool,
                     materials_enabled=materials_enabled_bool,
                     infra_enabled=infra_enabled_bool,
+                    infra_type=infra_type_val,
                     status="Active"
                 )
                 new_records.append(gbpa_record)
@@ -558,6 +585,19 @@ class IndusGbpaService:
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"Database error during bulk insert: {str(e)}"
             )
+
+        # Propagate STN/SRN Doc Type to Project DB indus_project_infra for Infra page sync
+        for rec in new_records:
+            if rec.infra_enabled and rec.infra_type:
+                self._sync_gbpa_infra_to_project_db(
+                    item_name=rec.item_name,
+                    item_code=rec.item_code,
+                    item_description=rec.item_description,
+                    uom=rec.uom,
+                    infra_enabled=bool(rec.infra_enabled),
+                    infra_type=rec.infra_type,
+                    customer_name=rec.customer_name,
+                )
 
         return {
             "success": True,

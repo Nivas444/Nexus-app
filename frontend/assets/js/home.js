@@ -13991,9 +13991,9 @@ function renderIndusToolbar() {
         <button type="button" class="toolbar-icon-btn btn-edit-action" id="btnIndusGbpaEditRow" data-tooltip="View / Edit GBPA Item" aria-label="View / Edit GBPA" style="display: ${selectedGbpaRowId ? 'inline-flex' : 'none'};" onclick="openSelectedGbpaItem()">
           <img src="icons/Edit.svg" alt="Edit" class="toolbar-icon-img" width="28" height="28">
         </button>
-        <!-- Green CSV Upload Icon -->
-        <button type="button" class="toolbar-icon-btn btn-csv-action" id="btnIndusCsv" data-tooltip="CSV Upload" aria-label="CSV Upload">
-          <img src="icons/CSV download.svg" alt="CSV Upload" class="toolbar-icon-img" width="30" height="30">
+        <!-- Green CSV Download Icon -->
+        <button type="button" class="toolbar-icon-btn btn-csv-action" id="btnIndusCsv" data-tooltip="CSV Download" aria-label="CSV Download">
+          <img src="icons/CSV download.svg" alt="CSV Download" class="toolbar-icon-img" width="30" height="30">
         </button>
         <!-- Orange Bulk Upload Icon -->
         <button type="button" class="toolbar-icon-btn btn-doc-upload-action" id="btnIndusDocUpload" data-tooltip="Bulk Upload" aria-label="Bulk Upload">
@@ -14006,8 +14006,40 @@ function renderIndusToolbar() {
       </div>
     `;
 
-    document.getElementById('btnIndusCsv')?.addEventListener('click', () => {
-      triggerCsvUpload();
+    document.getElementById('btnIndusCsv')?.addEventListener('click', async () => {
+      const sourceRows = (typeof getFilteredDataset === 'function')
+        ? getFilteredDataset()
+        : ((typeof indusProductsData !== 'undefined' && Array.isArray(indusProductsData)) ? indusProductsData : (window.indusProductsData || []));
+      if (!sourceRows || sourceRows.length === 0) {
+        if (typeof showToast === 'function') showToast('No GBPA records available to download.');
+        return;
+      }
+      const headers = [
+        'Item Name', 'Item Code', 'Product Type', 'HSN/SAC', 'HSN/SAC Code',
+        'GST', 'UOM', 'Rate (₹)', 'Status'
+      ];
+      const fmtGst = (val) => {
+        if (val === null || val === undefined || String(val).trim() === '') return '';
+        const cleaned = String(val).replace(/%/g, '').trim();
+        const num = Number(cleaned);
+        return isNaN(num) ? String(val).trim() : `${num}%`;
+      };
+      const rowArrays = sourceRows.map(row => [
+        row.item_name || row.itemName || row.productName || '',
+        row.item_code || row.itemCode || '',
+        row.item_type || row.productType || row.itemType || '',
+        row.hsn_sac || row.hsnSacType || '',
+        row.hsn_sac_code || row.hsnSacCode || '',
+        fmtGst(row.gst_rate !== undefined ? row.gst_rate : row.gstRate),
+        row.uom || '',
+        row.rate !== undefined && row.rate !== null ? String(row.rate) : (row.activeRate || '0.00'),
+        row.status || 'Active'
+      ]);
+      const activeCust = (typeof window.getActiveGbpaCustomerName === 'function' ? window.getActiveGbpaCustomerName() : '') || 'Customer';
+      const safePrefix = `${activeCust.replace(/[^a-zA-Z0-9_-]+/g, '_')}_GBPA`;
+      if (typeof window.downloadStyledExcelFile === 'function') {
+        await window.downloadStyledExcelFile(safePrefix, 'GBPA Details', headers, rowArrays);
+      }
     });
     document.getElementById('btnIndusDocUpload')?.addEventListener('click', () => {
       triggerBulkUpload('GBPA');
@@ -14019,13 +14051,13 @@ function renderIndusToolbar() {
   }
 
   if (currentIndusSubpage === 'infra') {
-    // Indus Towers Infra Toolbar: Backward Icon on Left + CSV Upload + Orange Bulk Upload + Blue Plus (+) on Right
+    // Indus Towers Infra Toolbar: Backward Icon on Left + CSV Download + Orange Bulk Upload + Blue Plus (+) on Right
     toolbar.innerHTML = `
       <div class="toolbar-left">${universalBackBtnHtml}</div>
       <div class="toolbar-right">
-        <!-- Green CSV Upload Icon -->
-        <button type="button" class="toolbar-icon-btn btn-csv-action" id="btnIndusCsv" data-tooltip="CSV Upload" aria-label="CSV Upload">
-          <img src="icons/CSV download.svg" alt="CSV Upload" class="toolbar-icon-img" width="30" height="30">
+        <!-- Green CSV Download Icon -->
+        <button type="button" class="toolbar-icon-btn btn-csv-action" id="btnIndusCsv" data-tooltip="CSV Download" aria-label="CSV Download">
+          <img src="icons/CSV download.svg" alt="CSV Download" class="toolbar-icon-img" width="30" height="30">
         </button>
         <!-- Orange Bulk Upload Icon -->
         <button type="button" class="toolbar-icon-btn btn-doc-upload-action" id="btnIndusDocUpload" data-tooltip="Bulk Upload" aria-label="Bulk Upload">
@@ -14037,8 +14069,33 @@ function renderIndusToolbar() {
         </button>
       </div>
     `;
-    document.getElementById('btnIndusCsv')?.addEventListener('click', () => {
-      triggerCsvUpload();
+    document.getElementById('btnIndusCsv')?.addEventListener('click', async () => {
+      const sourceRows = (typeof getFilteredDataset === 'function')
+        ? getFilteredDataset()
+        : ((typeof indusInfraData !== 'undefined' && Array.isArray(indusInfraData)) ? indusInfraData : (window.indusInfraData || []));
+      if (!sourceRows || sourceRows.length === 0) {
+        if (typeof showToast === 'function') showToast('No infra records available to download.');
+        return;
+      }
+      const headers = [
+        'Infra Category', 'Infra Description', 'UOM', 'Commissioning', 'I - Map', 'Status'
+      ];
+      const rowArrays = sourceRows.map(row => {
+        const comm = row.commissioning ? (String(row.commissioning).toLowerCase().includes('no') ? 'No' : 'Yes') : 'No';
+        return [
+          row.infra_category || row.infraCategory || '',
+          row.infra_description || row.infraDescription || '',
+          row.uom || '',
+          comm,
+          row.i_map || row.iMap || 'No',
+          row.status || 'Active'
+        ];
+      });
+      const activeCust = (typeof window.getActiveGbpaCustomerName === 'function' ? window.getActiveGbpaCustomerName() : '') || 'Customer';
+      const safePrefix = `${activeCust.replace(/[^a-zA-Z0-9_-]+/g, '_')}_Infra`;
+      if (typeof window.downloadStyledExcelFile === 'function') {
+        await window.downloadStyledExcelFile(safePrefix, 'Infra Details', headers, rowArrays);
+      }
     });
     document.getElementById('btnIndusDocUpload')?.addEventListener('click', () => {
       triggerBulkUpload('Infra');
@@ -14434,9 +14491,6 @@ function renderIndusTableHead() {
           <span>UOM</span>
         </th>
         <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
-          <span>Make</span>
-        </th>
-        <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
           <span>Commissioning</span>
         </th>
         <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
@@ -14479,6 +14533,9 @@ function renderIndusTableHead() {
         </th>
         <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
           <span>HSN/SAC Code</span>
+        </th>
+        <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
+          <span>GST</span>
         </th>
         <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
           <span>UOM</span>
@@ -51312,7 +51369,6 @@ function applyFiltersAndRender() {
         const cat = row.infra_category || row.infraCategory || '';
         const desc = row.infra_description || row.infraDescription || '';
         const uom = row.uom || '';
-        const make = row.make || '';
         const comm = row.commissioning ? (String(row.commissioning).toLowerCase().includes('no') ? 'No' : (String(row.commissioning).toLowerCase().includes('yes') ? 'Yes' : 'Yes')) : 'No';
         const imap = row.i_map || row.iMap || 'No';
         const safeCat = String(cat).replace(/'/g, "\\'").replace(/"/g, '&quot;');
@@ -51324,7 +51380,6 @@ function applyFiltersAndRender() {
               <a href="#" class="req-link td-link-blue" onclick="handleInfraClick('${rowId}', '${safeCat}'); return false;" style="color: #0454e4; text-decoration: underline; text-decoration-color: #0454e4; text-underline-offset: 3px; font-weight: 600; cursor: pointer;">${desc}</a>
             </td>
             <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: left !important; padding: 10px 6px; white-space: nowrap; color: #1e293b;">${uom}</td>
-            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: left !important; padding: 10px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b;">${make}</td>
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 8px; white-space: nowrap; color: #1e293b;">${comm}</td>
             <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 6px; white-space: nowrap; color: #1e293b;">${imap}</td>
             <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 6px; white-space: nowrap;">
@@ -51351,6 +51406,10 @@ function applyFiltersAndRender() {
         const dispProductType = row.item_type || row.productType || row.itemType || '';
         const dispHsnSacType = row.hsn_sac || row.hsnSacType || '';
         const dispHsnSacCode = row.hsn_sac_code || row.hsnSacCode || '';
+        const rawGst = row.gst_rate !== undefined && row.gst_rate !== null ? row.gst_rate : row.gstRate;
+        const dispGst = (rawGst !== undefined && rawGst !== null && String(rawGst).trim() !== '')
+          ? (isNaN(Number(String(rawGst).replace(/%/g, '').trim())) ? String(rawGst).trim() : `${Number(String(rawGst).replace(/%/g, '').trim())}%`)
+          : '';
         const dispUom = row.uom || 'Pcs';
         const dispRate = row.rate !== undefined && row.rate !== null ? row.rate : (row.activeRate || '0.00');
         const isSelected = String(selectedGbpaRowId) === String(rowKey);
@@ -51368,6 +51427,7 @@ function applyFiltersAndRender() {
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 8px; white-space: nowrap; color: #1e293b;">${dispProductType}</td>
             <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 6px; white-space: nowrap; color: #1e293b;">${dispHsnSacType}</td>
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 8px; white-space: nowrap; color: #1e293b;">${dispHsnSacCode}</td>
+            <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 6px; white-space: nowrap; color: #1e293b;">${dispGst}</td>
             <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 6px; white-space: nowrap; color: #1e293b;">${dispUom}</td>
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; padding: 10px 12px; white-space: nowrap; color: #1e293b; font-weight: 600;">${dispRate}</td>
             <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 6px; white-space: nowrap;">
@@ -57340,6 +57400,8 @@ function openSideForm() {
         if (uomSelect) uomSelect.value = 'Pcs';
         const hsnSelect = document.getElementById('inpGbpaHsnSac');
         if (hsnSelect) hsnSelect.value = 'HSN';
+        const gstSelect = document.getElementById('inpGbpaGst');
+        if (gstSelect) gstSelect.value = '';
         const nsToggle = document.getElementById('inpGbpaNonStandardToggle');
         if (nsToggle) nsToggle.checked = false;
         const stToggle = document.getElementById('inpGbpaStatusToggle');
@@ -62281,8 +62343,8 @@ let isInfraFormEditing = false;
 function setInfraFormReadOnly(isReadOnly, isEditMode = false) {
   const form = document.getElementById('frmAddInfra');
   if (!form) return;
-  const editableFieldIds = ['inpInfraDescription', 'inpInfraUom', 'inpInfraMake'];
-  const allFieldIds = ['inpInfraCategory', 'inpInfraDescription', 'inpInfraUom', 'inpInfraMake'];
+  const editableFieldIds = ['inpInfraDescription', 'inpInfraUom'];
+  const allFieldIds = ['inpInfraCategory', 'inpInfraDescription', 'inpInfraUom'];
 
   allFieldIds.forEach(id => {
     const el = document.getElementById(id);
@@ -62397,7 +62459,6 @@ window.handleInfraClick = async function(infraId, infraCat) {
   if (document.getElementById('inpInfraCategory')) document.getElementById('inpInfraCategory').value = infra.infra_category || infra.infraCategory || '';
   if (document.getElementById('inpInfraDescription')) document.getElementById('inpInfraDescription').value = infra.infra_description || infra.infraDescription || '';
   if (document.getElementById('inpInfraUom')) document.getElementById('inpInfraUom').value = infra.uom || '';
-  if (document.getElementById('inpInfraMake')) document.getElementById('inpInfraMake').value = infra.make || '';
   
   const commVal = infra.commissioning;
   const isComm = commVal && !String(commVal).toLowerCase().includes('no') && !String(commVal).toLowerCase().includes('false');
@@ -62468,7 +62529,6 @@ document.addEventListener('DOMContentLoaded', () => {
       // Save Mode
       const infraDescription = document.getElementById('inpInfraDescription')?.value?.trim() || "";
       const uom = document.getElementById('inpInfraUom')?.value?.trim() || "";
-      const make = document.getElementById('inpInfraMake')?.value?.trim() || "";
       const commChk = document.getElementById('inpInfraCommissioningToggle');
       const commissioning = (commChk && commChk.checked) ? "Yes" : "No";
       const iMapChk = document.getElementById('inpInfraIMapToggle');
@@ -62479,7 +62539,6 @@ document.addEventListener('DOMContentLoaded', () => {
       const updatePayload = {
         infraDescription,
         uom,
-        make,
         commissioning,
         iMap,
         status
@@ -62961,8 +63020,8 @@ function setGbpaFormReadOnly(isReadOnly, isEditMode = false) {
   const form = document.getElementById('frmAddGbpa');
   if (!form) return;
 
-  const editableFieldIds = ['inpGbpaProductName', 'inpGbpaProductType', 'inpGbpaProductDescription', 'inpGbpaUom', 'inpGbpaRate', 'inpGbpaHsnSac', 'inpGbpaHsnSacCode', 'inpGbpaBudgetPercent', 'inpGbpaBudgetAmount', 'inpGbpaInfraType'];
-  const allFieldIds = ['inpGbpaItemCode', 'inpGbpaProductName', 'inpGbpaProductType', 'inpGbpaProductDescription', 'inpGbpaUom', 'inpGbpaRate', 'inpGbpaHsnSac', 'inpGbpaHsnSacCode', 'inpGbpaBudgetPercent', 'inpGbpaBudgetAmount', 'inpGbpaInfraType'];
+  const editableFieldIds = ['inpGbpaProductName', 'inpGbpaProductType', 'inpGbpaProductDescription', 'inpGbpaUom', 'inpGbpaRate', 'inpGbpaHsnSac', 'inpGbpaHsnSacCode', 'inpGbpaGst', 'inpGbpaBudgetPercent', 'inpGbpaBudgetAmount', 'inpGbpaInfraType'];
+  const allFieldIds = ['inpGbpaItemCode', 'inpGbpaProductName', 'inpGbpaProductType', 'inpGbpaProductDescription', 'inpGbpaUom', 'inpGbpaRate', 'inpGbpaHsnSac', 'inpGbpaHsnSacCode', 'inpGbpaGst', 'inpGbpaBudgetPercent', 'inpGbpaBudgetAmount', 'inpGbpaInfraType'];
 
   allFieldIds.forEach(id => {
     const el = document.getElementById(id);
@@ -63069,6 +63128,15 @@ window.openViewGbpaCard = async function(itemId) {
   if (document.getElementById('inpGbpaRate')) document.getElementById('inpGbpaRate').value = rateVal;
   if (document.getElementById('inpGbpaHsnSac')) document.getElementById('inpGbpaHsnSac').value = item.hsn_sac || item.hsnSacType || 'HSN';
   if (document.getElementById('inpGbpaHsnSacCode')) document.getElementById('inpGbpaHsnSacCode').value = item.hsn_sac_code || item.hsnSacCode || '';
+  if (document.getElementById('inpGbpaGst')) {
+    const rawGstVal = item.gst_rate !== undefined && item.gst_rate !== null ? item.gst_rate : item.gstRate;
+    let normalizedGst = '';
+    if (rawGstVal !== undefined && rawGstVal !== null && String(rawGstVal).trim() !== '') {
+      const numGst = Number(String(rawGstVal).replace(/%/g, '').trim());
+      normalizedGst = isNaN(numGst) ? String(rawGstVal).trim() : `${numGst}%`;
+    }
+    document.getElementById('inpGbpaGst').value = normalizedGst;
+  }
   if (document.getElementById('inpGbpaBudgetPercent')) document.getElementById('inpGbpaBudgetPercent').value = item.budget_percentage || item.budgetPercent || '';
   if (document.getElementById('inpGbpaBudgetAmount')) document.getElementById('inpGbpaBudgetAmount').value = item.budget_amount || item.budgetAmount || '';
 
@@ -63348,6 +63416,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const rate = document.getElementById('inpGbpaRate')?.value?.trim() || '0.00';
       const hsnSacType = document.getElementById('inpGbpaHsnSac')?.value?.trim() || 'HSN';
       const hsnSacCode = document.getElementById('inpGbpaHsnSacCode')?.value?.trim() || '';
+      const gstRate = document.getElementById('inpGbpaGst')?.value?.trim() || '';
       const budgetPercent = document.getElementById('inpGbpaBudgetPercent')?.value?.trim() || '';
       const budgetAmount = document.getElementById('inpGbpaBudgetAmount')?.value?.trim() || '';
       const statusChk = document.getElementById('inpGbpaStatusToggle');
@@ -63376,6 +63445,7 @@ document.addEventListener('DOMContentLoaded', () => {
         item_type: productType,
         hsn_sac: hsnSacType,
         hsn_sac_code: hsnSacCode,
+        gst_rate: gstRate || null,
         uom: uom,
         rate: rate,
         budget_percentage: budgetPercent,
@@ -68650,15 +68720,17 @@ currentBulkUploadFilterCol = null;
 
 function getCanonicalBulkUploadTabKey(pageName) {
   const p = String(pageName || '').trim().toLowerCase();
+  const activeCustId = (typeof window !== 'undefined' && (window.activeCustomerId || window.currentViewedCustomerId)) || '';
+  const custSuffix = activeCustId ? `__cust_${activeCustId}` : '';
   if (!p) return 'master_employee';
   if (p === 'employee' || p === 'master_employee' || p.includes('employee')) return 'master_employee';
   if (p === 'products' || p === 'product' || p === 'master_products') return 'master_products';
   if (p === 'expense' || p === 'master_expense' || p === 'master expense' || p === 'company expense' || p === 'company expenses') return 'master_expense';
-  if (p === 'materials' || p === 'gbpa materials' || p === 'indus_gbpa_materials' || (p.includes('gbpa') && p.includes('material')) || p.includes('material')) return 'indus_gbpa_materials';
-  if (p === 'gbpa expenses' || p === 'expenses' || p === 'indus_gbpa_expenses' || (p.includes('gbpa') && p.includes('expense'))) return 'indus_gbpa_expenses';
-  if (p === 'gbpa' || p === 'indus_gbpa' || p === 'customer products') return 'indus_gbpa';
-  if (p === 'infra' || p === 'indus_infra' || p.includes('infra')) return 'indus_infra';
-  if (p === 'site' || p === 'indus_site' || p === 'new site' || p === 'site contact' || p === 'site contacts' || p === 'site details') return 'indus_site';
+  if (p === 'materials' || p === 'gbpa materials' || p === 'indus_gbpa_materials' || (p.includes('gbpa') && p.includes('material')) || p.includes('material')) return `indus_gbpa_materials${custSuffix}`;
+  if (p === 'gbpa expenses' || p === 'expenses' || p === 'indus_gbpa_expenses' || (p.includes('gbpa') && p.includes('expense'))) return `indus_gbpa_expenses${custSuffix}`;
+  if (p === 'gbpa' || p === 'indus_gbpa' || p === 'customer products') return `indus_gbpa${custSuffix}`;
+  if (p === 'infra' || p === 'indus_infra' || p.includes('infra')) return `indus_infra${custSuffix}`;
+  if (p === 'site' || p === 'indus_site' || p === 'new site' || p === 'site contact' || p === 'site contacts' || p === 'site details') return `indus_site${custSuffix}`;
   if (p === 'po amend' || p === 'po amendment' || p === 'po_amend' || p === 'worklist_po_amend') return 'worklist_po_amend';
   if (p === 'new project' || p === 'new_project' || p === 'worklist_new_project') return 'worklist_new_project';
   if (p === 'wcc' || p === 'worklist_wcc') return 'worklist_wcc';
@@ -68667,6 +68739,25 @@ function getCanonicalBulkUploadTabKey(pageName) {
   if (p === 'po to be open' || p === 'po_to_be_open' || p === 'worklist_po_to_be_open') return 'worklist_po_to_be_open';
   if (['active_projects', 'yts', 'wip', 'hold', 'nr', 'stn', 'srn', 'jms', 'transport'].includes(p)) return `tab_${p}`;
   return p.replace(/\s+/g, '_');
+}
+
+function clearIndusKlSiteHistoryOnce() {
+  try {
+    if (localStorage.getItem('nexus_cleared_indus_kl_site_history_v1') === '1') return;
+    if (Array.isArray(bulkUploadHistoryData)) {
+      bulkUploadHistoryData = bulkUploadHistoryData.filter(entry => {
+        if (!entry || typeof entry !== 'object') return false;
+        const k = String(entry.tabKey || '').toLowerCase();
+        const p = String(entry.page || '').toLowerCase();
+        // Remove INDUS - KL (customer_id 257) and legacy unscoped site history entries
+        if (k === 'indus_site__cust_257' || k === 'indus_site') return false;
+        if (!entry.tabKey && (p === 'site' || p === 'indus_site' || p === 'site details' || p === 'new site')) return false;
+        return true;
+      });
+      localStorage.setItem('nexus_bulk_upload_history', JSON.stringify(bulkUploadHistoryData));
+    }
+    localStorage.setItem('nexus_cleared_indus_kl_site_history_v1', '1');
+  } catch (e) {}
 }
 
 function pruneBulkUploadHistory(maxPerTab = 10) {
@@ -68692,6 +68783,7 @@ function pruneBulkUploadHistory(maxPerTab = 10) {
 }
 
 function getBulkUploadHistoryForCurrentTab() {
+  clearIndusKlSiteHistoryOnce();
   pruneBulkUploadHistory(10);
   const targetKey = getCanonicalBulkUploadTabKey(currentBulkUploadPageName || getCurrentBulkPageLabel());
   if (!Array.isArray(bulkUploadHistoryData)) return [];

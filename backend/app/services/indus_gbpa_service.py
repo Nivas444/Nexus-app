@@ -563,11 +563,21 @@ class IndusGbpaService:
                 detail=f"Failed to parse records: {'; '.join(row_errors[:5])}"
             )
 
-        # Idempotency check: if all incoming item_codes already exist in DB
+        # Idempotency check: if all incoming item_codes already exist in DB for this customer
         if incoming_codes:
-            existing_count = self.db.query(IndusCustomerGbpa).filter(
+            from app.core.customer_scope import apply_customer_filter
+            idemp_query = self.db.query(IndusCustomerGbpa).filter(
                 IndusCustomerGbpa.item_code.in_(incoming_codes)
-            ).count()
+            )
+            if resolved_default_cid is not None or (resolved_default_cname or default_customer_name):
+                idemp_query = apply_customer_filter(
+                    idemp_query,
+                    IndusCustomerGbpa,
+                    self.db,
+                    customer_id=resolved_default_cid,
+                    customer_name=resolved_default_cname or default_customer_name,
+                )
+            existing_count = idemp_query.count()
             if existing_count == len(incoming_codes):
                 return {
                     "success": True,

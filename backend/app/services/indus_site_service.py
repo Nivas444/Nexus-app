@@ -3,7 +3,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
-from app.core.customer_scope import resolve_customer_scope, verify_customer_ownership
+from app.core.customer_scope import apply_customer_filter, resolve_customer_scope, verify_customer_ownership
 from app.models.indus_site import IndusSiteDetails
 from app.repositories.indus_site_repository import IndusSiteRepository
 from app.schemas.indus_site import (
@@ -145,27 +145,35 @@ class IndusSiteService:
                 detail="Site Name is required."
             )
 
-        # Enforce unique site_code
-        existing_code = self.repo.get_by_code(site_code)
-        if existing_code:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"Site ID '{site_code}' already exists."
-            )
-
-        # Enforce unique site_name
-        existing_name = self.repo.get_by_name(site_name)
-        if existing_name:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"Site Name '{site_name}' already exists."
-            )
-
         resolved_cid, resolved_cname = resolve_customer_scope(
             self.db,
             customer_id=getattr(payload, "customer_id", None),
             customer_name=payload.customer_name,
         )
+
+        # Enforce unique site_code within this customer only
+        existing_code = self.repo.get_by_code(
+            site_code,
+            customer_id=resolved_cid,
+            customer_name=resolved_cname or payload.customer_name,
+        )
+        if existing_code:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Site ID '{site_code}' already exists for this customer."
+            )
+
+        # Enforce unique site_name within this customer only
+        existing_name = self.repo.get_by_name(
+            site_name,
+            customer_id=resolved_cid,
+            customer_name=resolved_cname or payload.customer_name,
+        )
+        if existing_name:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Site Name '{site_name}' already exists for this customer."
+            )
 
         site_data: Dict[str, Any] = {
             "company_name": payload.company_name or "Nexus",
@@ -234,20 +242,30 @@ class IndusSiteService:
                 detail="Site Name cannot be empty."
             )
 
-        # Check unique site_code (excluding current site_id)
-        existing_code = self.repo.get_by_code(site_code, exclude_id=site_id)
+        # Check unique site_code within this customer (excluding current site_id)
+        existing_code = self.repo.get_by_code(
+            site_code,
+            exclude_id=site_id,
+            customer_id=existing.customer_id,
+            customer_name=existing.customer_name,
+        )
         if existing_code:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"Site ID '{site_code}' already exists on another site."
+                detail=f"Site ID '{site_code}' already exists on another site for this customer."
             )
 
-        # Check unique site_name (excluding current site_id)
-        existing_name = self.repo.get_by_name(site_name, exclude_id=site_id)
+        # Check unique site_name within this customer (excluding current site_id)
+        existing_name = self.repo.get_by_name(
+            site_name,
+            exclude_id=site_id,
+            customer_id=existing.customer_id,
+            customer_name=existing.customer_name,
+        )
         if existing_name:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"Site Name '{site_name}' already exists on another site."
+                detail=f"Site Name '{site_name}' already exists on another site for this customer."
             )
 
         update_dict: Dict[str, Any] = {}
@@ -410,69 +428,106 @@ class IndusSiteService:
                 return str(int(val))
             return str(val).strip()
 
-        # Preload existing site_code and site_name sets from DB for fast duplicate checks
-        existing_rows = self.db.query(IndusSiteDetails.site_code, IndusSiteDetails.site_name).all()
+        # Preload existing site_code and site_name sets scoped ONLY to this customer
+        existing_query = self.db.query(IndusSiteDetails.site_code, IndusSiteDetails.site_name)
+        if resolved_default_cid is not None or (resolved_default_cname or default_customer_name):
+            existing_query = apply_customer_filter(
+                existing_query,
+                IndusSiteDetails,
+                self.db,
+                customer_id=resolved_default_cid,
+                customer_name=resolved_default_cname or default_customer_name,
+            )
+        existing_rows = existing_query.all()
         existing_codes = {str(r[0]).strip().lower() for r in existing_rows if r[0] and str(r[0]).strip()}
         existing_names = {str(r[1]).strip().lower() for r in existing_rows if r[1] and str(r[1]).strip()}
 
         seen_codes_in_file = set()
         seen_names_in_file = set()
-        duplicate_errors: List[str] = []
         new_records: List[IndusSiteDetails] = []
         row_errors: List[str] = []
+        error_rows: List[Dict[str, Any]] = []
+        total_data_rows = 0
 
         for idx, row in enumerate(rows_dict_list, start=2):
-            try:
-                def get_val(*keys: str, default: Any = None) -> Any:
-                    for k in keys:
-                        if k in row and row[k] is not None and str(row[k]).strip() != "":
-                            return row[k]
-                        k_norm = norm(k)
-                        for rk, rv in row.items():
-                            if rv is not None and str(rv).strip() != "" and norm(rk) == k_norm:
-                                return rv
-                    return default
+            def get_val(*keys: str, default: Any = None) -> Any:
+                for k in keys:
+                    if k in row and row[k] is not None and str(row[k]).strip() != "":
+                        return row[k]
+                    k_norm = norm(k)
+                    for rk, rv in row.items():
+                        if rv is not None and str(rv).strip() != "" and norm(rk) == k_norm:
+                            return rv
+                return default
 
+            # Skip completely blank rows (e.g. empty formatted rows in Excel template)
+            if not any(v is not None and str(v).strip() != "" for v in row.values()):
+                continue
+
+            total_data_rows += 1
+
+            # Build normalized row dict matching SITE_DETAILS_HEADERS for structured error export
+            raw_row_map = {
+                "Site ID": clean_cell(get_val("Site ID", "SiteID", "Site Code", default="")),
+                "WH ID": clean_cell(get_val("WH ID", "WHID", "WH_ID", "Warehouse ID", "Warehouse", default="")),
+                "Site Name": clean_cell(get_val("Site Name", "SiteName", default="")),
+                "Tower Type": clean_cell(get_val("Tower Type", "TowerType", default="")),
+                "District": clean_cell(get_val("District", "District Name", default="")),
+                "Town": clean_cell(get_val("Town", "City", default="")),
+                "Site Address": clean_cell(get_val("Site Address", "Address", default="")),
+                "Lattitude": clean_cell(get_val("Lattitude", "Latitude", default="")),
+                "Longtitude": clean_cell(get_val("Longtitude", "Longitude", default="")),
+                "Transport Zone": clean_cell(get_val("Transport Zone", "TransportZone", default="")),
+                "FSE Name": clean_cell(get_val("FSE Name", "FSEName", "FSE", default="")),
+                "AOM Name": clean_cell(get_val("AOM Name", "AOMName", "AOM", default="")),
+            }
+
+            row_specific_errors: List[str] = []
+            try:
                 if default_customer_name and default_customer_name.strip():
                     cust_name = default_customer_name.strip()
                 else:
                     cust_name = clean_cell(get_val("Customer", default="")) or None
 
-                site_code = clean_cell(get_val("Site ID", "SiteID", "Site Code", default=""))
-                wh_id = clean_cell(get_val("WH ID", "WHID", "WH_ID", "Warehouse ID", "Warehouse", default=""))
-                site_name = clean_cell(get_val("Site Name", "SiteName", default=""))
+                site_code = raw_row_map["Site ID"]
+                wh_id = raw_row_map["WH ID"]
+                site_name = raw_row_map["Site Name"]
 
-                if not site_code and not site_name:
-                    continue
                 if not site_code:
-                    row_errors.append(f"Row {idx}: Site ID is required.")
-                    continue
-                if not site_name:
+                    row_specific_errors.append("Site ID is required.")
+                if not site_name and site_code:
                     site_name = f"Site {site_code}"
 
                 code_key = site_code.lower()
                 name_key = site_name.lower()
 
-                if code_key in existing_codes:
-                    duplicate_errors.append(f"Row {idx}: Site ID '{site_code}' already exists.")
-                    continue
-                if code_key in seen_codes_in_file:
-                    duplicate_errors.append(f"Row {idx}: Duplicate Site ID '{site_code}' in uploaded file.")
-                    continue
-                if name_key in existing_names:
-                    duplicate_errors.append(f"Row {idx}: Site Name '{site_name}' already exists.")
-                    continue
-                if name_key in seen_names_in_file:
-                    duplicate_errors.append(f"Row {idx}: Duplicate Site Name '{site_name}' in uploaded file.")
+                if code_key:
+                    if code_key in existing_codes:
+                        row_specific_errors.append(f"Site ID '{site_code}' already exists.")
+                    elif code_key in seen_codes_in_file:
+                        row_specific_errors.append(f"Duplicate Site ID '{site_code}' in uploaded file.")
+
+                if name_key:
+                    if name_key in existing_names:
+                        row_specific_errors.append(f"Site Name '{site_name}' already exists.")
+                    elif name_key in seen_names_in_file:
+                        row_specific_errors.append(f"Duplicate Site Name '{site_name}' in uploaded file.")
+
+                if row_specific_errors:
+                    remark_text = "; ".join(row_specific_errors)
+                    err_entry = dict(raw_row_map)
+                    err_entry["Error Remarks"] = remark_text
+                    error_rows.append(err_entry)
+                    row_errors.append(f"Row {idx}: {remark_text}")
                     continue
 
                 seen_codes_in_file.add(code_key)
                 seen_names_in_file.add(name_key)
 
-                tower_type = clean_cell(get_val("Tower Type", "TowerType", default="GBT")) or "GBT"
-                district = clean_cell(get_val("District", "District Name", default=""))
-                town = clean_cell(get_val("Town", "City", default=""))
-                address = clean_cell(get_val("Site Address", "Address", default=""))
+                tower_type = raw_row_map["Tower Type"] or "GBT"
+                district = raw_row_map["District"]
+                town = raw_row_map["Town"]
+                address = raw_row_map["Site Address"]
 
                 lat_raw = get_val("Lattitude", "Latitude", default=None)
                 long_raw = get_val("Longtitude", "Longitude", default=None)
@@ -489,9 +544,9 @@ class IndusSiteService:
                     except Exception:
                         pass
 
-                transport_zone = clean_cell(get_val("Transport Zone", "TransportZone", default=""))
-                fse_name = clean_cell(get_val("FSE Name", "FSEName", "FSE", default=""))
-                aom_name = clean_cell(get_val("AOM Name", "AOMName", "AOM", default=""))
+                transport_zone = raw_row_map["Transport Zone"]
+                fse_name = raw_row_map["FSE Name"]
+                aom_name = raw_row_map["AOM Name"]
 
                 site_record = IndusSiteDetails(
                     company_name="Nexus",
@@ -513,51 +568,54 @@ class IndusSiteService:
                 )
                 new_records.append(site_record)
             except Exception as e:
-                row_errors.append(f"Row {idx}: {str(e)}")
+                remark_text = str(e)
+                err_entry = dict(raw_row_map)
+                err_entry["Error Remarks"] = remark_text
+                error_rows.append(err_entry)
+                row_errors.append(f"Row {idx}: {remark_text}")
 
-        if duplicate_errors:
-            preview = "; ".join(duplicate_errors[:5])
-            more = f" (+{len(duplicate_errors) - 5} more)" if len(duplicate_errors) > 5 else ""
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"Duplicate site rows detected. Upload rejected to prevent duplicates: {preview}{more}"
-            )
-
-        if row_errors:
-            preview = "; ".join(row_errors[:5])
-            more = f" (+{len(row_errors) - 5} more)" if len(row_errors) > 5 else ""
+        if total_data_rows == 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Upload rejected because {len(row_errors)} row(s) have errors (all rows must be valid): {preview}{more}"
+                detail="Uploaded file contains no data rows."
             )
 
-        if not new_records:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No valid site rows found in uploaded file."
-            )
+        imported_count = 0
+        if new_records:
+            try:
+                self.repo.bulk_create(new_records)
+                imported_count = len(new_records)
+            except IntegrityError as e:
+                self.db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Duplicate site detected during bulk upload: {str(e.orig)}"
+                )
+            except Exception as e:
+                self.db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Database error during bulk insert: {str(e)}"
+                )
 
-        try:
-            self.repo.bulk_create(new_records)
-        except IntegrityError as e:
-            self.db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"Duplicate site detected during bulk upload: {str(e.orig)}"
-            )
-        except Exception as e:
-            self.db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Database error during bulk insert: {str(e)}"
-            )
+        error_count = len(error_rows)
+        if error_count == 0:
+            msg = f"Successfully imported {imported_count} site record(s)."
+        elif imported_count > 0:
+            msg = f"Imported {imported_count} site record(s) with {error_count} error row(s)."
+        else:
+            msg = f"Upload failed: {error_count} error row(s) found. Download the error report for details."
 
         return {
-            "success": True,
-            "imported_count": len(new_records),
-            "total_rows": len(new_records),
-            "total_count": len(new_records),
-            "errors": [],
+            "success": (error_count == 0),
+            "message": msg,
+            "imported_count": imported_count,
+            "total_rows": total_data_rows,
+            "total_count": total_data_rows,
+            "error_count": error_count,
+            "errors": row_errors,
+            "template_headers": SITE_DETAILS_HEADERS,
+            "error_rows": error_rows,
             "items": [self._to_response(rec).model_dump() for rec in new_records]
         }
 

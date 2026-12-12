@@ -11,22 +11,50 @@ class IndusSiteRepository:
     def get_by_id(self, site_id: int) -> Optional[IndusSiteDetails]:
         return self.db.query(IndusSiteDetails).filter(IndusSiteDetails.site_id == site_id).first()
 
-    def get_by_code(self, site_code: str, exclude_id: Optional[int] = None) -> Optional[IndusSiteDetails]:
+    def get_by_code(
+        self,
+        site_code: str,
+        exclude_id: Optional[int] = None,
+        customer_id: Optional[int] = None,
+        customer_name: Optional[str] = None,
+    ) -> Optional[IndusSiteDetails]:
         if not site_code or not site_code.strip():
             return None
         query = self.db.query(IndusSiteDetails).filter(
             func.lower(func.trim(IndusSiteDetails.site_code)) == site_code.strip().lower()
         )
+        if customer_id is not None or (customer_name and customer_name.strip()):
+            query = apply_customer_filter(
+                query,
+                IndusSiteDetails,
+                self.db,
+                customer_id=customer_id,
+                customer_name=customer_name,
+            )
         if exclude_id:
             query = query.filter(IndusSiteDetails.site_id != exclude_id)
         return query.first()
 
-    def get_by_name(self, site_name: str, exclude_id: Optional[int] = None) -> Optional[IndusSiteDetails]:
+    def get_by_name(
+        self,
+        site_name: str,
+        exclude_id: Optional[int] = None,
+        customer_id: Optional[int] = None,
+        customer_name: Optional[str] = None,
+    ) -> Optional[IndusSiteDetails]:
         if not site_name or not site_name.strip():
             return None
         query = self.db.query(IndusSiteDetails).filter(
             func.lower(func.trim(IndusSiteDetails.site_name)) == site_name.strip().lower()
         )
+        if customer_id is not None or (customer_name and customer_name.strip()):
+            query = apply_customer_filter(
+                query,
+                IndusSiteDetails,
+                self.db,
+                customer_id=customer_id,
+                customer_name=customer_name,
+            )
         if exclude_id:
             query = query.filter(IndusSiteDetails.site_id != exclude_id)
         return query.first()

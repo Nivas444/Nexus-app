@@ -202,8 +202,8 @@ class IndusInfraService:
                 if desc_key in seen_descriptions:
                     row_errors.append(f"Row {idx}: Duplicate Infra Description '{desc}' within uploaded file.")
                     continue
-                if self.repo.get_by_description(desc):
-                    row_errors.append(f"Row {idx}: Infra Description '{desc}' already exists.")
+                if self.repo.get_by_description(desc, customer_id=resolved_default_cid):
+                    row_errors.append(f"Row {idx}: Infra Description '{desc}' already exists for this customer.")
                     continue
                 seen_descriptions.add(desc_key)
                 make = str(get_val("Make", default="") or "").strip()

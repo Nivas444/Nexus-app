@@ -1,4 +1,4 @@
-from sqlalchemy import Column, BigInteger, String, Text, Numeric, DateTime, func
+from sqlalchemy import Column, BigInteger, String, Text, Numeric, DateTime, UniqueConstraint, func
 from app.db.base import Base
 
 class IndusSiteDetails(Base):
@@ -7,14 +7,18 @@ class IndusSiteDetails(Base):
     Stores both Site information and Contact information (FSE, AOM) in a single table.
     """
     __tablename__ = "indus_site_details"
+    __table_args__ = (
+        UniqueConstraint("customer_id", "site_code", name="uq_indus_site_details_customer_site_code"),
+        UniqueConstraint("customer_id", "site_name", name="uq_indus_site_details_customer_site_name"),
+    )
 
     site_id = Column(BigInteger, primary_key=True, autoincrement=True)
     customer_id = Column(BigInteger, nullable=True, index=True)
     company_name = Column(String(255), nullable=True, default="Nexus")
     customer_name = Column(String(255), nullable=True)
-    site_code = Column(String(100), nullable=True, unique=True)
+    site_code = Column(String(100), nullable=True)
     wh_id = Column(String(100), nullable=True)
-    site_name = Column(String(255), nullable=True, unique=True)
+    site_name = Column(String(255), nullable=True)
     tower_type = Column(String(150), nullable=True)
     district = Column(String(100), nullable=True)
     town = Column(String(100), nullable=True)

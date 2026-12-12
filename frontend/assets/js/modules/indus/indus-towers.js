@@ -223,11 +223,23 @@
 
   async function fetchIndusSites(renderAfter = true, forceRefresh = false) {
     const reqGen = _customerFetchGeneration;
-    const { cid, params } = _buildCustomerQueryParams({ page: 1, page_size: 5000 });
+    const { cid, params } = _buildCustomerQueryParams({ page: 1, page_size: 500 });
     if (forceRefresh) params.bypassCache = true;
+    // Immediately clear stale sites belonging to a different customer before fetching
+    if (window._lastFetchedSitesCustomerId !== cid) {
+      indusSiteData = [];
+      window.indusSiteData = [];
+      if (currentIndusSubpage === 'site') {
+        currentDataset = [];
+        if (renderAfter && typeof applyFiltersAndRender === 'function') {
+          applyFiltersAndRender();
+        }
+      }
+    }
     try {
       const resp = await NexusApi.indusSites.getAll(params);
       if (reqGen !== _customerFetchGeneration || getActiveCustomerId() !== cid) return [];
+      window._lastFetchedSitesCustomerId = cid;
       let allItems = (resp && Array.isArray(resp.items)) ? [...resp.items] : [];
       const total = Number(resp && resp.total) || allItems.length;
       let nextPage = 2;
@@ -432,7 +444,7 @@
   function loadIndusDataset() {
     if (currentIndusSubpage === 'site') {
       currentDataset = [...indusSiteData];
-      fetchIndusSites(true);
+      fetchIndusSites(true, true);
     } else if (currentIndusSubpage === 'products') {
       currentDataset = [...indusProductsData];
       fetchIndusGbpa(true);
@@ -898,7 +910,6 @@
           const infraCategory = document.getElementById('inpInfraCategory')?.value?.trim() || "";
           const infraDescription = document.getElementById('inpInfraDescription')?.value?.trim() || "";
           const uom = document.getElementById('inpInfraUom')?.value?.trim() || "";
-          const make = document.getElementById('inpInfraMake')?.value?.trim() || "";
           const commissioningToggle = document.getElementById('inpInfraCommissioningToggle');
           const commissioning = (commissioningToggle && commissioningToggle.checked) ? "Yes" : "No";
           const iMapToggle = document.getElementById('inpInfraIMapToggle');
@@ -938,7 +949,6 @@
             infraCategory,
             infraDescription,
             uom,
-            make,
             commissioning,
             iMap,
             status
@@ -980,6 +990,7 @@
           const rate = document.getElementById('inpGbpaRate')?.value?.trim() || '0.00';
           const hsnSacType = document.getElementById('inpGbpaHsnSac')?.value?.trim() || 'HSN';
           const hsnSacCode = document.getElementById('inpGbpaHsnSacCode')?.value?.trim() || '';
+          const gstRate = document.getElementById('inpGbpaGst')?.value?.trim() || '';
           const budgetPercent = document.getElementById('inpGbpaBudgetPercent')?.value?.trim() || '';
           const budgetAmount = document.getElementById('inpGbpaBudgetAmount')?.value?.trim() || '';
           const nonStandardToggle = document.getElementById('inpGbpaNonStandardToggle');
@@ -1019,6 +1030,7 @@
             item_type: productType,
             hsn_sac: hsnSacType,
             hsn_sac_code: hsnSacCode,
+            gst_rate: gstRate || null,
             uom: uom,
             rate: rate,
             budget_percentage: budgetPercent,

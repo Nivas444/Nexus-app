@@ -21,17 +21,40 @@
   window.indusProjectTransportData = window.indusProjectTransportData || [];
   window.indusProjectSurveyData = window.indusProjectSurveyData || [];
 
+  let _customerFetchGeneration = 0;
+
+  function getActiveCustomerId() {
+    const raw = (window.currentCustomerId !== undefined && window.currentCustomerId !== null && String(window.currentCustomerId).trim() !== '')
+      ? window.currentCustomerId
+      : (window.currentCustomerContext && (window.currentCustomerContext.customer_id || window.currentCustomerContext.id))
+      || (function() { try { return sessionStorage.getItem('nexus_active_customer_id'); } catch (e) { return null; } })();
+    if (raw !== undefined && raw !== null && /^\d+$/.test(String(raw).trim())) {
+      return Number(String(raw).trim());
+    }
+    return null;
+  }
+  window.getActiveCustomerId = getActiveCustomerId;
+
+  function _buildCustomerQueryParams(extra = {}) {
+    const cid = getActiveCustomerId();
+    const cname = getActiveGbpaCustomerName();
+    const params = { page: 1, page_size: 500, ...extra };
+    if (cid !== null) params.customer_id = cid;
+    if (cname) params.customer_name = cname;
+    return { cid, cname, params };
+  }
+
   async function fetchIndusProjects(renderAfter = true) {
     if (typeof NexusApi === 'undefined' || !NexusApi.indusProjects) return [];
+    const reqGen = _customerFetchGeneration;
+    const { cid, params } = _buildCustomerQueryParams();
     try {
-      const resp = await NexusApi.indusProjects.getAll({
-        customer_name: getActiveGbpaCustomerName(),
-        page: 1,
-        page_size: 500
-      });
+      const resp = await NexusApi.indusProjects.getAll(params);
+      if (reqGen !== _customerFetchGeneration || getActiveCustomerId() !== cid) return [];
       const items = (resp && (resp.items || resp)) || [];
       indusProjectsData = items.map(item => ({
         id: item.project_type_id || item.id,
+        customer_id: item.customer_id || cid,
         projectType: item.project_type || '',
         subProjectType: item.sub_project_type || '',
         upgradationType: item.upgradation_type || 'Major',
@@ -51,7 +74,18 @@
       }
       return indusProjectsData;
     } catch (err) {
-      console.warn('Error fetching Indus projects:', err);
+      if (err && err.name === 'AbortError') return [];
+      console.error('Error fetching customer projects:', err);
+      if (reqGen === _customerFetchGeneration && getActiveCustomerId() === cid) {
+        indusProjectsData = [];
+        if (currentIndusSubpage === 'projects') {
+          currentDataset = [];
+          if (renderAfter && typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+        }
+        if (typeof showSvgErrorPopup === 'function') {
+          showSvgErrorPopup(err.message || 'Failed to retrieve project records from database.', 'Database Error');
+        }
+      }
       return [];
     }
   }
@@ -65,7 +99,11 @@
       const name = c.customerName || c.customer_name || c.legalName || c.name;
       if (name && String(name).trim()) return String(name).trim();
     }
-    return 'Indus Tower Ltd';
+    try {
+      const stored = sessionStorage.getItem('nexus_active_customer_name');
+      if (stored && stored.trim()) return stored.trim();
+    } catch (e) {}
+    return '';
   }
   window.getActiveGbpaCustomerName = getActiveGbpaCustomerName;
   
@@ -83,14 +121,12 @@
   }
 
   async function fetchGbpaMaterials(renderAfter = true) {
+    const reqGen = _customerFetchGeneration;
+    const { cid, params } = _buildCustomerQueryParams(getActiveGbpaItemFilter());
     try {
       if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaMaterials) {
-        const resp = await NexusApi.indusGbpaMaterials.getAll({
-          customer_name: getActiveGbpaCustomerName(),
-          ...getActiveGbpaItemFilter(),
-          page: 1,
-          page_size: 500
-        });
+        const resp = await NexusApi.indusGbpaMaterials.getAll(params);
+        if (reqGen !== _customerFetchGeneration || getActiveCustomerId() !== cid) return [];
         indusProductMaterialsData = (resp && resp.items) ? resp.items : [];
       }
       if (currentModule === 'indus_towers' && currentIndusSubpage === 'product_details' && currentIndusProductSubpage === 'materials') {
@@ -118,14 +154,12 @@
   window.fetchGbpaMaterials = fetchGbpaMaterials;
   
   async function fetchGbpaExpenses(renderAfter = true) {
+    const reqGen = _customerFetchGeneration;
+    const { cid, params } = _buildCustomerQueryParams(getActiveGbpaItemFilter());
     try {
       if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaExpenses) {
-        const resp = await NexusApi.indusGbpaExpenses.getAll({
-          customer_name: getActiveGbpaCustomerName(),
-          ...getActiveGbpaItemFilter(),
-          page: 1,
-          page_size: 500
-        });
+        const resp = await NexusApi.indusGbpaExpenses.getAll(params);
+        if (reqGen !== _customerFetchGeneration || getActiveCustomerId() !== cid) return [];
         indusProductExpensesData = (resp && resp.items) ? resp.items : [];
       }
       if (currentModule === 'indus_towers' && currentIndusSubpage === 'product_details' && currentIndusProductSubpage === 'expenses') {
@@ -153,14 +187,12 @@
   window.fetchGbpaExpenses = fetchGbpaExpenses;
   
   async function fetchGbpaInfra(renderAfter = true) {
+    const reqGen = _customerFetchGeneration;
+    const { cid, params } = _buildCustomerQueryParams(getActiveGbpaItemFilter());
     try {
       if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaInfra) {
-        const resp = await NexusApi.indusGbpaInfra.getAll({
-          customer_name: getActiveGbpaCustomerName(),
-          ...getActiveGbpaItemFilter(),
-          page: 1,
-          page_size: 500
-        });
+        const resp = await NexusApi.indusGbpaInfra.getAll(params);
+        if (reqGen !== _customerFetchGeneration || getActiveCustomerId() !== cid) return [];
         indusProductInfraData = (resp && resp.items) ? resp.items : [];
       }
       if (currentModule === 'indus_towers' && currentIndusSubpage === 'product_details' && currentIndusProductSubpage === 'infra') {
@@ -189,10 +221,26 @@
   
 
 
-  async function fetchIndusSites(renderAfter = true) {
+  async function fetchIndusSites(renderAfter = true, forceRefresh = false) {
+    const reqGen = _customerFetchGeneration;
+    const { cid, params } = _buildCustomerQueryParams({ page: 1, page_size: 5000 });
+    if (forceRefresh) params.bypassCache = true;
     try {
-      const resp = await NexusApi.indusSites.getAll({ customer_name: getActiveGbpaCustomerName(), page: 1, page_size: 500 });
-      indusSiteData = (resp && resp.items) ? resp.items : [];
+      const resp = await NexusApi.indusSites.getAll(params);
+      if (reqGen !== _customerFetchGeneration || getActiveCustomerId() !== cid) return [];
+      let allItems = (resp && Array.isArray(resp.items)) ? [...resp.items] : [];
+      const total = Number(resp && resp.total) || allItems.length;
+      let nextPage = 2;
+      while (allItems.length < total && nextPage <= 20) {
+        const nextResp = await NexusApi.indusSites.getAll({ ...params, page: nextPage });
+        if (reqGen !== _customerFetchGeneration || getActiveCustomerId() !== cid) return [];
+        const batch = (nextResp && Array.isArray(nextResp.items)) ? nextResp.items : [];
+        if (batch.length === 0) break;
+        allItems.push(...batch);
+        nextPage++;
+      }
+      indusSiteData = allItems;
+      window.indusSiteData = indusSiteData;
       if (currentIndusSubpage === 'site') {
         currentDataset = [...indusSiteData];
         if (renderAfter && typeof applyFiltersAndRender === 'function') {
@@ -201,7 +249,9 @@
       }
       return indusSiteData;
     } catch (err) {
+      if (err && err.name === 'AbortError') return [];
       console.error('Failed to fetch Indus sites:', err);
+      if (reqGen !== _customerFetchGeneration || getActiveCustomerId() !== cid) return [];
       indusSiteData = [];
       if (currentIndusSubpage === 'site') {
         currentDataset = [];
@@ -218,9 +268,12 @@
   window.fetchIndusSites = fetchIndusSites;
   
   async function fetchIndusGbpa(renderAfter = true) {
+    const reqGen = _customerFetchGeneration;
+    const { cid, params } = _buildCustomerQueryParams();
     try {
       if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpa) {
-        const resp = await NexusApi.indusGbpa.getAll({ customer_name: getActiveGbpaCustomerName(), page: 1, page_size: 500 });
+        const resp = await NexusApi.indusGbpa.getAll(params);
+        if (reqGen !== _customerFetchGeneration || getActiveCustomerId() !== cid) return [];
         const rawItems = (resp && resp.items) ? resp.items : [];
         indusProductsData = rawItems.map(item => {
           const isNsActive = Boolean(item.non_standard === true || item.nonStandard === true || String(item.non_standard).toLowerCase() === 'true' || String(item.non_standard).toLowerCase() === 'active');
@@ -239,7 +292,9 @@
       }
       return indusProductsData;
     } catch (err) {
+      if (err && err.name === 'AbortError') return [];
       console.error('Failed to fetch Indus GBPA items:', err);
+      if (reqGen !== _customerFetchGeneration || getActiveCustomerId() !== cid) return [];
       indusProductsData = [];
       if (currentIndusSubpage === 'products') {
         currentDataset = [];
@@ -256,9 +311,12 @@
   window.fetchIndusGbpa = fetchIndusGbpa;
   
   async function fetchIndusInfra(renderAfter = true) {
+    const reqGen = _customerFetchGeneration;
+    const { cid, params } = _buildCustomerQueryParams();
     try {
       if (typeof NexusApi !== 'undefined' && NexusApi.indusInfra) {
-        const resp = await NexusApi.indusInfra.getAll({ customer_name: getActiveGbpaCustomerName(), page: 1, page_size: 500 });
+        const resp = await NexusApi.indusInfra.getAll(params);
+        if (reqGen !== _customerFetchGeneration || getActiveCustomerId() !== cid) return [];
         indusInfraData = (resp && resp.items) ? resp.items : [];
       }
       if (currentIndusSubpage === 'infra') {
@@ -269,7 +327,9 @@
       }
       return indusInfraData;
     } catch (err) {
+      if (err && err.name === 'AbortError') return [];
       console.error('Failed to fetch Indus Infra items:', err);
+      if (reqGen !== _customerFetchGeneration || getActiveCustomerId() !== cid) return [];
       indusInfraData = [];
       if (currentIndusSubpage === 'infra') {
         currentDataset = [];
@@ -286,9 +346,15 @@
   window.fetchIndusInfra = fetchIndusInfra;
   
   async function fetchIndusEsh(renderAfter = true) {
+    const reqGen = _customerFetchGeneration;
+    const { cid, cname } = _buildCustomerQueryParams();
+    const eshParams = { page: 1, page_size: 500 };
+    if (cid !== null) eshParams.customer_id = cid;
+    if (cname) eshParams.company_name = cname;
     try {
       if (typeof NexusApi !== 'undefined' && NexusApi.indusEsh) {
-        const resp = await NexusApi.indusEsh.getAll({ company_name: getActiveGbpaCustomerName(), page: 1, page_size: 500 });
+        const resp = await NexusApi.indusEsh.getAll(eshParams);
+        if (reqGen !== _customerFetchGeneration || getActiveCustomerId() !== cid) return [];
         indusEshData = (resp && resp.items) ? resp.items : [];
       }
       if (currentIndusSubpage === 'esh') {
@@ -299,7 +365,9 @@
       }
       return indusEshData;
     } catch (err) {
+      if (err && err.name === 'AbortError') return [];
       console.error('Failed to fetch Indus ESH items:', err);
+      if (reqGen !== _customerFetchGeneration || getActiveCustomerId() !== cid) return [];
       indusEshData = [];
       if (currentIndusSubpage === 'esh') {
         currentDataset = [];
@@ -316,6 +384,14 @@
   window.fetchIndusEsh = fetchIndusEsh;
   
   function openIndusTowersPage(customerId, customerName) {
+    const prevCustId = getActiveCustomerId();
+    const isSwitchingCustomer = (customerId !== undefined && customerId !== null && String(customerId).trim() !== '' && String(prevCustId || '') !== String(customerId).trim());
+
+    _customerFetchGeneration += 1;
+    if (typeof window.NexusRequestManager !== 'undefined') {
+      window.NexusRequestManager.onModuleNavigate(`indus_towers_${customerId || customerName || 'active'}`);
+    }
+
     if (customerName && String(customerName).trim()) {
       window.currentCustomerName = String(customerName).trim();
       try { sessionStorage.setItem('nexus_active_customer_name', window.currentCustomerName); } catch (e) {}
@@ -330,9 +406,13 @@
     }
     const displayName = window.currentCustomerName || (function() {
       try { return sessionStorage.getItem('nexus_active_customer_name') || ''; } catch (e) { return ''; }
-    })() || 'Indus Towers Ltd';
+    })() || 'Customer';
     currentModule = 'indus_towers';
-    currentIndusSubpage = 'site';
+    if (isSwitchingCustomer || !currentIndusSubpage) {
+      currentIndusSubpage = 'site';
+      activeColumnFilters = {};
+    }
+    // Always clear previous customer's in-memory arrays before rendering
     indusSiteData = [];
     indusProductsData = [];
     indusInfraData = [];
@@ -341,88 +421,30 @@
     indusProductMaterialsData = [];
     indusProductExpensesData = [];
     indusProductInfraData = [];
-    activeColumnFilters = {};
+    indusProjectTransportData = [];
+    indusProjectSurveyData = [];
+    window._siteContactCustomerPool = [];
     updateURL();
     renderApp();
-    fetchIndusSites(true);
     showToast(`Navigated to ${displayName}`);
   }
   
   function loadIndusDataset() {
-    const activeCust = getActiveGbpaCustomerName();
     if (currentIndusSubpage === 'site') {
       currentDataset = [...indusSiteData];
-      // Trigger async refresh if indusSiteData is empty or needs refresh
-      if (typeof NexusApi !== 'undefined' && NexusApi.indusSites) {
-        NexusApi.indusSites.getAll({ customer_name: activeCust, page: 1, page_size: 500 }).then(resp => {
-          if (resp && resp.items) {
-            indusSiteData = resp.items;
-            if (currentIndusSubpage === 'site') {
-              currentDataset = [...indusSiteData];
-              if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
-            }
-          }
-        }).catch(err => {
-          console.warn('Async loadIndusDataset fetch error:', err);
-        });
-      }
+      fetchIndusSites(true);
     } else if (currentIndusSubpage === 'products') {
       currentDataset = [...indusProductsData];
-      if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpa) {
-        NexusApi.indusGbpa.getAll({ customer_name: activeCust, page: 1, page_size: 500 }).then(resp => {
-          if (resp && resp.items) {
-            indusProductsData = resp.items.map(item => {
-              const isNsActive = Boolean(item.non_standard === true || item.nonStandard === true || String(item.non_standard).toLowerCase() === 'true' || String(item.non_standard).toLowerCase() === 'active');
-              return {
-                ...item,
-                non_standard: isNsActive ? 'Active' : 'In - Active',
-                nonStandard: isNsActive
-              };
-            });
-            if (currentIndusSubpage === 'products') {
-              currentDataset = [...indusProductsData];
-              if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
-            }
-          }
-        }).catch(err => {
-          console.warn('Async loadIndusDataset GBPA fetch error:', err);
-        });
-      }
+      fetchIndusGbpa(true);
     } else if (currentIndusSubpage === 'infra') {
       currentDataset = [...indusInfraData];
-      if (typeof NexusApi !== 'undefined' && NexusApi.indusInfra) {
-        NexusApi.indusInfra.getAll({ customer_name: activeCust, page: 1, page_size: 500 }).then(resp => {
-          if (resp && resp.items) {
-            indusInfraData = resp.items;
-            if (currentIndusSubpage === 'infra') {
-              currentDataset = [...indusInfraData];
-              if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
-            }
-          }
-        }).catch(err => {
-          console.warn('Async loadIndusDataset Infra fetch error:', err);
-        });
-      }
+      fetchIndusInfra(true);
     } else if (currentIndusSubpage === 'projects') {
       currentDataset = [...indusProjectsData];
-      if (typeof fetchIndusProjects === 'function') {
-        fetchIndusProjects(true);
-      }
+      fetchIndusProjects(true);
     } else if (currentIndusSubpage === 'esh') {
       currentDataset = [...indusEshData];
-      if (typeof NexusApi !== 'undefined' && NexusApi.indusEsh) {
-        NexusApi.indusEsh.getAll({ company_name: activeCust, page: 1, page_size: 500 }).then(resp => {
-          if (resp && resp.items) {
-            indusEshData = resp.items;
-            if (currentIndusSubpage === 'esh') {
-              currentDataset = [...indusEshData];
-              if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
-            }
-          }
-        }).catch(err => {
-          console.warn('Async loadIndusDataset ESH fetch error:', err);
-        });
-      }
+      fetchIndusEsh(true);
     } else if (currentIndusSubpage === 'project_type_details') {
       if (currentIndusProjectTypeSubpage === 'transport') {
         currentDataset = [...indusProjectTransportData];
@@ -480,6 +502,16 @@
 
   // Save Indus Towers Form Record
   window.saveIndusTowersRecord = async function() {
+        const activeCustomerId = getActiveCustomerId();
+        if (!activeCustomerId) {
+          const msg = 'No active customer selected. Please select a customer first.';
+          if (typeof showSvgErrorPopup === 'function') {
+            showSvgErrorPopup(msg, 'Validation Error');
+          } else if (typeof showToast === 'function') {
+            showToast(msg);
+          }
+          return;
+        }
         if (currentIndusSubpage === 'projects') {
           const projectType = document.getElementById('inpProjectType')?.value?.trim();
           const subProjectType = document.getElementById('inpSubProjectType')?.value?.trim();
@@ -531,6 +563,7 @@
   
           const activeCustName = getActiveGbpaCustomerName();
           const payload = {
+            customer_id: activeCustomerId,
             company_name: activeCustName,
             customer_name: activeCustName,
             project_type: projectType,
@@ -693,6 +726,7 @@
 
             const resolvedGbpaItemCode = (typeof window.getActiveGbpaItemCode === 'function' ? window.getActiveGbpaItemCode(selectedProductName) : '') || null;
             const payload = {
+              customer_id: activeCustomerId,
               customer_name: getActiveGbpaCustomerName(),
               infra_code: infraCode,
               infra_category: infraCategory,
@@ -758,6 +792,7 @@
   
             const resolvedGbpaItemCode = (typeof window.getActiveGbpaItemCode === 'function' ? window.getActiveGbpaItemCode(selectedProductName) : '') || null;
             const payload = {
+              customer_id: activeCustomerId,
               customer_name: getActiveGbpaCustomerName(),
               expense_head: expenseHead,
               expense_category: expenseCategory,
@@ -822,6 +857,7 @@
   
           const resolvedGbpaItemCode = (typeof window.getActiveGbpaItemCode === 'function' ? window.getActiveGbpaItemCode(selectedProductName) : '') || null;
           const payload = {
+            customer_id: activeCustomerId,
             customer_name: getActiveGbpaCustomerName(),
             material_head: materialHead,
             material_category: materialCategory,
@@ -896,6 +932,7 @@
           }
   
           const payload = {
+            customer_id: getActiveCustomerId(),
             customerName: getActiveGbpaCustomerName(),
             companyName: 'Nexus',
             infraCategory,
@@ -974,6 +1011,7 @@
   
           const payload = {
             company_name: 'Nexus',
+            customer_id: getActiveCustomerId(),
             customer_name: getActiveGbpaCustomerName(),
             item_code: itemCode,
             item_name: productName,
@@ -1049,6 +1087,7 @@
         }
   
         const payload = {
+          customer_id: getActiveCustomerId(),
           customer_name: getActiveGbpaCustomerName(),
           site_code: siteCodeVal,
           site_name: siteNameVal,
@@ -1099,5 +1138,6 @@
   window.fetchGbpaInfra = typeof fetchGbpaInfra !== 'undefined' ? fetchGbpaInfra : window.fetchGbpaInfra;
   window.openIndusTowersPage = typeof openIndusTowersPage !== 'undefined' ? openIndusTowersPage : window.openIndusTowersPage;
   window.loadIndusDataset = typeof loadIndusDataset !== 'undefined' ? loadIndusDataset : window.loadIndusDataset;
+  window.getActiveCustomerId = typeof getActiveCustomerId !== 'undefined' ? getActiveCustomerId : window.getActiveCustomerId;
   window.getActiveGbpaCustomerName = typeof getActiveGbpaCustomerName !== 'undefined' ? getActiveGbpaCustomerName : window.getActiveGbpaCustomerName;
 })(window);

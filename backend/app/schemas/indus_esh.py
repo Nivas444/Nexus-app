@@ -5,7 +5,8 @@ from pydantic import BaseModel, ConfigDict
 class IndusEshBase(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    company_name: Optional[str] = "Indus Tower Ltd"
+    customer_id: Optional[int] = None
+    company_name: Optional[str] = None
     companyName: Optional[str] = None
     serviceVendorName: Optional[str] = None
     name: Optional[str] = None
@@ -26,6 +27,7 @@ class IndusEshBase(BaseModel):
 class IndusEshCreate(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    customer_id: Optional[int] = None
     company_name: Optional[str] = None
     companyName: Optional[str] = None
     serviceVendorName: Optional[str] = None
@@ -47,6 +49,7 @@ class IndusEshCreate(BaseModel):
 class IndusEshUpdate(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    customer_id: Optional[int] = None
     company_name: Optional[str] = None
     companyName: Optional[str] = None
     serviceVendorName: Optional[str] = None
@@ -69,6 +72,7 @@ class IndusEshResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    customer_id: Optional[int] = None
     company_name: str
     name: str
     employee_type: Optional[str] = None

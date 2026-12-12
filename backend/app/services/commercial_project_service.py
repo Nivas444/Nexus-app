@@ -2238,21 +2238,8 @@ class CommercialProjectService:
                     new_pos.append(po_entry)
 
                 self.db.add_all(new_pos)
-                # Mark matching telecom_project rows as "JMS to be validate" if no task is set yet
-                uploaded_po_site_keys = {
-                    (item["po_no"].lower(), item["site_id"].lower())
-                    for item in valid_records
-                    if item["po_no"] and item["site_id"]
-                }
-                if uploaded_po_site_keys:
-                    po_nos_uploaded = list({k[0] for k in uploaded_po_site_keys})
-                    matching_projects = self.db.query(TelecomProject).filter(
-                        func.lower(TelecomProject.po_no).in_(po_nos_uploaded)
-                    ).all()
-                    for mp in matching_projects:
-                        k = ((mp.po_no or "").strip().lower(), (mp.site_id or "").strip().lower())
-                        if k in uploaded_po_site_keys and not (mp.current_task or "").strip():
-                            mp.current_task = "JMS to be validate"
+                # Do NOT auto-move projects to JMS on PO bulk upload; a project enters JMS only when
+                # project_status == 'Completed' and jms_qty == 0 (starting with 'JMS To Be Validate').
                 self.db.commit()
                 imported_count = len(new_pos)
             except Exception as e:
@@ -2365,11 +2352,13 @@ class CommercialProjectService:
             ):
                 continue
 
-            # Only include rows that have entered the JMS workflow:
-            # - Completed project with jms_qty == 0
+            # Only include rows that have genuinely entered the JMS workflow:
+            # - Completed project with jms_qty == 0 -> enters PM JMS as 'JMS To Be Validate'
             # - Or explicit JMS task ('JMS To Be Validate', 'Approval Pending', 'JMS Approval Pending', 'JMS To Be Process', 'Rejected')
-            has_explicit_jms_task = bool(t_low) and (
-                "jms" in t_low or "approval" in t_low or "pending" in t_low or "reject" in t_low
+            #   on a project that is NOT still in active execution status (YTS / WIP / HOLD / NR / New / Survey Completed).
+            is_still_active_exec = p_stat_low in ("yts", "wip", "hold", "nr", "new", "survey completed")
+            has_explicit_jms_task = (not is_still_active_exec) and bool(t_low) and (
+                "jms" in t_low or "approval pending" in t_low or t_low == "rejected"
             )
             is_completed_zero_jms = (p_stat_low == "completed" and abs(float(total_jms_qty or 0)) < 1e-9)
             if not has_explicit_jms_task and not is_completed_zero_jms:
@@ -2379,7 +2368,9 @@ class CommercialProjectService:
                 norm_task = "JMS To Be Process"
             elif "reject" in t_low:
                 norm_task = "Rejected"
-            elif "pending" in t_low or "approval" in t_low:
+            elif "validate" in t_low or (is_completed_zero_jms and not t_low):
+                norm_task = "JMS To Be Validate"
+            elif "approval" in t_low or "pending" in t_low:
                 norm_task = "Approval Pending"
             else:
                 norm_task = "JMS To Be Validate"

@@ -1,6 +1,7 @@
 from typing import Optional, List, Tuple
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, desc, asc, func
+from app.core.customer_scope import apply_customer_filter
 from app.models.indus_gbpa import IndusCustomerGbpa
 
 class IndusGbpaRepository:
@@ -10,29 +11,19 @@ class IndusGbpaRepository:
     def get_by_id(self, item_id: int) -> Optional[IndusCustomerGbpa]:
         return self.db.query(IndusCustomerGbpa).filter(IndusCustomerGbpa.item_id == item_id).first()
 
-    def get_by_item_code(self, item_code: str, customer_name: str = "Indus Tower Ltd") -> Optional[IndusCustomerGbpa]:
+    def get_by_item_code(self, item_code: str, customer_id: Optional[int] = None, customer_name: Optional[str] = None) -> Optional[IndusCustomerGbpa]:
         if not item_code:
             return None
-        return (
-            self.db.query(IndusCustomerGbpa)
-            .filter(
-                func.lower(IndusCustomerGbpa.item_code) == item_code.strip().lower(),
-                func.lower(IndusCustomerGbpa.customer_name) == customer_name.strip().lower()
-            )
-            .first()
-        )
+        q = self.db.query(IndusCustomerGbpa).filter(func.lower(IndusCustomerGbpa.item_code) == item_code.strip().lower())
+        q = apply_customer_filter(q, IndusCustomerGbpa, self.db, customer_id=customer_id, customer_name=customer_name)
+        return q.first()
 
-    def get_by_item_name(self, item_name: str, customer_name: str = "Indus Tower Ltd") -> Optional[IndusCustomerGbpa]:
+    def get_by_item_name(self, item_name: str, customer_id: Optional[int] = None, customer_name: Optional[str] = None) -> Optional[IndusCustomerGbpa]:
         if not item_name:
             return None
-        return (
-            self.db.query(IndusCustomerGbpa)
-            .filter(
-                func.lower(IndusCustomerGbpa.item_name) == item_name.strip().lower(),
-                func.lower(IndusCustomerGbpa.customer_name) == customer_name.strip().lower()
-            )
-            .first()
-        )
+        q = self.db.query(IndusCustomerGbpa).filter(func.lower(IndusCustomerGbpa.item_name) == item_name.strip().lower())
+        q = apply_customer_filter(q, IndusCustomerGbpa, self.db, customer_id=customer_id, customer_name=customer_name)
+        return q.first()
 
     def list_items(
         self,
@@ -43,12 +34,18 @@ class IndusGbpaRepository:
         status_filter: Optional[str] = None,
         sort_by: str = "item_id",
         sort_desc: bool = False,
-        customer_name: str = "Indus Tower Ltd"
+        customer_id: Optional[int] = None,
+        customer_name: Optional[str] = None
     ) -> Tuple[List[IndusCustomerGbpa], int]:
         query = self.db.query(IndusCustomerGbpa)
 
-        if customer_name:
-            query = query.filter(func.lower(IndusCustomerGbpa.customer_name) == customer_name.strip().lower())
+        query = apply_customer_filter(
+            query,
+            IndusCustomerGbpa,
+            self.db,
+            customer_id=customer_id,
+            customer_name=customer_name,
+        )
 
         if search:
             s = f"%{search.strip().lower()}%"

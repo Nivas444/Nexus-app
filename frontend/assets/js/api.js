@@ -1625,10 +1625,10 @@
           customerId = params.customerId || params.customer_id;
         }
 
+        const reqOpts = { method: 'GET' };
+        if (params && params.bypassCache) reqOpts.bypassCache = true;
         if (customerId) {
-          return await request(`/customers/${customerId}/contact-details`, {
-            method: 'GET'
-          });
+          return await request(`/customers/${customerId}/contact-details`, reqOpts);
         }
 
         const query = new URLSearchParams();
@@ -1636,9 +1636,7 @@
           query.set('customer_name', params.customer_name || params.customerName);
         }
         const qs = query.toString();
-        return await request(`/customer-contacts${qs ? '?' + qs : ''}`, {
-          method: 'GET'
-        });
+        return await request(`/customer-contacts${qs ? '?' + qs : ''}`, reqOpts);
       },
 
       /**
@@ -1674,6 +1672,24 @@
       async deleteContact(contactId) {
         return await request(`/customer-contacts/${contactId}`, {
           method: 'DELETE'
+        });
+      },
+
+      async bulkUploadContacts(file, customerId = null, customerName = '') {
+        const formData = new FormData();
+        formData.append('file', file);
+        if (customerId != null && String(customerId).trim()) {
+          formData.append('customer_id', String(customerId).trim());
+        }
+        if (customerName && String(customerName).trim()) {
+          formData.append('customer_name', String(customerName).trim());
+        }
+        const endpoint = customerId
+          ? `/customers/${customerId}/contacts/bulk-upload`
+          : '/customer-contacts/bulk-upload';
+        return await request(endpoint, {
+          method: 'POST',
+          body: formData
         });
       },
 
@@ -2178,12 +2194,15 @@
         if (params.page_size || params.limit) query.set('page_size', params.page_size || params.limit);
         if (params.search) query.set('search', params.search);
         if (params.tower_type) query.set('tower_type', params.tower_type);
+        if (params.customer_id) query.set('customer_id', params.customer_id);
         if (params.customer_name) query.set('customer_name', params.customer_name);
         if (params.status) query.set('status', params.status);
         if (params.sort_by) query.set('sort_by', params.sort_by);
         if (params.sort_desc !== undefined) query.set('sort_desc', params.sort_desc);
         const qs = query.toString();
-        return await request(`/customer/indus/sites${qs ? '?' + qs : ''}`, { method: 'GET' });
+        const reqOpts = { method: 'GET' };
+        if (params.bypassCache) reqOpts.bypassCache = true;
+        return await request(`/customer/indus/sites${qs ? '?' + qs : ''}`, reqOpts);
       },
       async getById(siteId) {
         return await request(`/customer/indus/sites/${siteId}`, { method: 'GET' });
@@ -2212,9 +2231,13 @@
           body: JSON.stringify(payload)
         });
       },
-      async bulkUpload(file, customerName) {
+      async bulkUpload(file, customerName, customerId) {
         const formData = new FormData();
         formData.append('file', file);
+        const effCustId = customerId || (typeof window !== 'undefined' && (window.currentCustomerId || (window.sessionStorage && window.sessionStorage.getItem('nexus_active_customer_id'))));
+        if (effCustId && /^\d+$/.test(String(effCustId).trim())) {
+          formData.append('customer_id', String(effCustId).trim());
+        }
         if (customerName && String(customerName).trim()) {
           formData.append('customer_name', String(customerName).trim());
         }
@@ -2232,6 +2255,7 @@
         if (params.page_size || params.limit) query.set('page_size', params.page_size || params.limit);
         if (params.search) query.set('search', params.search);
         if (params.item_type) query.set('item_type', params.item_type);
+        if (params.customer_id) query.set('customer_id', params.customer_id);
         if (params.customer_name) query.set('customer_name', params.customer_name);
         if (params.status) query.set('status', params.status);
         if (params.sort_by) query.set('sort_by', params.sort_by);
@@ -2254,9 +2278,13 @@
           body: JSON.stringify(payload)
         });
       },
-      async bulkUpload(file, customerName) {
+      async bulkUpload(file, customerName, customerId) {
         const formData = new FormData();
         formData.append('file', file);
+        const effCustId = customerId || (typeof window !== 'undefined' && (window.currentCustomerId || (window.sessionStorage && window.sessionStorage.getItem('nexus_active_customer_id'))));
+        if (effCustId && /^\d+$/.test(String(effCustId).trim())) {
+          formData.append('customer_id', String(effCustId).trim());
+        }
         if (customerName && String(customerName).trim()) {
           formData.append('customer_name', String(customerName).trim());
         }
@@ -2273,6 +2301,7 @@
         if (params.page) query.set('page', params.page);
         if (params.page_size || params.limit) query.set('page_size', params.page_size || params.limit);
         if (params.search) query.set('search', params.search);
+        if (params.customer_id) query.set('customer_id', params.customer_id);
         if (params.customer_name) query.set('customer_name', params.customer_name);
         if (params.item_name) query.set('item_name', params.item_name);
         if (params.item_code) query.set('item_code', params.item_code);
@@ -2300,9 +2329,12 @@
       async delete(materialId) {
         return await request(`/customer/indus/gbpa/materials/${materialId}`, { method: 'DELETE' });
       },
-      async bulkUpload(file, customerName) {
+      async bulkUpload(file, customerName, customerId) {
         const formData = new FormData();
         formData.append('file', file);
+        if (customerId != null && String(customerId).trim()) {
+          formData.append('customer_id', String(customerId).trim());
+        }
         if (customerName && String(customerName).trim()) {
           formData.append('customer_name', String(customerName).trim());
         }
@@ -2319,6 +2351,7 @@
         if (params.page) query.set('page', params.page);
         if (params.page_size || params.limit) query.set('page_size', params.page_size || params.limit);
         if (params.search) query.set('search', params.search);
+        if (params.customer_id) query.set('customer_id', params.customer_id);
         if (params.customer_name) query.set('customer_name', params.customer_name);
         if (params.item_name) query.set('item_name', params.item_name);
         if (params.item_code) query.set('item_code', params.item_code);
@@ -2346,9 +2379,12 @@
       async delete(expenseId) {
         return await request(`/customer/indus/gbpa/expenses/${expenseId}`, { method: 'DELETE' });
       },
-      async bulkUpload(file, customerName) {
+      async bulkUpload(file, customerName, customerId) {
         const formData = new FormData();
         formData.append('file', file);
+        if (customerId != null && String(customerId).trim()) {
+          formData.append('customer_id', String(customerId).trim());
+        }
         if (customerName && String(customerName).trim()) {
           formData.append('customer_name', String(customerName).trim());
         }
@@ -2365,6 +2401,7 @@
         if (params.page) query.set('page', params.page);
         if (params.page_size || params.limit) query.set('page_size', params.page_size || params.limit);
         if (params.search) query.set('search', params.search);
+        if (params.customer_id) query.set('customer_id', params.customer_id);
         if (params.customer_name) query.set('customer_name', params.customer_name);
         if (params.item_name) query.set('item_name', params.item_name);
         if (params.item_code) query.set('item_code', params.item_code);
@@ -2400,6 +2437,7 @@
         if (params.page) query.set('page', params.page);
         if (params.page_size || params.limit) query.set('page_size', params.page_size || params.limit);
         if (params.search) query.set('search', params.search);
+        if (params.customer_id) query.set('customer_id', params.customer_id);
         if (params.customer_name) query.set('customer_name', params.customer_name);
         if (params.infra_category) query.set('infra_category', params.infra_category);
         if (params.status) query.set('status', params.status);
@@ -2426,9 +2464,13 @@
       async delete(infraId) {
         return await request(`/customer/indus/infra/${infraId}`, { method: 'DELETE' });
       },
-      async bulkUpload(file, customerName) {
+      async bulkUpload(file, customerName, customerId) {
         const formData = new FormData();
         formData.append('file', file);
+        const effCustId = customerId || (typeof window !== 'undefined' && (window.currentCustomerId || (window.sessionStorage && window.sessionStorage.getItem('nexus_active_customer_id'))));
+        if (effCustId && /^\d+$/.test(String(effCustId).trim())) {
+          formData.append('customer_id', String(effCustId).trim());
+        }
         if (customerName && String(customerName).trim()) {
           formData.append('customer_name', String(customerName).trim());
         }
@@ -2446,6 +2488,7 @@
         if (params.page) query.set('page', params.page);
         if (params.page_size || params.limit) query.set('page_size', params.page_size || params.limit);
         if (params.search) query.set('search', params.search);
+        if (params.customer_id) query.set('customer_id', params.customer_id);
         if (params.company_name || params.companyName) query.set('company_name', params.company_name || params.companyName);
         if (params.employee_type || params.employeeType) query.set('employee_type', params.employee_type || params.employeeType);
         if (params.training_type || params.trainingType) query.set('training_type', params.training_type || params.trainingType);
@@ -2482,6 +2525,7 @@
         if (params.page) query.set('page', params.page);
         if (params.page_size || params.limit) query.set('page_size', params.page_size || params.limit);
         if (params.search) query.set('search', params.search);
+        if (params.customer_id) query.set('customer_id', params.customer_id);
         if (params.customer_name || params.customerName) query.set('customer_name', params.customer_name || params.customerName);
         if (params.project_type || params.projectType) query.set('project_type', params.project_type || params.projectType);
         if (params.status) query.set('status', params.status);
@@ -2512,6 +2556,8 @@
       // 2. Activities (Icon 1)
       async getActivities(params = {}) {
         const query = new URLSearchParams();
+        if (params.customer_id) query.set('customer_id', params.customer_id);
+        if (params.customer_name || params.customerName) query.set('customer_name', params.customer_name || params.customerName);
         if (params.project_type || params.projectType) query.set('project_type', params.project_type || params.projectType);
         if (params.sub_project_type || params.subProjectType) query.set('sub_project_type', params.sub_project_type || params.subProjectType);
         if (params.stage) query.set('stage', params.stage);
@@ -2541,6 +2587,7 @@
       // 3. Transports (Icon 2)
       async getTransports(params = {}) {
         const query = new URLSearchParams();
+        if (params.customer_id) query.set('customer_id', params.customer_id);
         if (params.project_type || params.projectType) query.set('project_type', params.project_type || params.projectType);
         if (params.sub_project_type || params.subProjectType) query.set('sub_project_type', params.sub_project_type || params.subProjectType);
         if (params.customer_name || params.customerName) query.set('customer_name', params.customer_name || params.customerName);
@@ -2571,6 +2618,7 @@
       // 4. Approvals / Supply History (Icon 3)
       async getApprovals(params = {}) {
         const query = new URLSearchParams();
+        if (params.customer_id) query.set('customer_id', params.customer_id);
         if (params.sub_project_type || params.subProjectType) query.set('sub_project_type', params.sub_project_type || params.subProjectType);
         if (params.customer_name || params.customerName) query.set('customer_name', params.customer_name || params.customerName);
         if (params.search) query.set('search', params.search);

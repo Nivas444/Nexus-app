@@ -4,6 +4,7 @@ from typing import Optional, Dict, Any
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.core.customer_scope import resolve_customer_scope, verify_customer_ownership
 from app.repositories.indus_gbpa_repository import IndusGbpaRepository
 from app.models.indus_gbpa import IndusCustomerGbpa
 from app.schemas.indus_gbpa import (
@@ -58,6 +59,7 @@ def _format_gbpa_response(item: IndusCustomerGbpa) -> IndusGbpaResponse:
         item_id=item.item_id,
         id=item.item_id,
         company_name=item.company_name,
+        customer_id=getattr(item, "customer_id", None),
         customer_name=item.customer_name,
         item_code=item.item_code,
         itemCode=item.item_code,
@@ -107,6 +109,7 @@ class IndusGbpaService:
         status_filter: Optional[str] = None,
         sort_by: str = "item_id",
         sort_desc: bool = False,
+        customer_id: Optional[int] = None,
         customer_name: Optional[str] = None
     ) -> IndusGbpaListResponse:
         skip = (page - 1) * page_size
@@ -118,6 +121,7 @@ class IndusGbpaService:
             status_filter=status_filter,
             sort_by=sort_by,
             sort_desc=sort_desc,
+            customer_id=customer_id,
             customer_name=customer_name if (customer_name and customer_name.strip()) else None
         )
 
@@ -132,20 +136,26 @@ class IndusGbpaService:
             pages=pages
         )
 
-    def get_gbpa_by_id(self, item_id: int) -> IndusGbpaResponse:
+    def get_gbpa_by_id(self, item_id: int, customer_id: Optional[int] = None) -> IndusGbpaResponse:
         item = self.repo.get_by_id(item_id)
         if not item:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"GBPA Item with ID {item_id} not found."
             )
+        verify_customer_ownership(item, customer_id, "GBPA item")
         return _format_gbpa_response(item)
 
     def create_gbpa(self, payload: IndusGbpaCreate) -> IndusGbpaResponse:
-        target_customer = (payload.customer_name or "Indus Tower Ltd").strip()
+        resolved_cid, resolved_cname = resolve_customer_scope(
+            self.db,
+            customer_id=getattr(payload, "customer_id", None),
+            customer_name=payload.customer_name,
+        )
+        target_customer = (resolved_cname or payload.customer_name or "").strip()
         # Check uniqueness of item_code if provided (scoped to customer)
         if payload.item_code and payload.item_code.strip():
-            existing_code = self.repo.get_by_item_code(payload.item_code.strip(), customer_name=target_customer)
+            existing_code = self.repo.get_by_item_code(payload.item_code.strip(), customer_id=resolved_cid, customer_name=target_customer)
             if existing_code:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
@@ -154,7 +164,7 @@ class IndusGbpaService:
 
         # Check uniqueness of item_name if provided (scoped to customer)
         if payload.item_name and payload.item_name.strip():
-            existing_name = self.repo.get_by_item_name(payload.item_name.strip(), customer_name=target_customer)
+            existing_name = self.repo.get_by_item_name(payload.item_name.strip(), customer_id=resolved_cid, customer_name=target_customer)
             if existing_name:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
@@ -163,7 +173,8 @@ class IndusGbpaService:
 
         item_dict = {
             "company_name": payload.company_name or "Nexus",
-            "customer_name": payload.customer_name or "Indus Tower Ltd",
+            "customer_id": resolved_cid,
+            "customer_name": target_customer or None,
             "item_code": payload.item_code.strip() if payload.item_code else None,
             "item_name": payload.item_name.strip() if payload.item_name else None,
             "item_description": payload.item_description.strip() if payload.item_description else None,
@@ -194,13 +205,14 @@ class IndusGbpaService:
         )
         return _format_gbpa_response(created)
 
-    def update_gbpa(self, item_id: int, payload: IndusGbpaUpdate) -> IndusGbpaResponse:
+    def update_gbpa(self, item_id: int, payload: IndusGbpaUpdate, customer_id: Optional[int] = None) -> IndusGbpaResponse:
         item = self.repo.get_by_id(item_id)
         if not item:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"GBPA Item with ID {item_id} not found."
             )
+        verify_customer_ownership(item, customer_id or getattr(payload, "customer_id", None), "GBPA item")
 
         target_customer = (
             payload.customer_name.strip()
@@ -403,19 +415,28 @@ class IndusGbpaService:
         except Exception:
             pass
 
-    def delete_gbpa(self, item_id: int) -> Dict[str, Any]:
-        success = self.repo.delete(item_id)
-        if not success:
+    def delete_gbpa(self, item_id: int, customer_id: Optional[int] = None) -> Dict[str, Any]:
+        item = self.repo.get_by_id(item_id)
+        if not item:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"GBPA Item with ID {item_id} not found."
             )
+        verify_customer_ownership(item, customer_id, "GBPA item")
+        self.repo.delete(item_id)
         return {"success": True, "message": f"GBPA Item {item_id} deleted successfully."}
 
-    def process_bulk_upload(self, file_content: bytes, filename: str = "", default_customer_name: Optional[str] = None) -> Dict[str, Any]:
+    def process_bulk_upload(self, file_content: bytes, filename: str = "", default_customer_id: Optional[int] = None, default_customer_name: Optional[str] = None) -> Dict[str, Any]:
         """Parses Excel or CSV content and bulk-inserts records into indus_customer_gbpa."""
         import re
         from app.core.bulk_upload_utils import extract_bulk_upload_rows
+        resolved_default_cid, resolved_default_cname = resolve_customer_scope(
+            self.db,
+            customer_id=default_customer_id,
+            customer_name=default_customer_name,
+        )
+        if resolved_default_cname:
+            default_customer_name = resolved_default_cname
 
         GBPA_TEMPLATE_HEADERS = [
             "Item Code", "Item Name", "ItemType", "Item Description",
@@ -486,7 +507,8 @@ class IndusGbpaService:
 
                 gbpa_record = IndusCustomerGbpa(
                     company_name="Nexus",
-                    customer_name=cust_name,
+                    customer_id=resolved_default_cid,
+                    customer_name=resolved_default_cname or cust_name,
                     item_code=item_code,
                     item_name=item_name,
                     item_description=item_desc,

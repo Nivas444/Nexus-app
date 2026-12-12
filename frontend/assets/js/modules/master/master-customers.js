@@ -6,32 +6,7 @@
 (function(window) {
   'use strict';
 
-  window.masterCustomerData = window.masterCustomerData || [
-    {
-      id: "cust-1",
-      customer_id: 1,
-      customerName: "Indus Towers Ltd",
-      customer_name: "Indus Towers Ltd",
-      legal_name: "Indus Towers Ltd",
-      customerId: "230510678",
-      customer_code: "230510678",
-      businessType: "Projects",
-      business_type: "Projects",
-      gstNumber: "33ASMPM8643F1Z5",
-      gst_number: "33ASMPM8643F1Z5",
-      gstType: "SGST",
-      gst_type: "SGST",
-      invoiceType: "B2B",
-      invoice_type: "B2B",
-      panNumber: "33ASMPM8643F",
-      pan_number: "33ASMPM8643F",
-      address: "Building 10, DLF Cyber City, Gurugram, Haryana - 122002",
-      gst_address: "Building 10, DLF Cyber City, Gurugram, Haryana - 122002",
-      poDigits: "450",
-      po_stating_3_digits: "450",
-      status: "Active"
-    }
-  ];
+  window.masterCustomerData = window.masterCustomerData || [];
   window.customerLocationData = window.customerLocationData || [];
   window.customerContactData = window.customerContactData || [];
   window.activeCustomerLocFilters = window.activeCustomerLocFilters || {};
@@ -53,27 +28,28 @@
         } else if (Array.isArray(response)) {
           items = response;
         }
-        if (items.length > 0) {
-          masterCustomerData = items.map(c => ({
-            ...c,
-            id: c.customer_id || c.id || `cust-${c.customer_code || Date.now()}`,
-            customerName: c.customer_name || c.customerName || c.legal_name || 'Customer',
-            customerId: c.customer_code || c.customerId || c.customer_id || '',
-            businessType: c.business_type || c.businessType || 'Projects',
-            gstNumber: c.gst_number || c.gstNumber || 'NA',
-            gstType: c.gst_type || c.gstType || 'SGST',
-            invoiceType: c.invoice_type || c.invoiceType || 'B2B',
-            panNumber: c.pan_number || c.panNumber || '',
-            address: c.gst_address || c.address || '',
-            poDigits: c.po_stating_3_digits || c.poDigits || '',
-            status: c.status || 'Active'
-          }));
-        }
+        masterCustomerData = items.map(c => ({
+          ...c,
+          id: c.customer_id || c.id || `cust-${c.customer_code || Date.now()}`,
+          customerName: c.customer_name || c.customerName || c.legal_name || 'Customer',
+          customerId: c.customer_code || c.customerId || c.customer_id || '',
+          businessType: c.business_type || c.businessType || 'Projects',
+          gstNumber: c.gst_number || c.gstNumber || 'NA',
+          gstType: c.gst_type || c.gstType || 'SGST',
+          invoiceType: c.invoice_type || c.invoiceType || 'B2B',
+          panNumber: c.pan_number || c.panNumber || '',
+          address: c.gst_address || c.address || '',
+          poDigits: c.po_stating_3_digits || c.poDigits || '',
+          status: c.status || 'Active'
+        }));
+        window.masterCustomerData = masterCustomerData;
       } catch (err) {
         console.error('Error fetching master customers from API:', err);
+        masterCustomerData = [];
+        window.masterCustomerData = [];
         if (typeof showToast === 'function') {
           const errorCode = (err && (err.status || err.statusCode || err.code)) || 503;
-          showToast(`Couldnt load DataBase: ${errorCode}`);
+          showToast(`Failed to load customers from database: ${errorCode}`);
         }
       }
     }
@@ -1086,20 +1062,41 @@
     }
   };
   
-  window.triggerCustomerContactCsvUpload = function() {
-    document.getElementById('inpCustContactCsvFile')?.click();
-  };
-  
-  window.handleCustomerContactCsvFile = function(input) {
-    if (input.files && input.files[0]) {
-      const file = input.files[0];
-      showToast(`File selected: ${file.name}`);
-      input.value = '';
+  window.triggerCustomerContactCsvUpload = async function() {
+    const rows = Array.isArray(customerContactData) ? customerContactData : (window.customerContactData || []);
+    if (!rows || rows.length === 0) {
+      if (typeof showToast === 'function') showToast('No customer contact records available to download.');
+      return;
+    }
+    const headers = ['Name', 'Designation', 'Contact', 'Email', 'Status'];
+    const rowArrays = rows.map(c => [
+      c.name || '',
+      c.designation || '',
+      c.contact_number || c.contact || '',
+      c.email || '',
+      c.status || 'Active'
+    ]);
+    const custName = (document.getElementById('lblCustomerContactCardTitle')?.innerText || window.currentCustomerName || 'Customer')
+      .replace(/\s*-\s*Contact Details/i, '').trim() || 'Customer';
+    const safePrefix = `${custName.replace(/[^a-zA-Z0-9_-]+/g, '_')}_Contacts`;
+    if (typeof window.downloadStyledExcelFile === 'function') {
+      await window.downloadStyledExcelFile(safePrefix, 'Customer Contacts', headers, rowArrays);
     }
   };
   
+  window.handleCustomerContactCsvFile = function(input) {
+    if (input) input.value = '';
+  };
+  
   window.triggerCustomerContactBulkUpload = function() {
-    document.getElementById('inpCustContactFolderFile')?.click();
+    window._returnToCustomerContactAfterBulk = true;
+    if (typeof window.openBulkUploadModal === 'function') {
+      window.openBulkUploadModal('Customer Contact');
+    } else if (typeof window.openBulkUploadSidePanel === 'function') {
+      window.openBulkUploadSidePanel('Customer Contact');
+    } else {
+      if (typeof showToast === 'function') showToast('Bulk Upload panel is unavailable.');
+    }
   };
   
   window.handleCustomerContactFolderFile = function(input) {

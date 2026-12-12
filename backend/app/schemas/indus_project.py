@@ -10,7 +10,8 @@ class IndusProjectBase(BaseModel):
 
     company_name: Optional[str] = "Nexus"
     companyName: Optional[str] = None
-    customer_name: Optional[str] = "Indus Tower Ltd"
+    customer_id: Optional[int] = None
+    customer_name: Optional[str] = None
     customerName: Optional[str] = None
     project_type: Optional[str] = None
     projectType: Optional[str] = None
@@ -34,6 +35,7 @@ class IndusProjectCreate(BaseModel):
 
     company_name: Optional[str] = None
     companyName: Optional[str] = None
+    customer_id: Optional[int] = None
     customer_name: Optional[str] = None
     customerName: Optional[str] = None
     project_type: Optional[str] = None
@@ -58,6 +60,7 @@ class IndusProjectUpdate(BaseModel):
 
     company_name: Optional[str] = None
     companyName: Optional[str] = None
+    customer_id: Optional[int] = None
     customer_name: Optional[str] = None
     customerName: Optional[str] = None
     project_type: Optional[str] = None
@@ -82,8 +85,9 @@ class IndusProjectResponse(BaseModel):
 
     project_type_id: int
     id: Optional[int] = None
+    customer_id: Optional[int] = None
     company_name: Optional[str] = "Nexus"
-    customer_name: Optional[str] = "Indus Tower Ltd"
+    customer_name: Optional[str] = None
     project_type: Optional[str] = None
     sub_project_type: Optional[str] = None
     upgradation_type: Optional[str] = None
@@ -185,7 +189,8 @@ class IndusProjectTransportBase(BaseModel):
 
     company_name: Optional[str] = "Nexus"
     companyName: Optional[str] = None
-    customer_name: Optional[str] = "Indus Tower Ltd"
+    customer_id: Optional[int] = None
+    customer_name: Optional[str] = None
     customerName: Optional[str] = None
     project_type: Optional[str] = None
     projectType: Optional[str] = None
@@ -205,7 +210,8 @@ class IndusProjectTransportCreate(BaseModel):
 
     company_name: Optional[str] = "Nexus"
     companyName: Optional[str] = None
-    customer_name: Optional[str] = "Indus Tower Ltd"
+    customer_id: Optional[int] = None
+    customer_name: Optional[str] = None
     customerName: Optional[str] = None
     project_type: Optional[str] = None
     projectType: Optional[str] = None
@@ -277,7 +283,8 @@ class IndusProjectApprovalBase(BaseModel):
 
     company_name: Optional[str] = "Nexus"
     companyName: Optional[str] = None
-    customer_name: Optional[str] = "Indus Tower Ltd"
+    customer_id: Optional[int] = None
+    customer_name: Optional[str] = None
     customerName: Optional[str] = None
     sub_project_type: Optional[str] = None
     subProjectType: Optional[str] = None
@@ -290,7 +297,8 @@ class IndusProjectApprovalCreate(BaseModel):
 
     company_name: Optional[str] = "Nexus"
     companyName: Optional[str] = None
-    customer_name: Optional[str] = "Indus Tower Ltd"
+    customer_id: Optional[int] = None
+    customer_name: Optional[str] = None
     customerName: Optional[str] = None
     sub_project_type: Optional[str] = None
     subProjectType: Optional[str] = None

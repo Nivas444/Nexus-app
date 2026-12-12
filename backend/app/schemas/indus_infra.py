@@ -6,7 +6,8 @@ class IndusInfraBase(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     company_name: Optional[str] = "Nexus"
-    customer_name: Optional[str] = "Indus Tower Ltd"
+    customer_id: Optional[int] = None
+    customer_name: Optional[str] = None
     customerName: Optional[str] = None
     item_code: Optional[str] = None
     itemCode: Optional[str] = None
@@ -25,7 +26,8 @@ class IndusInfraCreate(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     company_name: Optional[str] = "Nexus"
-    customer_name: Optional[str] = "Indus Tower Ltd"
+    customer_id: Optional[int] = None
+    customer_name: Optional[str] = None
     customerName: Optional[str] = None
     item_code: Optional[str] = None
     itemCode: Optional[str] = None
@@ -44,6 +46,7 @@ class IndusInfraUpdate(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     company_name: Optional[str] = None
+    customer_id: Optional[int] = None
     customer_name: Optional[str] = None
     customerName: Optional[str] = None
     item_code: Optional[str] = None
@@ -65,7 +68,8 @@ class IndusInfraResponse(BaseModel):
     item_infrastructure_detail_id: int
     id: Optional[int] = None
     company_name: Optional[str] = "Nexus"
-    customer_name: Optional[str] = "Indus Tower Ltd"
+    customer_id: Optional[int] = None
+    customer_name: Optional[str] = None
     item_code: Optional[str] = None
     infra_category: Optional[str] = None
     infra_description: Optional[str] = None

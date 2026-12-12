@@ -10,8 +10,9 @@ class IndusCustomerProjectType(Base):
     __tablename__ = "indus_customer_project_type"
 
     project_type_id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    customer_id = Column(BigInteger, nullable=True, index=True)
     company_name = Column(String(255), nullable=True, default="Nexus")
-    customer_name = Column(String(255), nullable=True, default="Indus Tower Ltd")
+    customer_name = Column(String(255), nullable=True)
     project_type = Column(String(150), nullable=True)
     sub_project_type = Column(String(150), nullable=True)
     upgradation_type = Column(String(150), nullable=True)
@@ -37,6 +38,7 @@ class IndusCustomerProjectTypeActivity(Base):
     __tablename__ = "indus_customer_project_type_activity"
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    customer_id = Column(BigInteger, nullable=True, index=True)
     company_name = Column(String(255), nullable=False, default="Nexus")
     project_type = Column(String(255), nullable=True)
     sub_project_type = Column(String(255), nullable=True)
@@ -56,8 +58,9 @@ class IndusCustomerProjectsTypeAdditionalTransport(Base):
     __tablename__ = "indus_customer_projects_type_additional_transport"
 
     customer_project_item_id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    customer_id = Column(BigInteger, nullable=True, index=True)
     company_name = Column(String(255), nullable=True, default="Nexus")
-    customer_name = Column(String(255), nullable=True, default="Indus Tower Ltd")
+    customer_name = Column(String(255), nullable=True)
     project_type = Column(String(150), nullable=True)
     sub_project_type = Column(String(150), nullable=True)
     item_code = Column(String(100), nullable=True)
@@ -80,8 +83,9 @@ class IndusCustomerProjectTypeSupply(Base):
     __tablename__ = "indus_customer_project_type_supply"
 
     sub_project_type_detail_id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    customer_id = Column(BigInteger, nullable=True, index=True)
     company_name = Column(String(255), nullable=True, default="Nexus")
-    customer_name = Column(String(255), nullable=True, default="Indus Tower Ltd")
+    customer_name = Column(String(255), nullable=True)
     sub_project_type = Column(String(150), nullable=True)
     description = Column(Text, nullable=True)
     observation = Column(Text, nullable=True)

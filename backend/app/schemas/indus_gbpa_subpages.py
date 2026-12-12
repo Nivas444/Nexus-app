@@ -7,7 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field
 # ==========================================
 class GbpaMaterialBase(BaseModel):
     company_name: Optional[str] = Field("Nexus", max_length=255)
-    customer_name: Optional[str] = Field("Indus Tower Ltd", max_length=255)
+    customer_id: Optional[int] = None
+    customer_name: Optional[str] = Field(None, max_length=255)
     customerName: Optional[str] = None
     item_code: Optional[str] = Field(None, max_length=100)
     item_name: Optional[str] = Field(None, max_length=255)
@@ -93,7 +94,8 @@ class GbpaMaterialListResponse(BaseModel):
 # ==========================================
 class GbpaExpenseBase(BaseModel):
     company_name: Optional[str] = Field("Nexus", max_length=255)
-    customer_name: Optional[str] = Field("Indus Tower Ltd", max_length=255)
+    customer_id: Optional[int] = None
+    customer_name: Optional[str] = Field(None, max_length=255)
     customerName: Optional[str] = None
     item_code: Optional[str] = Field(None, max_length=100)
     item_name: Optional[str] = Field(None, max_length=255)
@@ -173,7 +175,8 @@ class GbpaExpenseListResponse(BaseModel):
 # ==========================================
 class GbpaInfraBase(BaseModel):
     company_name: Optional[str] = Field("Nexus", max_length=255)
-    customer_name: Optional[str] = Field("Indus Tower Ltd", max_length=255)
+    customer_id: Optional[int] = None
+    customer_name: Optional[str] = Field(None, max_length=255)
     customerName: Optional[str] = None
     item_code: Optional[str] = Field(None, max_length=100)
     item_name: Optional[str] = Field(None, max_length=255)

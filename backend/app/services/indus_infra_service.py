@@ -2,6 +2,7 @@ from typing import Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.core.customer_scope import resolve_customer_scope, verify_customer_ownership
 from app.repositories.indus_infra_repository import IndusInfraRepository
 from app.schemas.indus_infra import (
     IndusInfraCreate,
@@ -16,6 +17,7 @@ def _format_infra_response(item) -> IndusInfraResponse:
         item_infrastructure_detail_id=item.item_infrastructure_detail_id,
         id=item.item_infrastructure_detail_id,
         company_name=item.company_name,
+        customer_id=getattr(item, "customer_id", None),
         customer_name=item.customer_name,
         customerName=item.customer_name,
         item_code=item.item_code,
@@ -43,6 +45,7 @@ class IndusInfraService:
         page: int = 1,
         page_size: int = 100,
         search: Optional[str] = None,
+        customer_id: Optional[int] = None,
         customer_name: Optional[str] = None,
         status_filter: Optional[str] = None,
         infra_category: Optional[str] = None,
@@ -53,6 +56,7 @@ class IndusInfraService:
             page=page,
             page_size=page_size,
             search=search,
+            customer_id=customer_id,
             customer_name=customer_name,
             status=status_filter,
             infra_category=infra_category,
@@ -70,13 +74,14 @@ class IndusInfraService:
             total_pages=total_pages
         )
 
-    def get_infra_by_id(self, item_id: int) -> IndusInfraResponse:
+    def get_infra_by_id(self, item_id: int, customer_id: Optional[int] = None) -> IndusInfraResponse:
         item = self.repo.get_by_id(item_id)
         if not item:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Infrastructure record with ID {item_id} not found."
             )
+        verify_customer_ownership(item, customer_id, "infrastructure record")
         return _format_infra_response(item)
 
     def create_infra(self, payload: IndusInfraCreate) -> IndusInfraResponse:
@@ -87,49 +92,64 @@ class IndusInfraService:
                 detail="Infra Category is required."
             )
 
+        resolved_cid, _ = resolve_customer_scope(
+            self.db,
+            customer_id=getattr(payload, "customer_id", None),
+            customer_name=payload.customer_name or payload.customerName,
+        )
         desc = (payload.infra_description or payload.infraDescription or "").strip()
-        if desc and self.repo.get_by_description(desc):
+        if desc and self.repo.get_by_description(desc, customer_id=resolved_cid):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"Infra Description '{desc}' already exists. Duplicate Infra Description is not allowed."
+                detail=f"Infra Description '{desc}' already exists for this customer. Duplicate Infra Description is not allowed."
             )
 
         db_obj = self.repo.create(payload)
         return _format_infra_response(db_obj)
 
-    def update_infra(self, item_id: int, payload: IndusInfraUpdate) -> IndusInfraResponse:
+    def update_infra(self, item_id: int, payload: IndusInfraUpdate, customer_id: Optional[int] = None) -> IndusInfraResponse:
         db_obj = self.repo.get_by_id(item_id)
         if not db_obj:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Infrastructure record with ID {item_id} not found."
             )
+        verify_customer_ownership(db_obj, customer_id or getattr(payload, "customer_id", None), "infrastructure record")
 
         desc = (payload.infra_description or payload.infraDescription or "").strip()
-        if desc and self.repo.get_by_description(desc, exclude_id=item_id):
+        if desc and self.repo.get_by_description(desc, exclude_id=item_id, customer_id=getattr(db_obj, "customer_id", None)):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"Infra Description '{desc}' already exists. Duplicate Infra Description is not allowed."
+                detail=f"Infra Description '{desc}' already exists for this customer. Duplicate Infra Description is not allowed."
             )
 
         updated_obj = self.repo.update(db_obj, payload)
         return _format_infra_response(updated_obj)
 
-    def delete_infra(self, item_id: int) -> dict:
-        deleted = self.repo.delete(item_id)
-        if not deleted:
+    def delete_infra(self, item_id: int, customer_id: Optional[int] = None) -> dict:
+        db_obj = self.repo.get_by_id(item_id)
+        if not db_obj:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Infrastructure record with ID {item_id} not found."
             )
+        verify_customer_ownership(db_obj, customer_id, "infrastructure record")
+        self.repo.delete(item_id)
         return {"success": True, "message": f"Infrastructure record {item_id} deleted successfully."}
 
-    def process_bulk_upload(self, file_content: bytes, filename: str = "", default_customer_name: Optional[str] = None) -> dict:
+    def process_bulk_upload(self, file_content: bytes, filename: str = "", default_customer_id: Optional[int] = None, default_customer_name: Optional[str] = None) -> dict:
         """Parses Excel or CSV content and bulk-inserts records into indus_customer_infra."""
         import re
         from app.models.indus_infra import IndusCustomerInfra
         from app.repositories.indus_infra_repository import parse_commissioning_value, resolve_customer_name, generate_next_infra_item_code
         from app.core.bulk_upload_utils import extract_bulk_upload_rows
+        resolved_default_cid, resolved_default_cname = resolve_customer_scope(
+            self.db,
+            customer_id=default_customer_id,
+            customer_name=default_customer_name,
+        )
+        if resolved_default_cname:
+            default_customer_name = resolved_default_cname
 
         INFRA_TEMPLATE_HEADERS = [
             "Customer", "Item Code", "Item Categry", "Item Description",
@@ -190,7 +210,8 @@ class IndusInfraService:
 
                 infra_record = IndusCustomerInfra(
                     company_name="Nexus",
-                    customer_name=cust_name,
+                    customer_id=resolved_default_cid,
+                    customer_name=resolved_default_cname or cust_name,
                     item_code=item_code if item_code else None,
                     infra_category=cat,
                     infra_description=desc,

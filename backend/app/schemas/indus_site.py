@@ -56,7 +56,8 @@ class IndusSiteBase(BaseModel):
     aom_email: Optional[str] = Field(None, description="Area Operations Manager Email")
     status: Optional[Union[str, bool]] = Field("Active", description="Active or In - Active")
     company_name: Optional[str] = Field("Nexus", description="Company Name")
-    customer_name: Optional[str] = Field("Indus Tower Ltd", description="Customer Name")
+    customer_id: Optional[int] = Field(None, description="Customer ID")
+    customer_name: Optional[str] = Field(None, description="Customer Name")
 
 class IndusSiteCreate(IndusSiteBase):
     siteId: Optional[str] = None
@@ -185,6 +186,7 @@ class IndusSiteResponse(BaseModel):
     aom_email: Optional[str] = None
     status: str = "Active"
     company_name: Optional[str] = None
+    customer_id: Optional[int] = None
     customer_name: Optional[str] = None
     contacts: List[IndusSiteContactItem] = []
     created_at: Optional[datetime] = None

@@ -4,20 +4,22 @@ import math
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, desc, asc, func
 
+from app.core.customer_scope import apply_customer_filter, resolve_customer_scope
 from app.models.indus_infra import IndusCustomerInfra
 from app.models.customer import Customer
 from app.schemas.indus_infra import IndusInfraCreate, IndusInfraUpdate
 
-def resolve_customer_name(db: Session, customer_identifier: Optional[str]) -> str:
+def resolve_customer_name(db: Session, customer_identifier: Optional[str]) -> Optional[str]:
     """
     Resolve the canonical customer name from the database.
+    Returns None if no valid customer identifier is supplied (no hardcoded default).
     """
     if not customer_identifier:
-        return "Indus Tower Ltd"
+        return None
 
     clean_id = customer_identifier.strip()
     if not clean_id or clean_id.lower() in ["undefined", "null"]:
-        return "Indus Tower Ltd"
+        return None
 
     cust = None
     if clean_id.isdigit():
@@ -95,6 +97,7 @@ class IndusInfraRepository:
         page: int = 1,
         page_size: int = 100,
         search: Optional[str] = None,
+        customer_id: Optional[int] = None,
         customer_name: Optional[str] = None,
         status: Optional[str] = None,
         infra_category: Optional[str] = None,
@@ -103,19 +106,13 @@ class IndusInfraRepository:
     ) -> Tuple[List[IndusCustomerInfra], int, int]:
         query = self.db.query(IndusCustomerInfra)
 
-        if customer_name:
-            resolved_cust = resolve_customer_name(self.db, customer_name)
-            query = query.filter(
-                func.lower(func.trim(IndusCustomerInfra.customer_name)) == resolved_cust.strip().lower()
-            )
-        else:
-            # Default to Indus Tower Ltd for this module
-            query = query.filter(
-                or_(
-                    func.lower(func.trim(IndusCustomerInfra.customer_name)) == "indus tower ltd",
-                    IndusCustomerInfra.customer_name.is_(None)
-                )
-            )
+        query = apply_customer_filter(
+            query,
+            IndusCustomerInfra,
+            self.db,
+            customer_id=customer_id,
+            customer_name=customer_name,
+        )
 
         if search:
             search_pattern = f"%{search.strip()}%"
@@ -157,19 +154,31 @@ class IndusInfraRepository:
             IndusCustomerInfra.item_infrastructure_detail_id == item_id
         ).first()
 
-    def get_by_description(self, infra_description: str, exclude_id: Optional[int] = None) -> Optional[IndusCustomerInfra]:
+    def get_by_description(
+        self,
+        infra_description: str,
+        exclude_id: Optional[int] = None,
+        customer_id: Optional[int] = None,
+    ) -> Optional[IndusCustomerInfra]:
         if not infra_description or not infra_description.strip():
             return None
         query = self.db.query(IndusCustomerInfra).filter(
             func.lower(func.trim(IndusCustomerInfra.infra_description)) == infra_description.strip().lower()
         )
+        if customer_id is not None:
+            query = query.filter(IndusCustomerInfra.customer_id == customer_id)
         if exclude_id is not None:
             query = query.filter(IndusCustomerInfra.item_infrastructure_detail_id != exclude_id)
         return query.first()
 
     def create(self, obj_in: IndusInfraCreate) -> IndusCustomerInfra:
         try:
-            cust_name = resolve_customer_name(self.db, obj_in.customer_name or obj_in.customerName)
+            resolved_cid, resolved_cname = resolve_customer_scope(
+                self.db,
+                customer_id=getattr(obj_in, "customer_id", None),
+                customer_name=obj_in.customer_name or obj_in.customerName,
+            )
+            cust_name = resolved_cname or (obj_in.customer_name or obj_in.customerName or "").strip() or None
             cat = obj_in.infra_category or obj_in.infraCategory or ""
             desc = obj_in.infra_description or obj_in.infraDescription or ""
             item_code = (obj_in.item_code or obj_in.itemCode or "").strip()
@@ -181,6 +190,7 @@ class IndusInfraRepository:
             stat = obj_in.status or "Active"
 
             db_obj = IndusCustomerInfra(
+                customer_id=resolved_cid,
                 company_name=comp_name,
                 customer_name=cust_name,
                 item_code=item_code,

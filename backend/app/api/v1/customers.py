@@ -1,5 +1,5 @@
 from typing import Optional, List
-from fastapi import APIRouter, Depends, Query, Path, Response, status
+from fastapi import APIRouter, Depends, Query, Path, Response, UploadFile, File, Form, status
 from sqlalchemy.orm import Session
 
 from app.core.cache import reference_data_cache
@@ -181,6 +181,27 @@ def delete_contact(
 ):
     service = CustomerService(db)
     return service.delete_contact(contact_id)
+
+@router.post("/customers/{customer_id}/contacts/bulk-upload", summary="Bulk Upload Customer Contacts by Customer ID")
+@router.post("/customers/{customer_id}/contact-details/bulk-upload", summary="Bulk Upload Customer Contacts by Customer ID", include_in_schema=False)
+@router.post("/master/customers/{customer_id}/contacts/bulk-upload", summary="Bulk Upload Customer Contacts by Customer ID", include_in_schema=False)
+@router.post("/customer-contacts/bulk-upload", summary="Bulk Upload Customer Contacts")
+async def bulk_upload_contacts(
+    file: UploadFile = File(..., description="Official Site_contacts-Template.xlsx or CSV file"),
+    customer_id: Optional[int] = None,
+    customer_id_form: Optional[int] = Form(None, alias="customer_id"),
+    customer_name: Optional[str] = Form(None),
+    db: Session = Depends(get_db)
+):
+    content = await file.read()
+    service = CustomerService(db)
+    effective_cid = customer_id if customer_id is not None else customer_id_form
+    return service.bulk_upload_contacts(
+        file_content=content,
+        filename=file.filename or "",
+        customer_id=effective_cid,
+        customer_name=customer_name,
+    )
 
 # ----------------- Office Location Details Endpoints -----------------
 

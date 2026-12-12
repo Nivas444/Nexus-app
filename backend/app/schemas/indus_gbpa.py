@@ -5,7 +5,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class IndusGbpaBase(BaseModel):
     company_name: Optional[str] = Field("Nexus", max_length=255)
-    customer_name: Optional[str] = Field("Indus Tower Ltd", max_length=255)
+    customer_id: Optional[int] = None
+    customer_name: Optional[str] = Field(None, max_length=255)
     item_code: Optional[str] = Field(None, max_length=100)
     item_name: Optional[str] = Field(None, max_length=255)
     item_description: Optional[str] = None
@@ -31,6 +32,7 @@ class IndusGbpaCreate(IndusGbpaBase):
 
 class IndusGbpaUpdate(BaseModel):
     company_name: Optional[str] = None
+    customer_id: Optional[int] = None
     customer_name: Optional[str] = None
     item_code: Optional[str] = None
     item_name: Optional[str] = None
@@ -57,6 +59,7 @@ class IndusGbpaResponse(BaseModel):
     item_id: int
     id: Optional[Union[int, str]] = None
     company_name: Optional[str] = None
+    customer_id: Optional[int] = None
     customer_name: Optional[str] = None
     item_code: Optional[str] = None
     itemCode: Optional[str] = None

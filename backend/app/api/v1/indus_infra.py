@@ -19,6 +19,7 @@ def list_infra(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(100, ge=1, le=500, description="Items per page"),
     search: Optional[str] = Query(None, description="Search by category, description, make, uom, item code"),
+    customer_id: Optional[int] = Query(None, ge=1, description="Filter strictly by Customer ID"),
     customer_name: Optional[str] = Query(None, description="Filter by customer name"),
     status: Optional[str] = Query(None, description="Filter by Active or In - Active"),
     infra_category: Optional[str] = Query(None, description="Filter by Infra Category"),
@@ -34,6 +35,7 @@ def list_infra(
         page=page,
         page_size=page_size,
         search=search,
+        customer_id=customer_id,
         customer_name=customer_name,
         status_filter=status,
         infra_category=infra_category,
@@ -45,13 +47,14 @@ def list_infra(
 @router.get("/indus/infra/{item_id}", response_model=IndusInfraResponse, summary="Get Indus Infrastructure Record (Direct Alias)", include_in_schema=False)
 def get_infra(
     item_id: int = Path(..., ge=1, description="Unique primary key `item_infrastructure_detail_id`"),
+    customer_id: Optional[int] = Query(None, ge=1, description="Optional customer ownership check"),
     db: Session = Depends(get_db)
 ):
     """
     Fetch an individual Infrastructure record by primary key `item_infrastructure_detail_id`.
     """
     service = IndusInfraService(db)
-    return service.get_infra_by_id(item_id)
+    return service.get_infra_by_id(item_id, customer_id=customer_id)
 
 @router.post("/customer/indus/infra", response_model=IndusInfraResponse, status_code=status.HTTP_201_CREATED, summary="Create Indus Infrastructure Record")
 @router.post("/indus/infra", response_model=IndusInfraResponse, status_code=status.HTTP_201_CREATED, summary="Create Indus Infrastructure Record (Direct Alias)", include_in_schema=False)
@@ -70,25 +73,27 @@ def create_infra(
 def update_infra(
     payload: IndusInfraUpdate,
     item_id: int = Path(..., ge=1, description="Unique primary key `item_infrastructure_detail_id`"),
+    customer_id: Optional[int] = Query(None, ge=1, description="Optional customer ownership check"),
     db: Session = Depends(get_db)
 ):
     """
     Update an existing Infrastructure record by primary key `item_infrastructure_detail_id` in `indus_customer_infra`.
     """
     service = IndusInfraService(db)
-    return service.update_infra(item_id, payload)
+    return service.update_infra(item_id, payload, customer_id=customer_id)
 
 @router.delete("/customer/indus/infra/{item_id}", summary="Delete Indus Infrastructure Record")
 @router.delete("/indus/infra/{item_id}", summary="Delete Indus Infrastructure Record (Direct Alias)", include_in_schema=False)
 def delete_infra(
     item_id: int = Path(..., ge=1, description="Unique primary key `item_infrastructure_detail_id`"),
+    customer_id: Optional[int] = Query(None, ge=1, description="Optional customer ownership check"),
     db: Session = Depends(get_db)
 ):
     """
     Delete an Indus Infrastructure record by primary key `item_infrastructure_detail_id`.
     """
     service = IndusInfraService(db)
-    return service.delete_infra(item_id)
+    return service.delete_infra(item_id, customer_id=customer_id)
 
 from fastapi import File, Form, UploadFile
 
@@ -96,6 +101,7 @@ from fastapi import File, Form, UploadFile
 @router.post("/indus/infra/bulk-upload", summary="Bulk Upload Indus Infrastructure (Direct Alias)", include_in_schema=False)
 async def bulk_upload_infra(
     file: UploadFile = File(..., description="Official Indus Infra Excel (.xlsx/.xls) or CSV template file"),
+    customer_id: Optional[int] = Form(None, description="Active customer ID"),
     customer_name: Optional[str] = Form(None, description="Active customer name"),
     db: Session = Depends(get_db)
 ):
@@ -104,5 +110,5 @@ async def bulk_upload_infra(
     """
     content = await file.read()
     service = IndusInfraService(db)
-    return service.process_bulk_upload(content, filename=file.filename or "", default_customer_name=customer_name)
+    return service.process_bulk_upload(content, filename=file.filename or "", default_customer_id=customer_id, default_customer_name=customer_name)
 

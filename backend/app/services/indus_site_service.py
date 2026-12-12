@@ -3,6 +3,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
+from app.core.customer_scope import resolve_customer_scope, verify_customer_ownership
 from app.models.indus_site import IndusSiteDetails
 from app.repositories.indus_site_repository import IndusSiteRepository
 from app.schemas.indus_site import (
@@ -82,7 +83,8 @@ class IndusSiteService:
             aom_email=site.aom_email,
             status=site.status or "Active",
             company_name=site.company_name or "Nexus",
-            customer_name=site.customer_name or "Indus Tower Ltd",
+            customer_id=getattr(site, "customer_id", None),
+            customer_name=site.customer_name,
             contacts=contacts,
             created_at=site.created_at,
             updated_at=site.updated_at
@@ -97,6 +99,7 @@ class IndusSiteService:
         status_filter: Optional[str] = None,
         sort_by: str = "site_id",
         sort_desc: bool = True,
+        customer_id: Optional[int] = None,
         customer_name: Optional[str] = None
     ) -> IndusSiteListResponse:
         items, total = self.repo.list_sites(
@@ -107,6 +110,7 @@ class IndusSiteService:
             status_filter=status_filter,
             sort_by=sort_by,
             sort_desc=sort_desc,
+            customer_id=customer_id,
             customer_name=customer_name
         )
         return IndusSiteListResponse(
@@ -116,13 +120,14 @@ class IndusSiteService:
             page_size=page_size
         )
 
-    def get_site_by_id(self, site_id: int) -> IndusSiteResponse:
+    def get_site_by_id(self, site_id: int, customer_id: Optional[int] = None) -> IndusSiteResponse:
         site = self.repo.get_by_id(site_id)
         if not site:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Site with ID {site_id} not found."
             )
+        verify_customer_ownership(site, customer_id, "site")
         return self._to_response(site)
 
     def create_site(self, payload: IndusSiteCreate) -> IndusSiteResponse:
@@ -156,9 +161,16 @@ class IndusSiteService:
                 detail=f"Site Name '{site_name}' already exists."
             )
 
+        resolved_cid, resolved_cname = resolve_customer_scope(
+            self.db,
+            customer_id=getattr(payload, "customer_id", None),
+            customer_name=payload.customer_name,
+        )
+
         site_data: Dict[str, Any] = {
             "company_name": payload.company_name or "Nexus",
-            "customer_name": payload.customer_name or "Indus Tower Ltd",
+            "customer_id": resolved_cid,
+            "customer_name": resolved_cname or payload.customer_name,
             "site_code": site_code,
             "wh_id": payload.wh_id.strip() if payload.wh_id else None,
             "site_name": site_name,
@@ -199,13 +211,14 @@ class IndusSiteService:
                 detail=f"Database constraint violation: {str(e.orig)}"
             )
 
-    def update_site(self, site_id: int, payload: IndusSiteUpdate) -> IndusSiteResponse:
+    def update_site(self, site_id: int, payload: IndusSiteUpdate, customer_id: Optional[int] = None) -> IndusSiteResponse:
         existing = self.repo.get_by_id(site_id)
         if not existing:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Site with ID {site_id} not found."
             )
+        verify_customer_ownership(existing, customer_id or getattr(payload, "customer_id", None), "site")
 
         site_code = (payload.site_code or existing.site_code or "").strip()
         site_name = (payload.site_name or existing.site_name or "").strip()
@@ -294,13 +307,14 @@ class IndusSiteService:
                 detail=f"Database constraint violation: {str(e.orig)}"
             )
 
-    def delete_site(self, site_id: int) -> dict:
+    def delete_site(self, site_id: int, customer_id: Optional[int] = None) -> dict:
         site = self.repo.get_by_id(site_id)
         if not site:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Site with ID {site_id} not found."
             )
+        verify_customer_ownership(site, customer_id, "site")
         self.repo.delete(site_id)
         return {"success": True, "message": f"Site {site_id} deleted successfully."}
 
@@ -351,67 +365,115 @@ class IndusSiteService:
             items=contacts
         )
 
-    def process_bulk_upload(self, file_content: bytes, filename: str = "", default_customer_name: Optional[str] = None) -> Dict[str, Any]:
-        """Parses Excel or CSV content and bulk-inserts or updates records in indus_site_details."""
+    def process_bulk_upload(self, file_content: bytes, filename: str = "", default_customer_id: Optional[int] = None, default_customer_name: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Parses Excel or CSV content and atomically bulk-inserts records into indus_site_details.
+        Rejects duplicate Site IDs or Site Names (both within the uploaded file and already in DB)
+        with HTTP 409 so re-uploading the same file never creates or overwrites duplicates.
+        """
         import re
         from app.core.bulk_upload_utils import extract_bulk_upload_rows
+        resolved_default_cid, resolved_default_cname = resolve_customer_scope(
+            self.db,
+            customer_id=default_customer_id,
+            customer_name=default_customer_name,
+        )
+        if resolved_default_cname:
+            default_customer_name = resolved_default_cname
 
         SITE_DETAILS_HEADERS = [
             "Site ID", "WH ID", "Site Name", "Tower Type", "District",
             "Town", "Site Address", "Lattitude", "Longtitude", "Transport Zone",
             "FSE Name", "AOM Name",
         ]
-        SITE_CONTACTS_HEADERS = [
-            "Site ID", "FSE Name", "AOM Name",
-        ]
 
         raw_headers, rows_dict_list = extract_bulk_upload_rows(
             file_content=file_content,
             filename=filename,
             template_label="Site",
-            expected_header_sets=[SITE_DETAILS_HEADERS, SITE_CONTACTS_HEADERS],
+            expected_header_sets=[SITE_DETAILS_HEADERS],
         )
+
+        if not rows_dict_list:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded file contains no data rows."
+            )
 
         def norm(h: str) -> str:
             return re.sub(r'[^a-zA-Z0-9]', '', str(h)).lower()
 
-        new_records = []
-        row_errors = []
-        incoming_codes = []
+        def clean_cell(val: Any) -> str:
+            if val is None:
+                return ""
+            if isinstance(val, float) and val.is_integer():
+                return str(int(val))
+            return str(val).strip()
+
+        # Preload existing site_code and site_name sets from DB for fast duplicate checks
+        existing_rows = self.db.query(IndusSiteDetails.site_code, IndusSiteDetails.site_name).all()
+        existing_codes = {str(r[0]).strip().lower() for r in existing_rows if r[0] and str(r[0]).strip()}
+        existing_names = {str(r[1]).strip().lower() for r in existing_rows if r[1] and str(r[1]).strip()}
+
+        seen_codes_in_file = set()
+        seen_names_in_file = set()
+        duplicate_errors: List[str] = []
+        new_records: List[IndusSiteDetails] = []
+        row_errors: List[str] = []
 
         for idx, row in enumerate(rows_dict_list, start=2):
             try:
                 def get_val(*keys: str, default: Any = None) -> Any:
                     for k in keys:
-                        if k in row and row[k] is not None:
+                        if k in row and row[k] is not None and str(row[k]).strip() != "":
                             return row[k]
                         k_norm = norm(k)
                         for rk, rv in row.items():
-                            if rv is not None and norm(rk) == k_norm:
+                            if rv is not None and str(rv).strip() != "" and norm(rk) == k_norm:
                                 return rv
                     return default
 
                 if default_customer_name and default_customer_name.strip():
                     cust_name = default_customer_name.strip()
                 else:
-                    cust_name = str(get_val("Customer", default="Indus Tower Ltd") or "Indus Tower Ltd").strip()
-                site_code = str(get_val("Site ID", "SiteID", "Site Code", default="") or "").strip()
-                wh_id = str(get_val("WH ID", "WHID", "Warehouse ID", default="") or "").strip()
-                site_name = str(get_val("Site Name", "SiteName", default="") or "").strip()
-                
-                if not site_code and not site_name:
-                    site_code = f"SITE-{idx:04d}"
-                    site_name = f"Site {idx}"
-                elif not site_name:
-                    site_name = f"Site {site_code}"
-                elif not site_code:
-                    site_code = f"SITE-{idx:04d}"
+                    cust_name = clean_cell(get_val("Customer", default="")) or None
 
-                tower_type = str(get_val("Tower Type", "TowerType", default="GBT") or "GBT").strip()
-                district = str(get_val("District", default="") or "").strip()
-                town = str(get_val("Town", default="") or "").strip()
-                address = str(get_val("Site Address", "Address", default="") or "").strip()
-                
+                site_code = clean_cell(get_val("Site ID", "SiteID", "Site Code", default=""))
+                wh_id = clean_cell(get_val("WH ID", "WHID", "WH_ID", "Warehouse ID", "Warehouse", default=""))
+                site_name = clean_cell(get_val("Site Name", "SiteName", default=""))
+
+                if not site_code and not site_name:
+                    continue
+                if not site_code:
+                    row_errors.append(f"Row {idx}: Site ID is required.")
+                    continue
+                if not site_name:
+                    site_name = f"Site {site_code}"
+
+                code_key = site_code.lower()
+                name_key = site_name.lower()
+
+                if code_key in existing_codes:
+                    duplicate_errors.append(f"Row {idx}: Site ID '{site_code}' already exists.")
+                    continue
+                if code_key in seen_codes_in_file:
+                    duplicate_errors.append(f"Row {idx}: Duplicate Site ID '{site_code}' in uploaded file.")
+                    continue
+                if name_key in existing_names:
+                    duplicate_errors.append(f"Row {idx}: Site Name '{site_name}' already exists.")
+                    continue
+                if name_key in seen_names_in_file:
+                    duplicate_errors.append(f"Row {idx}: Duplicate Site Name '{site_name}' in uploaded file.")
+                    continue
+
+                seen_codes_in_file.add(code_key)
+                seen_names_in_file.add(name_key)
+
+                tower_type = clean_cell(get_val("Tower Type", "TowerType", default="GBT")) or "GBT"
+                district = clean_cell(get_val("District", "District Name", default=""))
+                town = clean_cell(get_val("Town", "City", default=""))
+                address = clean_cell(get_val("Site Address", "Address", default=""))
+
                 lat_raw = get_val("Lattitude", "Latitude", default=None)
                 long_raw = get_val("Longtitude", "Longitude", default=None)
                 lat_val = None
@@ -427,60 +489,41 @@ class IndusSiteService:
                     except Exception:
                         pass
 
-                transport_zone = str(get_val("Transport Zone", "TransportZone", default="") or "").strip()
-                fse_name = str(get_val("FSE Name", "FSEName", "FSE", default="") or "").strip()
-                aom_name = str(get_val("AOM Name", "AOMName", "AOM", default="") or "").strip()
+                transport_zone = clean_cell(get_val("Transport Zone", "TransportZone", default=""))
+                fse_name = clean_cell(get_val("FSE Name", "FSEName", "FSE", default=""))
+                aom_name = clean_cell(get_val("AOM Name", "AOMName", "AOM", default=""))
 
-                # Check if site already exists in database
-                existing_site = self.repo.get_by_code(site_code)
-                if existing_site:
-                    # Update contact or fields
-                    if fse_name:
-                        existing_site.fse_name = fse_name
-                    if aom_name:
-                        existing_site.aom_name = aom_name
-                    if wh_id:
-                        existing_site.wh_id = wh_id
-                    if tower_type:
-                        existing_site.tower_type = tower_type
-                    if district:
-                        existing_site.district = district
-                    if town:
-                        existing_site.town = town
-                    if address:
-                        existing_site.address = address
-                    if lat_val is not None:
-                        existing_site.latitude = lat_val
-                    if long_val is not None:
-                        existing_site.longitude = long_val
-                    if transport_zone:
-                        existing_site.transport_zone = transport_zone
-                    self.db.commit()
-                else:
-                    site_record = IndusSiteDetails(
-                        company_name="Nexus",
-                        customer_name=cust_name,
-                        site_code=site_code,
-                        wh_id=wh_id if wh_id else None,
-                        site_name=site_name,
-                        tower_type=tower_type,
-                        district=district if district else None,
-                        town=town if town else None,
-                        address=address if address else None,
-                        latitude=lat_val,
-                        longitude=long_val,
-                        transport_zone=transport_zone if transport_zone else None,
-                        fse_name=fse_name if fse_name else None,
-                        aom_name=aom_name if aom_name else None,
-                        status="Active"
-                    )
-                    new_records.append(site_record)
-
-                incoming_codes.append(site_code)
+                site_record = IndusSiteDetails(
+                    company_name="Nexus",
+                    customer_id=resolved_default_cid,
+                    customer_name=resolved_default_cname or cust_name,
+                    site_code=site_code,
+                    wh_id=wh_id if wh_id else None,
+                    site_name=site_name,
+                    tower_type=tower_type,
+                    district=district if district else None,
+                    town=town if town else None,
+                    address=address if address else None,
+                    latitude=lat_val,
+                    longitude=long_val,
+                    transport_zone=transport_zone if transport_zone else None,
+                    fse_name=fse_name if fse_name else None,
+                    aom_name=aom_name if aom_name else None,
+                    status="Active"
+                )
+                new_records.append(site_record)
             except Exception as e:
                 row_errors.append(f"Row {idx}: {str(e)}")
 
-        if not new_records and not incoming_codes and row_errors:
+        if duplicate_errors:
+            preview = "; ".join(duplicate_errors[:5])
+            more = f" (+{len(duplicate_errors) - 5} more)" if len(duplicate_errors) > 5 else ""
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Duplicate site rows detected. Upload rejected to prevent duplicates: {preview}{more}"
+            )
+
+        if not new_records and row_errors:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Failed to parse records: {'; '.join(row_errors[:5])}"
@@ -489,6 +532,12 @@ class IndusSiteService:
         if new_records:
             try:
                 self.repo.bulk_create(new_records)
+            except IntegrityError as e:
+                self.db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Duplicate site detected during bulk upload: {str(e.orig)}"
+                )
             except Exception as e:
                 self.db.rollback()
                 raise HTTPException(
@@ -498,7 +547,8 @@ class IndusSiteService:
 
         return {
             "success": True,
-            "imported_count": len(incoming_codes),
+            "imported_count": len(new_records),
+            "total_rows": len(rows_dict_list),
             "errors": row_errors
         }
 

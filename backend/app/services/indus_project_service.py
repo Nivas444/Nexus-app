@@ -2,6 +2,7 @@ from typing import Optional, List
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.core.customer_scope import resolve_customer_scope, verify_customer_ownership
 from app.repositories.indus_project_repository import IndusProjectRepository
 from app.schemas.indus_project import (
     IndusProjectCreate, IndusProjectUpdate, IndusProjectResponse, IndusProjectListResponse,
@@ -29,10 +30,11 @@ def _format_project_response(item) -> IndusProjectResponse:
     return IndusProjectResponse(
         project_type_id=item.project_type_id,
         id=item.project_type_id,
+        customer_id=getattr(item, "customer_id", None),
         company_name=item.company_name or "Nexus",
         companyName=item.company_name or "Nexus",
-        customer_name=item.customer_name or "Indus Tower Ltd",
-        customerName=item.customer_name or "Indus Tower Ltd",
+        customer_name=item.customer_name,
+        customerName=item.customer_name,
         project_type=item.project_type,
         projectType=item.project_type,
         sub_project_type=item.sub_project_type,
@@ -119,6 +121,7 @@ class IndusProjectService:
         page: int = 1,
         page_size: int = 100,
         search: Optional[str] = None,
+        customer_id: Optional[int] = None,
         customer_name: Optional[str] = None,
         project_type: Optional[str] = None,
         status_filter: Optional[str] = None,
@@ -129,6 +132,7 @@ class IndusProjectService:
             page=page,
             page_size=page_size,
             search=search,
+            customer_id=customer_id,
             customer_name=customer_name,
             project_type=project_type,
             status=status_filter,
@@ -143,13 +147,14 @@ class IndusProjectService:
             total_pages=total_pages
         )
 
-    def get_project_by_id(self, project_type_id: int) -> IndusProjectResponse:
+    def get_project_by_id(self, project_type_id: int, customer_id: Optional[int] = None) -> IndusProjectResponse:
         item = self.repo.get_by_id(project_type_id)
         if not item:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Project record with ID {project_type_id} not found."
             )
+        verify_customer_ownership(item, customer_id, "project record")
         return _format_project_response(item)
 
     def create_project(self, payload: IndusProjectCreate) -> IndusProjectResponse:
@@ -160,7 +165,12 @@ class IndusProjectService:
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Project Type is required."
             )
-        if self.repo.get_by_type_and_subtype(p_type, sub_type):
+        resolved_cid, resolved_cname = resolve_customer_scope(
+            self.db,
+            customer_id=getattr(payload, "customer_id", None),
+            customer_name=payload.customer_name or payload.customerName,
+        )
+        if self.repo.get_by_type_and_subtype(p_type, sub_type, customer_id=resolved_cid, customer_name=resolved_cname):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Project Type '{p_type}' with Sub-Project Type '{sub_type}' already exists."
@@ -168,16 +178,17 @@ class IndusProjectService:
         db_obj = self.repo.create(payload)
         return _format_project_response(db_obj)
 
-    def update_project(self, project_type_id: int, payload: IndusProjectUpdate) -> IndusProjectResponse:
+    def update_project(self, project_type_id: int, payload: IndusProjectUpdate, customer_id: Optional[int] = None) -> IndusProjectResponse:
         db_obj = self.repo.get_by_id(project_type_id)
         if not db_obj:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Project record with ID {project_type_id} not found."
             )
+        verify_customer_ownership(db_obj, customer_id or getattr(payload, "customer_id", None), "project record")
         p_type = (payload.project_type or payload.projectType or db_obj.project_type or "").strip()
         sub_type = (payload.sub_project_type if payload.sub_project_type is not None else (payload.subProjectType if payload.subProjectType is not None else (db_obj.sub_project_type or ""))).strip()
-        if self.repo.get_by_type_and_subtype(p_type, sub_type, exclude_id=project_type_id):
+        if self.repo.get_by_type_and_subtype(p_type, sub_type, exclude_id=project_type_id, customer_id=db_obj.customer_id, customer_name=db_obj.customer_name):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Project Type '{p_type}' with Sub-Project Type '{sub_type}' already exists."
@@ -185,13 +196,15 @@ class IndusProjectService:
         updated_obj = self.repo.update(db_obj, payload)
         return _format_project_response(updated_obj)
 
-    def delete_project(self, project_type_id: int) -> dict:
-        deleted = self.repo.delete(project_type_id)
-        if not deleted:
+    def delete_project(self, project_type_id: int, customer_id: Optional[int] = None) -> dict:
+        db_obj = self.repo.get_by_id(project_type_id)
+        if not db_obj:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Project record with ID {project_type_id} not found."
             )
+        verify_customer_ownership(db_obj, customer_id, "project record")
+        self.repo.delete(project_type_id)
         return {"success": True, "message": f"Project record {project_type_id} deleted successfully."}
 
     # ==========================================

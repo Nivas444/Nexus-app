@@ -22,10 +22,11 @@ router = APIRouter(tags=["Customer - Indus Sites"])
 @router.get("/indus/sites", response_model=IndusSiteListResponse, summary="List Indus Sites (Direct Alias)", include_in_schema=False)
 def list_sites(
     page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(100, ge=1, le=500, description="Items per page"),
+    page_size: int = Query(100, ge=1, le=5000, description="Items per page"),
     search: Optional[str] = Query(None, description="Search by site code, name, WH ID, town, district, FSE, AOM"),
     tower_type: Optional[str] = Query(None, description="Filter by tower type (GBT, RTT, Pole)"),
     status: Optional[str] = Query(None, description="Filter by Active or In - Active"),
+    customer_id: Optional[int] = Query(None, ge=1, description="Filter strictly by Customer ID"),
     customer_name: Optional[str] = Query(None, description="Filter by Customer Name"),
     sort_by: str = Query("site_id", description="Column to sort by"),
     sort_desc: bool = Query(True, description="Sort descending if true"),
@@ -43,6 +44,7 @@ def list_sites(
         status_filter=status,
         sort_by=sort_by,
         sort_desc=sort_desc,
+        customer_id=customer_id,
         customer_name=customer_name
     )
 
@@ -51,13 +53,14 @@ def list_sites(
 @router.get("/indus/sites/{site_id}", response_model=IndusSiteResponse, summary="Get Indus Site Details (Direct Alias)", include_in_schema=False)
 def get_site(
     site_id: int = Path(..., ge=1, description="Unique primary key of site"),
+    customer_id: Optional[int] = Query(None, ge=1, description="Optional customer ownership check"),
     db: Session = Depends(get_db)
 ):
     """
     Fetch an individual Indus site record by primary key `site_id`, including its mapped contacts.
     """
     service = IndusSiteService(db)
-    return service.get_site_by_id(site_id)
+    return service.get_site_by_id(site_id, customer_id=customer_id)
 
 @router.post("/customer/indus/sites", response_model=IndusSiteResponse, status_code=status.HTTP_201_CREATED, summary="Create Indus Site")
 @router.post("/master/indus/sites", response_model=IndusSiteResponse, status_code=status.HTTP_201_CREATED, summary="Create Indus Site (Master Alias)", include_in_schema=False)
@@ -79,6 +82,7 @@ def create_site(
 def update_site(
     site_id: int = Path(..., ge=1, description="Unique primary key of site"),
     payload: IndusSiteUpdate = ...,
+    customer_id: Optional[int] = Query(None, ge=1, description="Optional customer ownership check"),
     db: Session = Depends(get_db)
 ):
     """
@@ -86,18 +90,19 @@ def update_site(
     Enforces uniqueness for both Site ID and Site Name against other records.
     """
     service = IndusSiteService(db)
-    return service.update_site(site_id, payload)
+    return service.update_site(site_id, payload, customer_id=customer_id)
 
 @router.delete("/customer/indus/sites/{site_id}", summary="Delete Indus Site")
 def delete_site(
     site_id: int = Path(..., ge=1, description="Unique primary key of site"),
+    customer_id: Optional[int] = Query(None, ge=1, description="Optional customer ownership check"),
     db: Session = Depends(get_db)
 ):
     """
     Delete a site record from `indus_site_details`.
     """
     service = IndusSiteService(db)
-    return service.delete_site(site_id)
+    return service.delete_site(site_id, customer_id=customer_id)
 
 # ----------------- Site Contact Details Endpoints -----------------
 
@@ -134,6 +139,7 @@ from fastapi import File, Form, UploadFile
 @router.post("/indus/sites/bulk-upload", summary="Bulk Upload Indus Sites (Direct Alias)", include_in_schema=False)
 async def bulk_upload_sites(
     file: UploadFile = File(..., description="Official Indus Site Excel (.xlsx/.xls) or CSV template file"),
+    customer_id: Optional[int] = Form(None, description="Active customer ID"),
     customer_name: Optional[str] = Form(None, description="Active customer name"),
     db: Session = Depends(get_db)
 ):
@@ -142,5 +148,5 @@ async def bulk_upload_sites(
     """
     content = await file.read()
     service = IndusSiteService(db)
-    return service.process_bulk_upload(content, filename=file.filename or "", default_customer_name=customer_name)
+    return service.process_bulk_upload(content, filename=file.filename or "", default_customer_id=customer_id, default_customer_name=customer_name)
 

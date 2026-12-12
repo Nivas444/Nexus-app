@@ -473,6 +473,173 @@ class CustomerService:
             raise HTTPException(status_code=404, detail=f"Contact {contact_id} not found")
         return {"success": True, "message": "Contact deleted."}
 
+    def bulk_upload_contacts(
+        self,
+        file_content: bytes,
+        filename: str = "",
+        customer_id: Optional[int] = None,
+        customer_name: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Parse Site_contacts-Template.xlsx / CSV and atomically bulk-insert contacts
+        for the selected customer. Rejects duplicate rows (both within the uploaded file
+        and already existing for that customer) with HTTP 409.
+        """
+        import re
+        from app.core.bulk_upload_utils import extract_bulk_upload_rows
+
+        target_customer = None
+        if customer_id is not None:
+            target_customer = self.repository.get_by_id(customer_id)
+            if not target_customer:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Customer with ID {customer_id} not found"
+                )
+            target_customer_name = (target_customer.customer_name or target_customer.legal_name or "").strip()
+            existing_contacts = self.repository.get_contacts_by_customer(target_customer)
+        elif customer_name and customer_name.strip():
+            target_customer_name = customer_name.strip()
+            existing_contacts = self.repository.get_contacts(target_customer_name)
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Active customer_id or customer_name is required for contact bulk upload."
+            )
+
+        CONTACTS_HEADERS = ["Name", "Designation", "Contact", "Email", "Status"]
+        _, rows_dict_list = extract_bulk_upload_rows(
+            file_content=file_content,
+            filename=filename,
+            template_label="Customer Contact",
+            expected_header_sets=[CONTACTS_HEADERS],
+        )
+
+        if not rows_dict_list:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded file contains no contact rows."
+            )
+
+        def norm(h: str) -> str:
+            return re.sub(r'[^a-zA-Z0-9]', '', str(h)).lower()
+
+        def clean_cell(val) -> str:
+            if val is None:
+                return ""
+            if isinstance(val, float) and val.is_integer():
+                return str(int(val))
+            return str(val).strip()
+
+        def contact_key(name_v: str, desig_v: str, phone_v: str, email_v: str):
+            return (
+                name_v.strip().lower(),
+                desig_v.strip().lower(),
+                phone_v.strip().lower(),
+                email_v.strip().lower(),
+            )
+
+        existing_keys = set()
+        existing_name_phone = set()
+        for ec in existing_contacts:
+            en = (ec.name or "").strip().lower()
+            ed = (ec.designation or "").strip().lower()
+            ep = (ec.contact_number or "").strip().lower()
+            ee = (ec.email or "").strip().lower()
+            existing_keys.add((en, ed, ep, ee))
+            if en and ep:
+                existing_name_phone.add((en, ep))
+
+        seen_keys = set()
+        seen_name_phone = set()
+        duplicate_errors: List[str] = []
+        row_errors: List[str] = []
+        new_records: List[CustomerContact] = []
+
+        for idx, row in enumerate(rows_dict_list, start=2):
+            def get_val(*keys: str, default: str = "") -> str:
+                for k in keys:
+                    if k in row and row[k] is not None and str(row[k]).strip() != "":
+                        return clean_cell(row[k])
+                    k_norm = norm(k)
+                    for rk, rv in row.items():
+                        if rv is not None and str(rv).strip() != "" and norm(rk) == k_norm:
+                            return clean_cell(rv)
+                return default
+
+            name_v = get_val("Name", "Contact Name", "Employee Name")
+            desig_v = get_val("Designation", "Role")
+            phone_v = get_val("Contact", "Contact Number", "Mobile", "Phone")
+            email_v = get_val("Email", "Email ID", "Email Address")
+            status_v = get_val("Status", default="Active") or "Active"
+
+            if not name_v and not phone_v and not email_v:
+                continue
+            if not name_v:
+                row_errors.append(f"Row {idx}: Name is required.")
+                continue
+
+            ck = contact_key(name_v, desig_v, phone_v, email_v)
+            np_key = (name_v.lower(), phone_v.lower()) if phone_v else None
+
+            if ck in existing_keys or (np_key and np_key in existing_name_phone):
+                duplicate_errors.append(f"Row {idx}: Contact '{name_v}' ({phone_v or email_v or desig_v}) already exists.")
+                continue
+            if ck in seen_keys or (np_key and np_key in seen_name_phone):
+                duplicate_errors.append(f"Row {idx}: Duplicate contact '{name_v}' in uploaded file.")
+                continue
+
+            seen_keys.add(ck)
+            if np_key:
+                seen_name_phone.add(np_key)
+
+            new_records.append(
+                CustomerContact(
+                    customer_name=target_customer_name,
+                    name=name_v,
+                    designation=desig_v,
+                    contact_number=phone_v,
+                    email=email_v,
+                    status=parse_status_field(status_v),
+                    company_name="Nexus",
+                )
+            )
+
+        if duplicate_errors:
+            preview = "; ".join(duplicate_errors[:5])
+            more = f" (+{len(duplicate_errors) - 5} more)" if len(duplicate_errors) > 5 else ""
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Duplicate contact rows detected. Upload rejected to prevent duplicates: {preview}{more}"
+            )
+
+        if not new_records and row_errors:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Failed to parse contact rows: {'; '.join(row_errors[:5])}"
+            )
+
+        if new_records:
+            try:
+                self.repository.db.add_all(new_records)
+                self.repository.db.commit()
+                for rec in new_records:
+                    self.repository.db.refresh(rec)
+            except Exception as e:
+                self.repository.db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Database error during customer contacts bulk upload: {str(e)}"
+                )
+
+        return {
+            "success": True,
+            "imported_count": len(new_records),
+            "total_rows": len(rows_dict_list),
+            "errors": row_errors,
+            "items": [self._to_contact_dto(r) for r in new_records],
+        }
+
     def get_locations(self, customer_id: Optional[int] = None, customer_name: Optional[str] = None) -> CustomerLocationListResponse:
         if customer_id is not None:
             c = self.repository.get_by_id(customer_id)

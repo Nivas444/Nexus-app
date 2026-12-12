@@ -23,6 +23,7 @@ def list_gbpa(
     search: Optional[str] = Query(None, description="Search by item code, name, description, HSN/SAC code, UOM"),
     item_type: Optional[str] = Query(None, description="Filter by item type (Capex / Opex)"),
     status: Optional[str] = Query(None, description="Filter by Active or In - Active"),
+    customer_id: Optional[int] = Query(None, ge=1, description="Filter strictly by Customer ID"),
     customer_name: Optional[str] = Query(None, description="Filter by Customer Name"),
     sort_by: str = Query("item_id", description="Column to sort by"),
     sort_desc: bool = Query(False, description="Sort descending if true"),
@@ -40,6 +41,7 @@ def list_gbpa(
         status_filter=status,
         sort_by=sort_by,
         sort_desc=sort_desc,
+        customer_id=customer_id,
         customer_name=customer_name
     )
 
@@ -49,13 +51,14 @@ def list_gbpa(
 @router.get("/indus/products/{item_id}", response_model=IndusGbpaResponse, summary="Get Indus GBPA Item (Direct Products Alias)", include_in_schema=False)
 def get_gbpa(
     item_id: int = Path(..., ge=1, description="Unique primary key `item_id` of GBPA item"),
+    customer_id: Optional[int] = Query(None, ge=1, description="Optional customer ownership check"),
     db: Session = Depends(get_db)
 ):
     """
     Fetch an individual Indus GBPA item by primary key `item_id`.
     """
     service = IndusGbpaService(db)
-    return service.get_gbpa_by_id(item_id)
+    return service.get_gbpa_by_id(item_id, customer_id=customer_id)
 
 @router.post("/customer/indus/gbpa", response_model=IndusGbpaResponse, status_code=status.HTTP_201_CREATED, summary="Create Indus GBPA Item")
 @router.post("/customer/indus/products", response_model=IndusGbpaResponse, status_code=status.HTTP_201_CREATED, summary="Create Indus GBPA Item (Products Alias)", include_in_schema=False)
@@ -78,13 +81,14 @@ def create_gbpa(
 def update_gbpa(
     payload: IndusGbpaUpdate,
     item_id: int = Path(..., ge=1, description="Unique primary key `item_id` of GBPA item"),
+    customer_id: Optional[int] = Query(None, ge=1, description="Optional customer ownership check"),
     db: Session = Depends(get_db)
 ):
     """
     Update an existing GBPA item by primary key `item_id` in `indus_customer_gbpa`.
     """
     service = IndusGbpaService(db)
-    return service.update_gbpa(item_id, payload)
+    return service.update_gbpa(item_id, payload, customer_id=customer_id)
 
 @router.delete("/customer/indus/gbpa/{item_id}", summary="Delete Indus GBPA Item")
 @router.delete("/customer/indus/products/{item_id}", summary="Delete Indus GBPA Item (Products Alias)", include_in_schema=False)
@@ -92,13 +96,14 @@ def update_gbpa(
 @router.delete("/indus/products/{item_id}", summary="Delete Indus GBPA Item (Direct Products Alias)", include_in_schema=False)
 def delete_gbpa(
     item_id: int = Path(..., ge=1, description="Unique primary key `item_id` of GBPA item"),
+    customer_id: Optional[int] = Query(None, ge=1, description="Optional customer ownership check"),
     db: Session = Depends(get_db)
 ):
     """
     Delete an Indus GBPA item by primary key `item_id`.
     """
     service = IndusGbpaService(db)
-    return service.delete_gbpa(item_id)
+    return service.delete_gbpa(item_id, customer_id=customer_id)
 
 from fastapi import File, Form, UploadFile
 
@@ -108,6 +113,7 @@ from fastapi import File, Form, UploadFile
 @router.post("/indus/products/bulk-upload", summary="Bulk Upload GBPA Items (Direct Products Alias)", include_in_schema=False)
 async def bulk_upload_gbpa(
     file: UploadFile = File(..., description="Official Indus GBPA Excel (.xlsx/.xls) or CSV template file"),
+    customer_id: Optional[int] = Form(None, description="Active customer ID"),
     customer_name: Optional[str] = Form(None, description="Active customer name"),
     db: Session = Depends(get_db)
 ):
@@ -116,6 +122,6 @@ async def bulk_upload_gbpa(
     """
     content = await file.read()
     service = IndusGbpaService(db)
-    return service.process_bulk_upload(content, filename=file.filename or "", default_customer_name=customer_name)
+    return service.process_bulk_upload(content, filename=file.filename or "", default_customer_id=customer_id, default_customer_name=customer_name)
 
 

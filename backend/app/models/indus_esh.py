@@ -9,7 +9,8 @@ class IndusEshDetails(Base):
     __tablename__ = "indus_esh_details"
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
-    company_name = Column(String(255), nullable=False, default="Indus Tower Ltd")
+    customer_id = Column(BigInteger, nullable=True, index=True)
+    company_name = Column(String(255), nullable=False, default="")
     name = Column(String(255), nullable=False)
     employee_type = Column(String(100), nullable=True)
     aadhar_number = Column(String(20), nullable=True)

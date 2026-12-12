@@ -23,6 +23,7 @@ def list_projects(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(100, ge=1, le=500, description="Items per page"),
     search: Optional[str] = Query(None, description="Search across project types, PM, SCM"),
+    customer_id: Optional[int] = Query(None, ge=1, description="Filter strictly by Customer ID"),
     customer_name: Optional[str] = Query(None, description="Filter by customer name"),
     project_type: Optional[str] = Query(None, description="Filter by project type"),
     status: Optional[str] = Query(None, description="Filter by Active or In - Active"),
@@ -35,6 +36,7 @@ def list_projects(
         page=page,
         page_size=page_size,
         search=search,
+        customer_id=customer_id,
         customer_name=customer_name,
         project_type=project_type,
         status_filter=status,
@@ -46,10 +48,11 @@ def list_projects(
 @router.get("/indus/projects/{project_type_id}", response_model=IndusProjectResponse, summary="Get Indus Project by ID (Direct Alias)", include_in_schema=False)
 def get_project(
     project_type_id: int = Path(..., ge=1, description="Primary key project_type_id"),
+    customer_id: Optional[int] = Query(None, ge=1, description="Optional customer ownership check"),
     db: Session = Depends(get_db)
 ):
     service = IndusProjectService(db)
-    return service.get_project_by_id(project_type_id)
+    return service.get_project_by_id(project_type_id, customer_id=customer_id)
 
 @router.post("/customer/indus/projects", response_model=IndusProjectResponse, status_code=status.HTTP_201_CREATED, summary="Create Indus Project")
 @router.post("/indus/projects", response_model=IndusProjectResponse, status_code=status.HTTP_201_CREATED, summary="Create Indus Project (Direct Alias)", include_in_schema=False)
@@ -65,19 +68,21 @@ def create_project(
 def update_project(
     payload: IndusProjectUpdate,
     project_type_id: int = Path(..., ge=1, description="Primary key project_type_id"),
+    customer_id: Optional[int] = Query(None, ge=1, description="Optional customer ownership check"),
     db: Session = Depends(get_db)
 ):
     service = IndusProjectService(db)
-    return service.update_project(project_type_id, payload)
+    return service.update_project(project_type_id, payload, customer_id=customer_id)
 
 @router.delete("/customer/indus/projects/{project_type_id}", summary="Delete Indus Project")
 @router.delete("/indus/projects/{project_type_id}", summary="Delete Indus Project (Direct Alias)", include_in_schema=False)
 def delete_project(
     project_type_id: int = Path(..., ge=1, description="Primary key project_type_id"),
+    customer_id: Optional[int] = Query(None, ge=1, description="Optional customer ownership check"),
     db: Session = Depends(get_db)
 ):
     service = IndusProjectService(db)
-    return service.delete_project(project_type_id)
+    return service.delete_project(project_type_id, customer_id=customer_id)
 
 
 # ==========================================

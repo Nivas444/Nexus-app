@@ -9,8 +9,9 @@ class IndusSiteDetails(Base):
     __tablename__ = "indus_site_details"
 
     site_id = Column(BigInteger, primary_key=True, autoincrement=True)
+    customer_id = Column(BigInteger, nullable=True, index=True)
     company_name = Column(String(255), nullable=True, default="Nexus")
-    customer_name = Column(String(255), nullable=True, default="Indus Tower Ltd")
+    customer_name = Column(String(255), nullable=True)
     site_code = Column(String(100), nullable=True, unique=True)
     wh_id = Column(String(100), nullable=True)
     site_name = Column(String(255), nullable=True, unique=True)

@@ -9,8 +9,9 @@ class IndusCustomerGbpa(Base):
     __tablename__ = "indus_customer_gbpa"
 
     item_id = Column(BigInteger, primary_key=True, autoincrement=True)
+    customer_id = Column(BigInteger, nullable=True, index=True)
     company_name = Column(String(255), nullable=True, default="Nexus")
-    customer_name = Column(String(255), nullable=True, default="Indus Tower Ltd")
+    customer_name = Column(String(255), nullable=True)
     item_code = Column(String(100), nullable=True)
     item_name = Column(String(255), nullable=True)
     item_description = Column(Text, nullable=True)

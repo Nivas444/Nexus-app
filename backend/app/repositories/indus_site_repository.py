@@ -1,6 +1,7 @@
 from typing import List, Optional, Tuple
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, desc, asc, func
+from app.core.customer_scope import apply_customer_filter
 from app.models.indus_site import IndusSiteDetails
 
 class IndusSiteRepository:
@@ -39,14 +40,18 @@ class IndusSiteRepository:
         status_filter: Optional[str] = None,
         sort_by: str = "site_id",
         sort_desc: bool = True,
+        customer_id: Optional[int] = None,
         customer_name: Optional[str] = None
     ) -> Tuple[List[IndusSiteDetails], int]:
         query = self.db.query(IndusSiteDetails)
 
-        if customer_name and customer_name.strip():
-            query = query.filter(
-                func.lower(func.trim(IndusSiteDetails.customer_name)) == customer_name.strip().lower()
-            )
+        query = apply_customer_filter(
+            query,
+            IndusSiteDetails,
+            self.db,
+            customer_id=customer_id,
+            customer_name=customer_name,
+        )
 
         if search and search.strip():
             term = f"%{search.strip()}%"

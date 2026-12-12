@@ -4,6 +4,7 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, and_, desc, asc, func
 
+from app.core.customer_scope import apply_customer_filter, resolve_customer_scope
 from app.models.indus_project import (
     IndusCustomerProjectType,
     IndusCustomerProjectTypeActivity,
@@ -85,6 +86,7 @@ class IndusProjectRepository:
         page: int = 1,
         page_size: int = 100,
         search: Optional[str] = None,
+        customer_id: Optional[int] = None,
         customer_name: Optional[str] = None,
         project_type: Optional[str] = None,
         status: Optional[str] = None,
@@ -93,18 +95,13 @@ class IndusProjectRepository:
     ) -> Tuple[List[IndusCustomerProjectType], int, int]:
         query = self.db.query(IndusCustomerProjectType)
 
-        if customer_name:
-            resolved_cust = resolve_customer_name(self.db, customer_name)
-            query = query.filter(
-                func.lower(func.trim(IndusCustomerProjectType.customer_name)) == resolved_cust.strip().lower()
-            )
-        else:
-            query = query.filter(
-                or_(
-                    func.lower(func.trim(IndusCustomerProjectType.customer_name)) == "indus tower ltd",
-                    IndusCustomerProjectType.customer_name.is_(None)
-                )
-            )
+        query = apply_customer_filter(
+            query,
+            IndusCustomerProjectType,
+            self.db,
+            customer_id=customer_id,
+            customer_name=customer_name,
+        )
 
         if project_type:
             query = query.filter(IndusCustomerProjectType.project_type.ilike(f"%{project_type.strip()}%"))
@@ -152,7 +149,9 @@ class IndusProjectRepository:
         self,
         project_type: str,
         sub_project_type: str,
-        exclude_id: Optional[int] = None
+        exclude_id: Optional[int] = None,
+        customer_id: Optional[int] = None,
+        customer_name: Optional[str] = None,
     ) -> Optional[IndusCustomerProjectType]:
         p_norm = (project_type or "").strip().lower()
         sub_norm = (sub_project_type or "").strip().lower()
@@ -162,14 +161,26 @@ class IndusProjectRepository:
             func.lower(func.trim(IndusCustomerProjectType.project_type)) == p_norm,
             func.lower(func.trim(func.coalesce(IndusCustomerProjectType.sub_project_type, ""))) == sub_norm,
         )
+        if customer_id is not None or customer_name:
+            query = apply_customer_filter(
+                query,
+                IndusCustomerProjectType,
+                self.db,
+                customer_id=customer_id,
+                customer_name=customer_name,
+            )
         if exclude_id is not None:
             query = query.filter(IndusCustomerProjectType.project_type_id != exclude_id)
         return query.first()
 
     def create(self, obj_in: IndusProjectCreate) -> IndusCustomerProjectType:
         try:
-            raw_cust = obj_in.customer_name or obj_in.customerName or "Indus Tower Ltd"
-            cust_name = resolve_customer_name(self.db, raw_cust)
+            resolved_cid, resolved_cname = resolve_customer_scope(
+                self.db,
+                customer_id=getattr(obj_in, "customer_id", None),
+                customer_name=obj_in.customer_name or obj_in.customerName,
+            )
+            cust_name = resolved_cname or (obj_in.customer_name or obj_in.customerName or "").strip() or None
             comp_name = (obj_in.company_name or obj_in.companyName or "Nexus").strip()
 
             p_type = (obj_in.project_type or obj_in.projectType or "").strip()
@@ -199,6 +210,7 @@ class IndusProjectRepository:
             stat = obj_in.status or "Active"
 
             db_obj = IndusCustomerProjectType(
+                customer_id=resolved_cid,
                 company_name=comp_name,
                 customer_name=cust_name,
                 project_type=p_type,

@@ -1111,6 +1111,37 @@ window.getActiveDprProjectIdentifiers = function() {
   return { row, projectId: String(projectId || ''), poNo: String(poNo || ''), siteId: String(siteId || ''), siteName: String(siteName || ''), subProjectType: String(subProjectType || 'Civil') };
 };
 
+window.misPtwDataStore = window.misPtwDataStore || [];
+window.misQaDataStore = window.misQaDataStore || [];
+
+window.loadMisWorklistFromApi = async function(forceRefresh = false) {
+  if (window._fetchingMisWorklist && !forceRefresh) return;
+  window._fetchingMisWorklist = true;
+  try {
+    const res = await fetch('/api/v1/commercial/dpr');
+    if (res.ok) {
+      const json = await res.json();
+      const rows = Array.isArray(json.data) ? json.data : [];
+      window.misPtwDataStore = rows.filter(r =>
+        Boolean((r.ptwType && String(r.ptwType).trim()) || (r.ptwNumber && String(r.ptwNumber).trim()) || (r.ptwStatus && String(r.ptwStatus).trim()))
+      );
+      window.misQaDataStore = rows.filter(r =>
+        Boolean((r.status && String(r.status).trim()) || (r.auditEngineer && String(r.auditEngineer).trim()))
+      );
+      window._misWorklistLoaded = true;
+    }
+  } catch (err) {
+    console.warn('Error loading MIS PTW/QA records:', err);
+  } finally {
+    window._fetchingMisWorklist = false;
+  }
+  const role = (typeof getAuthenticatedUserRole === 'function') ? getAuthenticatedUserRole() : '';
+  if ((role === 'MIS' || role === 'MIS Manager') && currentModule === 'worklist') {
+    if (typeof loadWorklistDataset === 'function') loadWorklistDataset();
+    if (typeof renderWorklistTableBody === 'function') renderWorklistTableBody();
+  }
+};
+
 window.loadProjectDprDataFromApi = async function() {
   try {
     const ids = window.getActiveDprProjectIdentifiers();
@@ -3962,22 +3993,9 @@ async function loadCommercialJmsFromApi() {
 
   if (currentModule === 'worklist' && typeof currentWorklistView !== 'undefined' && currentWorklistView === 'jms') {
     const role = (typeof getAuthenticatedUserRole === 'function') ? getAuthenticatedUserRole() : '';
-    let visibleData = (commercialJmsData || []).filter(item => {
-      const tLower = (item.task || '').trim().toLowerCase();
-      if (role === 'Project Manager' && tLower === 'jms to be process') return false;
-      return !tLower.includes('wcc') && !tLower.includes('po amend') && !tLower.includes('amendment') && !tLower.includes('receivable');
-    });
-    currentDataset = visibleData.map(item => {
-      const rawT = (item.task || '').trim().toLowerCase();
-      let normTask = 'JMS to be validate';
-      if (rawT === 'jms to be process') normTask = 'JMS To Be Process';
-      else if (rawT.includes('reject')) normTask = 'Rejected';
-      else if (rawT.includes('pending') || rawT.includes('approval')) normTask = 'Approval Pending';
-      if (role === 'Project Manager' && normTask === 'JMS to be validate') {
-        normTask = 'Approval Pending';
-      }
-      return { ...item, task: normTask };
-    });
+    currentDataset = (typeof window.filterJmsRowsForRole === 'function')
+      ? window.filterJmsRowsForRole(commercialJmsData || [], role)
+      : (commercialJmsData || []).map(item => ({ ...item }));
     filteredDataset = [...currentDataset];
     if (typeof applyFiltersAndRender === 'function') {
       applyFiltersAndRender();
@@ -4286,10 +4304,15 @@ function getJmsDetailItems(rowId) {
   const rawAmt = parentRow ? (parentRow.rawAmount || 245000) : 245000;
   let task = window.selectedJmsParentTask || (parentRow && parentRow.task ? parentRow.task : '');
   if (role === 'Project Manager') {
-    if (!String(task).toLowerCase().includes('reject')) {
+    const tLow = String(task || '').trim().toLowerCase();
+    if (tLow.includes('reject')) {
+      task = 'Rejected';
+    } else if (tLow.includes('validate')) {
+      task = 'JMS To Be Validate';
+    } else if (tLow.includes('pending') || tLow.includes('approval')) {
       task = 'Approval Pending';
     } else {
-      task = 'Rejected';
+      task = 'JMS To Be Validate';
     }
   }
   const taskLow = String(task || '').trim().toLowerCase();
@@ -4329,14 +4352,13 @@ window.openJmsDetailPage = function(rowId) {
     : null;
   const parentRow = parentInDataset || parentInJms;
   const role = (typeof getAuthenticatedUserRole === 'function') ? getAuthenticatedUserRole() : '';
-  let normTask = role === 'Project Manager' ? 'Approval Pending' : 'JMS to be validate';
+  let normTask = 'JMS To Be Validate';
   if (parentRow && parentRow.task) {
     const rawT = String(parentRow.task).trim().toLowerCase();
     if (rawT === 'jms to be process') normTask = 'JMS To Be Process';
     else if (rawT.includes('reject')) normTask = 'Rejected';
-    else if (role !== 'Project Manager' && rawT.includes('validate')) normTask = 'JMS to be validate';
+    else if (rawT.includes('validate')) normTask = 'JMS To Be Validate';
     else if (rawT.includes('pending') || rawT.includes('approval')) normTask = 'Approval Pending';
-    else if (role === 'Project Manager') normTask = 'Approval Pending';
   }
   window.selectedJmsParentTask = normTask;
   if (parentInDataset) {
@@ -4377,15 +4399,18 @@ async function loadJmsDetailFromApi(poNo, siteId) {
       const parentRow = (typeof commercialJmsData !== 'undefined' ? commercialJmsData : []).find(r => String(r.id) === String(selectedJmsRowId) || (r.poNo && r.poNo === poNo));
       const res = await NexusApi.commercial.jms.getPoDetails(poNo, siteId);
       if (res && Array.isArray(res.lineItems)) {
-        let currentTask = window.selectedJmsParentTask || (parentRow ? parentRow.task : '');
-        if (role === 'Project Manager') {
-          if (!String(currentTask).toLowerCase().includes('reject')) {
-            currentTask = 'Approval Pending';
-          } else {
-            currentTask = 'Rejected';
-          }
+        let currentTask = window.selectedJmsParentTask || (parentRow ? parentRow.task : '') || (res.task || '');
+        const rawCT = String(currentTask || '').trim().toLowerCase();
+        if (rawCT === 'jms to be process') {
+          currentTask = 'JMS To Be Process';
+        } else if (rawCT.includes('reject')) {
+          currentTask = 'Rejected';
+        } else if (rawCT.includes('validate')) {
+          currentTask = 'JMS To Be Validate';
+        } else if (rawCT.includes('pending') || rawCT.includes('approval')) {
+          currentTask = 'Approval Pending';
         } else {
-          if (!currentTask) currentTask = 'JMS to be validate';
+          currentTask = 'JMS To Be Validate';
         }
         window.selectedJmsParentTask = currentTask;
         const curTaskLow = String(currentTask).trim().toLowerCase();
@@ -4440,11 +4465,11 @@ async function loadJmsDetailFromApi(poNo, siteId) {
         if (parentRow) {
           if (res.poType) parentRow.poType = res.poType;
           if (role === 'Project Manager') {
-            parentRow.task = isRejected ? 'Rejected' : 'Approval Pending';
+            parentRow.task = currentTask;
             parentRow._userModified = true;
           } else {
-            if (!parentRow.task || !['JMS to be validate', 'JMS To Be Process', 'Approval Pending', 'Rejected'].includes(parentRow.task)) {
-              parentRow.task = window.selectedJmsParentTask || 'JMS to be validate';
+            if (!parentRow.task || !['JMS To Be Validate', 'JMS to be validate', 'JMS To Be Process', 'Approval Pending', 'Rejected'].includes(parentRow.task)) {
+              parentRow.task = window.selectedJmsParentTask || 'JMS To Be Validate';
             }
           }
           window.selectedJmsParentTask = parentRow.task;
@@ -11903,11 +11928,16 @@ function parseUrlAndApplyState() {
         const poParam = params.get('po_no') || sessionStorage.getItem('selectedJmsPoNo');
         const siteParam = params.get('site_id') || sessionStorage.getItem('selectedJmsSiteId');
         const rowIdParam = params.get('row_id') || sessionStorage.getItem('selectedJmsRowId');
-        let taskParam = params.get('task') || sessionStorage.getItem('selectedJmsParentTask');
-        if (!taskParam || !taskParam.toLowerCase().includes('reject')) {
+        let taskParam = params.get('task') || sessionStorage.getItem('selectedJmsParentTask') || 'JMS To Be Validate';
+        const tpLow = String(taskParam).trim().toLowerCase();
+        if (tpLow.includes('reject')) {
+          taskParam = 'Rejected';
+        } else if (tpLow.includes('validate')) {
+          taskParam = 'JMS To Be Validate';
+        } else if (tpLow.includes('pending') || tpLow.includes('approval')) {
           taskParam = 'Approval Pending';
         } else {
-          taskParam = 'Rejected';
+          taskParam = 'JMS To Be Validate';
         }
         if (poParam) window.selectedJmsPoNo = poParam;
         if (siteParam) window.selectedJmsSiteId = siteParam;
@@ -11977,6 +12007,9 @@ function parseUrlAndApplyState() {
       if (normalizedView === 'gstr2b') normalizedView = 'gstr_2b';
       if (normalizedView === 'gstr3b') normalizedView = 'gstr_3b';
       currentWorklistView = accountsViews.includes(normalizedView) ? normalizedView : 'payment';
+    } else if (role === 'MIS' || role === 'MIS Manager') {
+      const misViews = ['ptw', 'qa'];
+      currentWorklistView = misViews.includes(viewParam) ? viewParam : 'ptw';
     } else {
       if (viewParam === 'payment' || viewParam === 'po' || viewParam === 'project_payment' || viewParam === 'purchase_payment' || viewParam === 'employee_payment' || viewParam === 'transport_payment' || viewParam === 'accounts_payment' || viewParam === 'admin_payment' || viewParam === 'statutory_payment' || viewParam === 'po_supplier' || viewParam === 'po_rfq_compare') {
         currentWorklistView = viewParam;
@@ -12019,6 +12052,8 @@ function parseUrlAndApplyState() {
       currentWorklistView = 'attendance';
     } else if (role === 'Accounts Manager') {
       currentWorklistView = 'payment';
+    } else if (role === 'MIS' || role === 'MIS Manager') {
+      currentWorklistView = (viewParam === 'qa') ? 'qa' : 'ptw';
     } else {
       currentWorklistView = (viewParam === 'payment' || viewParam === 'po' || viewParam === 'project_payment') ? viewParam : 'payment';
     }
@@ -12082,6 +12117,13 @@ window.loadCurrentViewDataFromApi = async function(forceRefresh = false) {
         tasks.push(window.loadMasterPaymentDataFromApi(true));
       } else if (typeof loadCommercialProjectsFromApi === 'function') {
         tasks.push(loadCommercialProjectsFromApi());
+      }
+    } else if (activeRole === 'MIS' || activeRole === 'MIS Manager') {
+      if (!['ptw', 'qa'].includes(currentWorklistView)) {
+        currentWorklistView = 'ptw';
+      }
+      if (typeof window.loadMisWorklistFromApi === 'function') {
+        tasks.push(window.loadMisWorklistFromApi(forceRefresh));
       }
     } else if (activeRole === 'Warehouse Manager') {
       if ((currentWorklistView === 'min' || currentWorklistView === 'min_detail') && typeof window.loadInventoryStockFromApi === 'function') {
@@ -12438,6 +12480,9 @@ function applyRoleBasedNavigation() {
       currentModule = 'worklist';
       currentWorklistView = 'ptw';
       updateURL();
+    } else if (currentModule === 'worklist' && !['ptw', 'qa'].includes(currentWorklistView)) {
+      currentWorklistView = 'ptw';
+      updateURL();
     }
   } else {
     // Least-privilege fallback (e.g. Employee): Sign Out only (Profile icon hidden)
@@ -12540,6 +12585,14 @@ async function switchModule(moduleName) {
       }
       return;
     }
+  } else if (role === 'MIS' || role === 'MIS Manager') {
+    const allowedModules = ['worklist', 'profile'];
+    if (!allowedModules.includes(moduleName)) {
+      if (typeof showToast === 'function') {
+        showToast(`Access Restricted: MIS does not have permission to access ${moduleName}.`, 'warning');
+      }
+      return;
+    }
   }
 
   if (currentModule === moduleName) return;
@@ -12606,10 +12659,15 @@ async function switchModule(moduleName) {
       if (typeof window.loadAccountsManagerBankFromApi === 'function') {
         window.loadAccountsManagerBankFromApi(false);
       }
+    } else if (role === 'MIS' || role === 'MIS Manager') {
+      currentWorklistView = (currentWorklistView === 'qa') ? 'qa' : 'ptw';
+      if (typeof window.loadMisWorklistFromApi === 'function') {
+        window.loadMisWorklistFromApi(false);
+      }
     } else {
       currentWorklistView = (role === 'Project Manager' || role === 'Commercial Manager') ? 'new_project' : 'payment';
     }
-    if (role !== 'Accounts Manager' && currentWorklistView === 'payment' && typeof window.loadMasterPaymentDataFromApi === 'function') {
+    if (role !== 'Accounts Manager' && role !== 'MIS' && role !== 'MIS Manager' && currentWorklistView === 'payment' && typeof window.loadMasterPaymentDataFromApi === 'function') {
       window.loadMasterPaymentDataFromApi(true);
     }
     try {
@@ -13075,13 +13133,18 @@ function goBackSubpage() {
       currentWorklistView = 'attendance';
     } else if (role === 'Accounts Manager') {
       currentWorklistView = 'payment';
+    } else if (role === 'MIS' || role === 'MIS Manager') {
+      currentWorklistView = 'ptw';
     } else {
       currentWorklistView = (role === 'Project Manager' || role === 'Commercial Manager') ? 'new_project' : 'payment';
     }
     showToast('Returned to Worklist');
   } else if (currentModule === 'worklist') {
     const role = getAuthenticatedUserRole();
-    if (role === 'Admin Manager') {
+    if (role === 'MIS' || role === 'MIS Manager') {
+      currentWorklistView = 'ptw';
+      showToast('Returned to PTW');
+    } else if (role === 'Admin Manager') {
       currentWorklistView = 'attendance';
       showToast('Returned to Attendance');
     } else if (role === 'Purchase Manager') {
@@ -13516,6 +13579,9 @@ function renderApp() {
           gstr_3b: 'GSTR 3B'
         };
         bannerTitle.textContent = accountsTitles[currentWorklistView] || 'Payment';
+      } else if (role === 'MIS' || role === 'MIS Manager') {
+        const misTitles = { ptw: 'PTW', qa: 'QA' };
+        bannerTitle.textContent = misTitles[currentWorklistView] || 'PTW';
       } else if (role === 'Project Manager') {
         const pmTitles = {
           new_project: 'New Project',
@@ -13984,13 +14050,13 @@ function renderIndusToolbar() {
   }
 
   if (currentIndusSubpage === 'site') {
-    // Indus Towers Site Toolbar: Backward Icon + CSV Upload + Orange Bulk Upload + Blue Plus (+) on Right
+    // Indus Towers Site Toolbar: Backward Icon + CSV Download + Orange Bulk Upload + Blue Plus (+) on Right
     toolbar.innerHTML = `
       <div class="toolbar-left">${universalBackBtnHtml}</div>
       <div class="toolbar-right">
-        <!-- Green CSV Upload Icon -->
-        <button type="button" class="toolbar-icon-btn btn-csv-action" id="btnIndusCsv" data-tooltip="CSV Upload" aria-label="CSV Upload">
-          <img src="icons/CSV download.svg" alt="CSV Upload" class="toolbar-icon-img" width="30" height="30">
+        <!-- Green CSV Download Icon -->
+        <button type="button" class="toolbar-icon-btn btn-csv-action" id="btnIndusCsv" data-tooltip="CSV Download" aria-label="CSV Download">
+          <img src="icons/CSV download.svg" alt="CSV Download" class="toolbar-icon-img" width="30" height="30">
         </button>
         <!-- Orange Bulk Upload Icon -->
         <button type="button" class="toolbar-icon-btn btn-doc-upload-action" id="btnIndusDocUpload" data-tooltip="Bulk Upload" aria-label="Bulk Upload">
@@ -14003,8 +14069,39 @@ function renderIndusToolbar() {
       </div>
     `;
 
-    document.getElementById('btnIndusCsv')?.addEventListener('click', () => {
-      triggerCsvUpload();
+    document.getElementById('btnIndusCsv')?.addEventListener('click', async () => {
+      const sourceRows = (typeof getFilteredDataset === 'function')
+        ? getFilteredDataset()
+        : ((typeof indusSiteData !== 'undefined' && Array.isArray(indusSiteData)) ? indusSiteData : (window.indusSiteData || []));
+      if (!sourceRows || sourceRows.length === 0) {
+        if (typeof showToast === 'function') showToast('No site records available to download.');
+        return;
+      }
+      const headers = [
+        'Site ID', 'WH ID', 'Site Name', 'Tower Type', 'District',
+        'Town', 'Site Address', 'Latitude', 'Longitude', 'Transport Zone',
+        'FSE Name', 'AOM Name', 'Status'
+      ];
+      const rowArrays = sourceRows.map(s => [
+        s.site_code || s.siteId || '',
+        s.wh_id || s.whId || '',
+        s.site_name || s.siteName || '',
+        s.tower_type || s.towerType || '',
+        s.district || '',
+        s.town || '',
+        s.address || '',
+        s.latitude != null ? String(s.latitude) : '',
+        s.longitude != null ? String(s.longitude) : '',
+        s.transport_zone || s.transportZone || '',
+        s.fse_name || s.fseName || '',
+        s.aom_name || s.aomName || '',
+        s.status || 'Active'
+      ]);
+      const activeCust = (typeof window.getActiveGbpaCustomerName === 'function' ? window.getActiveGbpaCustomerName() : '') || 'Customer';
+      const safePrefix = `${activeCust.replace(/[^a-zA-Z0-9_-]+/g, '_')}_Sites`;
+      if (typeof window.downloadStyledExcelFile === 'function') {
+        await window.downloadStyledExcelFile(safePrefix, 'Site Details', headers, rowArrays);
+      }
     });
     document.getElementById('btnIndusDocUpload')?.addEventListener('click', () => {
       triggerBulkUpload('Site');
@@ -38581,6 +38678,20 @@ function loadWorklistDataset() {
     filteredDataset = [];
     return;
   }
+  if (role === 'MIS' || role === 'MIS Manager') {
+    if (!window._misWorklistLoaded && !window._fetchingMisWorklist && typeof window.loadMisWorklistFromApi === 'function') {
+      window.loadMisWorklistFromApi(false);
+    }
+    if (currentWorklistView === 'qa') {
+      currentDataset = Array.isArray(window.misQaDataStore) ? [...window.misQaDataStore] : [];
+      filteredDataset = [...currentDataset];
+      return;
+    }
+    currentWorklistView = 'ptw';
+    currentDataset = Array.isArray(window.misPtwDataStore) ? [...window.misPtwDataStore] : [];
+    filteredDataset = [...currentDataset];
+    return;
+  }
   if (role === 'Accounts Manager') {
     if (currentWorklistView === 'payment') {
       currentDataset = accountsManagerPaymentStore;
@@ -42430,6 +42541,23 @@ function renderWorklistToolbar() {
   if (!toolbar) return;
 
   const role = getAuthenticatedUserRole();
+  if (role === 'MIS' || role === 'MIS Manager') {
+    toolbar.style.display = 'flex';
+    toolbar.style.height = '52px';
+    toolbar.style.minHeight = '52px';
+    toolbar.style.boxSizing = 'border-box';
+    toolbar.innerHTML = `
+      <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px; min-height: 36px;"></div>
+      <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto; min-height: 36px;">
+        <button type="button" class="toolbar-icon-btn" id="btnMisRefresh" title="Refresh"
+          style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
+          onclick="if(typeof window.loadMisWorklistFromApi==='function'){window.loadMisWorklistFromApi(true);}else{handlePageRefresh();}">
+          <img src="icons/Refresh.svg" alt="Refresh" width="28" height="28">
+        </button>
+      </div>
+    `;
+    return;
+  }
   if (role === 'Accounts Manager') {
     toolbar.style.display = 'flex';
     toolbar.style.height = '52px';
@@ -43983,6 +44111,47 @@ function renderWorklistFooter() {
     return;
   }
 
+  if (role === 'MIS' || role === 'MIS Manager') {
+    footer.style.display = 'flex';
+    footer.style.justifyContent = 'flex-start';
+    footer.style.alignItems = 'center';
+    footer.style.width = '100%';
+    footer.style.marginTop = 'auto';
+    footer.style.padding = '24px';
+
+    const misTabs = [
+      { id: 'btnToggleMisPtw', view: 'ptw', label: 'PTW' },
+      { id: 'btnToggleMisQa', view: 'qa', label: 'QA' }
+    ];
+
+    footer.innerHTML = `
+      <div class="segmented-toggle-group">
+        ${misTabs.map((tab, idx) => `
+          ${idx > 0 ? '<div class="segmented-divider"></div>' : ''}
+          <button type="button" class="segmented-btn ${currentWorklistView === tab.view ? 'active' : ''}" id="${tab.id}">
+            ${tab.label}
+          </button>
+        `).join('')}
+      </div>
+    `;
+
+    misTabs.forEach(tab => {
+      document.getElementById(tab.id)?.addEventListener('click', () => {
+        if (currentWorklistView !== tab.view) {
+          currentWorklistView = tab.view;
+          activeColumnFilters = {};
+          if (typeof window.loadMisWorklistFromApi === 'function') {
+            window.loadMisWorklistFromApi(false);
+          }
+          loadWorklistDataset();
+          updateURL();
+          renderApp();
+        }
+      });
+    });
+    return;
+  }
+
   if (role === 'Accounts Manager') {
     footer.style.display = 'flex';
     footer.style.justifyContent = 'flex-start';
@@ -44491,6 +44660,47 @@ function renderWorklistTableHead() {
   if (!thead) return;
 
   const role = getAuthenticatedUserRole();
+  if (role === 'MIS' || role === 'MIS Manager') {
+    const tableEl = document.getElementById("worklistTable") || document.getElementById("tableMain") || document.querySelector(".worklist-custom-table") || (thead ? thead.closest("table") : null);
+    if (tableEl) {
+      tableEl.style.width = '100%';
+      tableEl.style.minWidth = '1100px';
+      tableEl.style.tableLayout = 'fixed';
+    }
+    const thStyle = 'box-sizing: border-box; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 8px 10px;';
+    if (currentWorklistView === 'qa') {
+      thead.innerHTML = `
+        <tr class="master-view-header">
+          <th style="width: 12ch; ${thStyle}"><span>Date</span></th>
+          <th style="width: 22ch; ${thStyle}"><span>Site Name</span></th>
+          <th style="width: 14ch; ${thStyle}"><span>Site ID</span></th>
+          <th style="width: 16ch; ${thStyle}"><span>PO No</span></th>
+          <th style="width: 14ch; ${thStyle}"><span>Project Type</span></th>
+          <th style="width: 18ch; ${thStyle}"><span>Sub-Project Type</span></th>
+          <th style="width: 20ch; ${thStyle}"><span>Audit Engineer</span></th>
+          <th style="width: 15ch; ${thStyle}"><span>Mobile Number</span></th>
+          <th style="width: 18ch; ${thStyle}"><span>Status</span></th>
+        </tr>
+      `;
+    } else {
+      thead.innerHTML = `
+        <tr class="master-view-header">
+          <th style="width: 12ch; ${thStyle}"><span>Date</span></th>
+          <th style="width: 22ch; ${thStyle}"><span>Site Name</span></th>
+          <th style="width: 14ch; ${thStyle}"><span>Site ID</span></th>
+          <th style="width: 16ch; ${thStyle}"><span>PO No</span></th>
+          <th style="width: 14ch; ${thStyle}"><span>Project Type</span></th>
+          <th style="width: 18ch; ${thStyle}"><span>Sub-Project Type</span></th>
+          <th style="width: 12ch; ${thStyle}"><span>PTW Type</span></th>
+          <th style="width: 18ch; ${thStyle}"><span>PTW No</span></th>
+          <th style="width: 18ch; ${thStyle}"><span>PTW Status</span></th>
+          <th style="width: 18ch; ${thStyle}"><span>Supervisor</span></th>
+        </tr>
+      `;
+    }
+    return;
+  }
+
   if (role === 'Accounts Manager') {
     const tableEl = document.getElementById("worklistTable") || document.getElementById("tableMain") || document.querySelector(".worklist-custom-table") || (thead ? thead.closest("table") : null);
     const containerEl = document.querySelector(".table-container-full") || (tableEl ? tableEl.parentElement : null);
@@ -47421,6 +47631,54 @@ function applyFiltersAndRender() {
   }
 
   const role = getAuthenticatedUserRole();
+  if (currentModule === 'worklist' && (role === 'MIS' || role === 'MIS Manager')) {
+    const rows = Array.isArray(currentDataset) ? currentDataset : [];
+    filteredDataset = rows;
+    const isQa = (currentWorklistView === 'qa');
+    const colSpan = isQa ? 9 : 10;
+    if (rows.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="${colSpan}" style="text-align: center; padding: 40px; color: #64748b; font-size: 0.95rem;">
+            ${window._fetchingMisWorklist ? 'Loading records...' : `No ${isQa ? 'QA' : 'PTW'} records found.`}
+          </td>
+        </tr>
+      `;
+      return;
+    }
+    if (isQa) {
+      tbody.innerHTML = rows.map(r => `
+        <tr data-row-id="${r.id || ''}">
+          <td style="text-align: center !important; padding: 10px 8px;">${r.date || ''}</td>
+          <td style="text-align: left !important; padding: 10px 12px; font-weight: 500;">${r.siteName || ''}</td>
+          <td style="text-align: center !important; padding: 10px 8px;">${r.siteId || ''}</td>
+          <td style="text-align: center !important; padding: 10px 8px;">${r.poNo || ''}</td>
+          <td style="text-align: center !important; padding: 10px 8px;">${r.projectType || ''}</td>
+          <td style="text-align: left !important; padding: 10px 10px;">${r.subProjectType || ''}</td>
+          <td style="text-align: left !important; padding: 10px 10px;">${r.auditEngineer || r.auditEngineerName || ''}</td>
+          <td style="text-align: center !important; padding: 10px 8px;">${r.mobileNumber || r.auditEngineerContactNumber || ''}</td>
+          <td style="text-align: center !important; padding: 10px 8px; font-weight: 600;">${r.status || ''}</td>
+        </tr>
+      `).join('');
+    } else {
+      tbody.innerHTML = rows.map(r => `
+        <tr data-row-id="${r.id || ''}">
+          <td style="text-align: center !important; padding: 10px 8px;">${r.date || ''}</td>
+          <td style="text-align: left !important; padding: 10px 12px; font-weight: 500;">${r.siteName || ''}</td>
+          <td style="text-align: center !important; padding: 10px 8px;">${r.siteId || ''}</td>
+          <td style="text-align: center !important; padding: 10px 8px;">${r.poNo || ''}</td>
+          <td style="text-align: center !important; padding: 10px 8px;">${r.projectType || ''}</td>
+          <td style="text-align: left !important; padding: 10px 10px;">${r.subProjectType || ''}</td>
+          <td style="text-align: center !important; padding: 10px 8px;">${r.ptwType || ''}</td>
+          <td style="text-align: center !important; padding: 10px 8px;">${r.ptwNumber || r.ptwNo || ''}</td>
+          <td style="text-align: center !important; padding: 10px 8px; font-weight: 600;">${r.ptwStatus || ''}</td>
+          <td style="text-align: left !important; padding: 10px 10px;">${r.supervisor || r.updateBy || ''}</td>
+        </tr>
+      `).join('');
+    }
+    return;
+  }
+
   if (currentModule === 'worklist' && role === 'Accounts Manager') {
     // Submit icon is rendered below the last row inside the table for payment, bank, tds, gstr_1, gstr_2b, gstr_3b
     // and CSV download icon below the table in gstr_2b is removed.
@@ -49738,11 +49996,16 @@ function applyFiltersAndRender() {
         const tLower = (item.task || '').trim().toLowerCase();
         if (tLower === 'jms to be process') return 'JMS To Be Process';
         if (tLower.includes('reject')) return 'Rejected';
+        if (tLower.includes('validate')) return 'JMS To Be Validate';
         if (tLower.includes('pending') || tLower.includes('submit') || tLower.includes('approval')) return 'Approval Pending';
-        return jmsRole === 'Project Manager' ? 'Approval Pending' : 'JMS to be validate';
+        return 'JMS To Be Validate';
       };
 
-      const sourceJmsRows = (commercialJmsData || []).filter(item => {
+      const roleFilteredJms = (typeof window.filterJmsRowsForRole === 'function')
+        ? window.filterJmsRowsForRole(commercialJmsData || [], jmsRole)
+        : (commercialJmsData || []);
+
+      const sourceJmsRows = roleFilteredJms.filter(item => {
         const tLower = (item.task || '').trim().toLowerCase();
         if (jmsRole === 'Project Manager' && tLower === 'jms to be process') return false;
         return !tLower.includes('wcc') && !tLower.includes('po amend') && !tLower.includes('amendment') && !tLower.includes('receivable');
@@ -51322,10 +51585,9 @@ function applyFiltersAndRender() {
         const gstT = row.gstType || row.gst_type || '';
         const invT = row.invoiceType || row.invoice_type || '';
         const lName = row.legal_name || row.legalName || '';
-        const isIndus = (cName + ' ' + lName).toLowerCase().includes('indus');
         const rowCustId = row.customer_id || row.id || '';
         const safeCustNameArg = String(cName).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
-        const nameCellHtml = isIndus
+        const nameCellHtml = rowCustId
           ? `<a href="#" class="business-type-link td-link-blue" onclick="openIndusTowersPage('${rowCustId}', '${safeCustNameArg}'); return false;" title="View ${cName.replace(/"/g, '&quot;')} details" style="color: #0454e4; text-decoration: underline; text-decoration-color: #0454e4; text-underline-offset: 3px; font-weight: 600; cursor: pointer;">${cName}</a>`
           : `<span style="color: #1e293b; font-weight: 500;">${cName}</span>`;
         return `
@@ -61712,6 +61974,52 @@ var setVendorBankEditingState = window.setVendorBankEditingState;
 let currentViewedSiteId = null;
 let isSiteFormEditing = false;
 
+function _setSelectArrowVisible(el, visible) {
+  if (!el || el.tagName !== 'SELECT') return;
+  if (visible) {
+    el.style.appearance = '';
+    el.style.webkitAppearance = '';
+    el.style.mozAppearance = '';
+    el.style.backgroundImage = '';
+    el.style.paddingRight = '';
+  } else {
+    el.style.appearance = 'none';
+    el.style.webkitAppearance = 'none';
+    el.style.mozAppearance = 'none';
+    el.style.backgroundImage = 'none';
+    el.style.paddingRight = '10px';
+  }
+}
+
+function _setSelectValueSafely(elId, rawVal) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  const val = (rawVal !== undefined && rawVal !== null) ? String(rawVal).trim() : '';
+  if (el.tagName !== 'SELECT') {
+    el.value = val;
+    return;
+  }
+  if (!val) {
+    el.value = '';
+    return;
+  }
+  const lowerVal = val.toLowerCase();
+  const matchedOpt = Array.from(el.options).find(opt =>
+    String(opt.value || '').trim().toLowerCase() === lowerVal ||
+    String(opt.textContent || '').trim().toLowerCase() === lowerVal
+  );
+  if (matchedOpt) {
+    el.value = matchedOpt.value;
+  } else {
+    const newOpt = document.createElement('option');
+    newOpt.value = val;
+    newOpt.textContent = val;
+    newOpt.dataset.dynamicSiteVal = 'true';
+    el.appendChild(newOpt);
+    el.value = val;
+  }
+}
+
 function setSiteFormReadOnly(isReadOnly, isEditMode = false) {
   const form = document.getElementById('frmAddSite');
   if (!form) return;
@@ -61723,8 +62031,12 @@ function setSiteFormReadOnly(isReadOnly, isEditMode = false) {
     const el = document.getElementById(id);
     if (!el) return;
     if (isReadOnly) {
-      if (el.tagName === 'SELECT') el.setAttribute('disabled', 'true');
-      else el.setAttribute('readonly', 'true');
+      if (el.tagName === 'SELECT') {
+        el.setAttribute('disabled', 'true');
+        _setSelectArrowVisible(el, false);
+      } else {
+        el.setAttribute('readonly', 'true');
+      }
       el.classList.remove('field-non-editable-dark');
       el.style.backgroundColor = '#f8fafc';
       el.style.color = '#64748b';
@@ -61732,21 +62044,33 @@ function setSiteFormReadOnly(isReadOnly, isEditMode = false) {
     } else {
       if (isEditMode) {
         if (editableInEditModeIds.includes(id)) {
-          if (el.tagName === 'SELECT') el.removeAttribute('disabled');
-          else el.removeAttribute('readonly');
+          if (el.tagName === 'SELECT') {
+            el.removeAttribute('disabled');
+            _setSelectArrowVisible(el, true);
+          } else {
+            el.removeAttribute('readonly');
+          }
           el.classList.remove('field-non-editable-dark');
           el.style.backgroundColor = '#ffffff';
           el.style.color = '#1e293b';
           el.style.cursor = 'auto';
         } else {
-          if (el.tagName === 'SELECT') el.setAttribute('disabled', 'true');
-          else el.setAttribute('readonly', 'true');
+          if (el.tagName === 'SELECT') {
+            el.setAttribute('disabled', 'true');
+            _setSelectArrowVisible(el, false);
+          } else {
+            el.setAttribute('readonly', 'true');
+          }
           el.classList.add('field-non-editable-dark');
           el.style.cursor = 'not-allowed';
         }
       } else {
-        if (el.tagName === 'SELECT') el.removeAttribute('disabled');
-        else el.removeAttribute('readonly');
+        if (el.tagName === 'SELECT') {
+          el.removeAttribute('disabled');
+          _setSelectArrowVisible(el, true);
+        } else {
+          el.removeAttribute('readonly');
+        }
         el.classList.remove('field-non-editable-dark');
         el.style.backgroundColor = '#ffffff';
         el.style.color = '#1e293b';
@@ -61843,16 +62167,16 @@ window.handleSiteClick = async function(siteId, siteName) {
   if (btnSaveWrap) btnSaveWrap.style.display = 'none';
 
   if (document.getElementById('inpSiteId')) document.getElementById('inpSiteId').value = site.site_code || site.siteId || '';
-  if (document.getElementById('inpSiteWhId')) document.getElementById('inpSiteWhId').value = site.wh_id || site.whId || '';
+  _setSelectValueSafely('inpSiteWhId', site.wh_id || site.whId || '');
 
   if (document.getElementById('inpSiteName')) document.getElementById('inpSiteName').value = site.site_name || site.siteName || '';
-  if (document.getElementById('inpSiteTowerType')) document.getElementById('inpSiteTowerType').value = site.tower_type || site.towerType || 'GBT';
-  if (document.getElementById('inpSiteDistrict')) document.getElementById('inpSiteDistrict').value = site.district || '';
+  _setSelectValueSafely('inpSiteTowerType', site.tower_type || site.towerType || 'GBT');
+  _setSelectValueSafely('inpSiteDistrict', site.district || '');
   if (document.getElementById('inpSiteTown')) document.getElementById('inpSiteTown').value = site.town || '';
   if (document.getElementById('inpSiteAddress')) document.getElementById('inpSiteAddress').value = site.address || '';
   if (document.getElementById('inpSiteLattitude')) document.getElementById('inpSiteLattitude').value = site.latitude || '';
   if (document.getElementById('inpSiteLongtitude')) document.getElementById('inpSiteLongtitude').value = site.longitude || '';
-  if (document.getElementById('inpSiteTransportZone')) document.getElementById('inpSiteTransportZone').value = site.transport_zone || site.transportZone || '';
+  _setSelectValueSafely('inpSiteTransportZone', site.transport_zone || site.transportZone || '');
   
   if (document.getElementById('inpSiteStatusToggle')) {
     document.getElementById('inpSiteStatusToggle').checked = !((site.status || '').toLowerCase().includes('in'));
@@ -62955,10 +63279,19 @@ async function populateGbpaInfraDropdowns(selectedCat = '', selectedDesc = '') {
   let infras = (typeof indusInfraData !== 'undefined' && Array.isArray(indusInfraData)) ? indusInfraData : (window.indusInfraData || []);
   if ((!infras || infras.length === 0) && typeof NexusApi !== 'undefined' && NexusApi.indusInfra) {
     try {
-      const resp = await NexusApi.indusInfra.getAll({ customer_name: 'Indus Tower Ltd', page: 1, page_size: 500 });
-      infras = Array.isArray(resp) ? resp : (resp?.items || []);
-      if (typeof indusInfraData !== 'undefined') indusInfraData = infras;
-      window.indusInfraData = infras;
+      const activeCid = (typeof window.getActiveCustomerId === 'function') ? window.getActiveCustomerId() : null;
+      const activeCname = (typeof window.getActiveGbpaCustomerName === 'function') ? window.getActiveGbpaCustomerName() : '';
+      if (activeCid || activeCname) {
+        const resp = await NexusApi.indusInfra.getAll({
+          ...(activeCid ? { customer_id: activeCid } : {}),
+          ...(activeCname ? { customer_name: activeCname } : {}),
+          page: 1,
+          page_size: 500
+        });
+        infras = Array.isArray(resp) ? resp : (resp?.items || []);
+        if (typeof indusInfraData !== 'undefined') indusInfraData = infras;
+        window.indusInfraData = infras;
+      }
     } catch (e) { console.warn('Failed to load Indus infra for GBPA Infra dropdowns:', e); }
   }
   const cats = infras.map(i => i.infra_category || i.infraCategory);
@@ -63277,8 +63610,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const existingItemName = (mat && (mat.item_name || mat.itemName)) || (typeof selectedProductName !== 'undefined' && selectedProductName !== 'Product Name' ? selectedProductName : null);
       const resolvedItemCode = (mat && (mat.item_code || mat.itemCode)) || (typeof getActiveGbpaItemCode === 'function' ? getActiveGbpaItemCode(existingItemName) : '') || null;
 
+      const activeCidForGbpaInfra = (typeof window.getActiveCustomerId === 'function') ? window.getActiveCustomerId() : null;
       const updatePayload = {
-        customer_name: (typeof getActiveGbpaCustomerName === 'function' ? getActiveGbpaCustomerName() : (window.getActiveGbpaCustomerName ? window.getActiveGbpaCustomerName() : 'Indus Tower Ltd')),
+        ...(activeCidForGbpaInfra ? { customer_id: activeCidForGbpaInfra } : {}),
+        customer_name: (typeof getActiveGbpaCustomerName === 'function' ? getActiveGbpaCustomerName() : (window.getActiveGbpaCustomerName ? window.getActiveGbpaCustomerName() : '')),
         item_name: existingItemName || null,
         item_code: resolvedItemCode,
         material_head: materialHead,
@@ -63490,8 +63825,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const existingItemName = (exp && (exp.item_name || exp.itemName)) || (typeof selectedProductName !== 'undefined' && selectedProductName !== 'Product Name' ? selectedProductName : null);
       const resolvedItemCode = (exp && (exp.item_code || exp.itemCode)) || (typeof getActiveGbpaItemCode === 'function' ? getActiveGbpaItemCode(existingItemName) : '') || null;
 
+      const activeCidForGbpaInfra = (typeof window.getActiveCustomerId === 'function') ? window.getActiveCustomerId() : null;
       const updatePayload = {
-        customer_name: (typeof getActiveGbpaCustomerName === 'function' ? getActiveGbpaCustomerName() : (window.getActiveGbpaCustomerName ? window.getActiveGbpaCustomerName() : 'Indus Tower Ltd')),
+        ...(activeCidForGbpaInfra ? { customer_id: activeCidForGbpaInfra } : {}),
+        customer_name: (typeof getActiveGbpaCustomerName === 'function' ? getActiveGbpaCustomerName() : (window.getActiveGbpaCustomerName ? window.getActiveGbpaCustomerName() : '')),
         item_name: existingItemName || null,
         item_code: resolvedItemCode,
         expense_head: expenseHead,
@@ -63693,8 +64030,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const resolvedItemCode = (infra && (infra.item_code || infra.itemCode)) || (typeof getActiveGbpaItemCode === 'function' ? getActiveGbpaItemCode(existingItemName) : '') || null;
       const resolvedInfraCode = infraCode || (infra && (infra.infra_code || infra.infraCode)) || undefined;
 
+      const activeCidForGbpaInfra = (typeof window.getActiveCustomerId === 'function') ? window.getActiveCustomerId() : null;
       const updatePayload = {
-        customer_name: (typeof getActiveGbpaCustomerName === 'function' ? getActiveGbpaCustomerName() : (window.getActiveGbpaCustomerName ? window.getActiveGbpaCustomerName() : 'Indus Tower Ltd')),
+        ...(activeCidForGbpaInfra ? { customer_id: activeCidForGbpaInfra } : {}),
+        customer_name: (typeof getActiveGbpaCustomerName === 'function' ? getActiveGbpaCustomerName() : (window.getActiveGbpaCustomerName ? window.getActiveGbpaCustomerName() : '')),
         item_name: existingItemName || null,
         item_code: resolvedItemCode,
         ...(resolvedInfraCode ? { infra_code: resolvedInfraCode } : {}),
@@ -63901,7 +64240,15 @@ document.addEventListener('DOMContentLoaded', () => {
         targetId = found.id;
       } else if (typeof NexusApi !== 'undefined' && NexusApi.indusEsh) {
         try {
-          const resp = await NexusApi.indusEsh.getAll({ company_name: 'Indus Tower Ltd', search: curName, page: 1, page_size: 5 });
+          const activeCid = (typeof window.getActiveCustomerId === 'function') ? window.getActiveCustomerId() : null;
+          const activeCname = (typeof window.getActiveGbpaCustomerName === 'function') ? window.getActiveGbpaCustomerName() : '';
+          const resp = await NexusApi.indusEsh.getAll({
+            ...(activeCid ? { customer_id: activeCid } : {}),
+            ...(activeCname ? { company_name: activeCname } : {}),
+            search: curName,
+            page: 1,
+            page_size: 5
+          });
           if (resp && resp.items && resp.items.length > 0) {
             targetId = resp.items[0].id;
           }
@@ -63959,11 +64306,14 @@ document.addEventListener('DOMContentLoaded', () => {
       const statusChk = document.getElementById('inpEshStatusToggle');
       const status = (statusChk && statusChk.checked) ? 'Active' : 'In - Active';
 
+      const activeEshCid = (typeof window.getActiveCustomerId === 'function') ? window.getActiveCustomerId() : null;
+      const activeEshCustName = (typeof window.getActiveGbpaCustomerName === 'function') ? window.getActiveGbpaCustomerName() : '';
       const updatePayload = {
+        ...(activeEshCid ? { customer_id: activeEshCid } : {}),
         name: empName,
         employeeType: empType,
         serviceVendorName: vendName,
-        companyName: empType === 'Service Vendor' ? (vendName || 'Indus Tower Ltd') : 'Indus Tower Ltd',
+        companyName: activeEshCustName || (empType === 'Service Vendor' ? vendName : ''),
         aadharNumber: aadhar,
         trainingType: trnType,
         trainingIdNumber: trnId,
@@ -64057,10 +64407,21 @@ document.addEventListener('DOMContentLoaded', () => {
     const stToggle = document.getElementById('inpEshStatusToggle');
     const status = (stToggle && stToggle.checked) ? 'Active' : 'In - Active';
 
+    const activeEshCustomerId = (typeof window.getActiveCustomerId === 'function') ? window.getActiveCustomerId() : null;
+    if (!activeEshCustomerId) {
+      const msg = 'No active customer selected. Please select a customer before adding ESH details.';
+      if (typeof showSvgErrorPopup === 'function') {
+        showSvgErrorPopup(msg, 'Validation Error');
+      } else {
+        showToast(msg);
+      }
+      return;
+    }
     const activeEshCustomer = (typeof getActiveGbpaCustomerName === 'function'
       ? getActiveGbpaCustomerName()
-      : (window.getActiveGbpaCustomerName ? window.getActiveGbpaCustomerName() : 'Indus Tower Ltd'));
+      : (window.getActiveGbpaCustomerName ? window.getActiveGbpaCustomerName() : ''));
     const createPayload = {
+      customer_id: activeEshCustomerId,
       name: empName,
       employeeType: empType,
       serviceVendorName: vendName,
@@ -66807,17 +67168,58 @@ window.openSiteContactModal = async function() {
   renderSiteContactTable();
   showToast('Opened Site Contact Details');
 
-  // Fetch fresh contacts from API for activeSiteId
+  // Helper: Enrich site contacts with Designation, Mobile & Email from Customer Contact Details
+  async function _enrichSiteContactsFromCustomer(contactsList) {
+    if (!Array.isArray(contactsList) || contactsList.length === 0) return contactsList || [];
+    // Always refresh active customer's contact pool so Designation, Mobile, Email stay in sync
+    let custPool = [];
+    if (typeof window.loadCustomerContactsForSiteForm === 'function') {
+      try {
+        custPool = await window.loadCustomerContactsForSiteForm();
+      } catch (e) {
+        console.warn('Could not load customer contacts for site contact enrichment:', e);
+      }
+    }
+    if (!Array.isArray(custPool) || custPool.length === 0) {
+      custPool = Array.isArray(window._siteContactCustomerPool) && window._siteContactCustomerPool.length > 0
+        ? window._siteContactCustomerPool
+        : (Array.isArray(window.customerContactData) ? window.customerContactData : []);
+    }
+    if (!Array.isArray(custPool) || custPool.length === 0) return contactsList;
+
+    return contactsList.map(sc => {
+      const scName = String(sc.name || '').trim().toLowerCase();
+      if (!scName) return sc;
+      const match = custPool.find(cc => String(cc.name || '').trim().toLowerCase() === scName);
+      if (!match) return sc;
+      const resolvedMobile = match.contact_number || match.contact || sc.mobile || sc.contact || sc.contact_number || '';
+      const resolvedEmail = match.email || sc.email || '';
+      const resolvedDesig = match.designation || sc.designation || '';
+      return {
+        ...sc,
+        designation: resolvedDesig,
+        mobile: resolvedMobile,
+        contact: resolvedMobile,
+        contact_number: resolvedMobile,
+        email: resolvedEmail
+      };
+    });
+  }
+
+  // Fetch fresh contacts from API for activeSiteId & enrich from Customer Contact Details
   if (activeSiteId && typeof NexusApi !== 'undefined' && NexusApi.indusSites) {
     try {
       const resp = await NexusApi.indusSites.getContacts(activeSiteId);
       if (resp && resp.items) {
-        siteCurrentContactsList = resp.items;
+        siteCurrentContactsList = await _enrichSiteContactsFromCustomer(resp.items);
         renderSiteContactTable();
       }
     } catch (err) {
       console.error('Failed to fetch site contacts:', err);
     }
+  } else if (siteCurrentContactsList.length > 0) {
+    siteCurrentContactsList = await _enrichSiteContactsFromCustomer(siteCurrentContactsList);
+    renderSiteContactTable();
   }
 };
 
@@ -66874,7 +67276,26 @@ window.openEditSiteContactCard = function(contactId) {
     const stToggle = document.getElementById('inpViewSiteContactStatusToggle');
     const imgEdit = document.getElementById('imgViewSiteContactEditIcon');
 
-    if (inpName) { inpName.value = contact.name || ''; inpName.setAttribute('readonly', 'true'); inpName.setAttribute('disabled', 'true'); inpName.style.background = '#f8fafc'; inpName.style.cursor = 'not-allowed'; }
+    if (inpName) {
+      inpName.value = contact.name || '';
+      inpName.setAttribute('readonly', 'true');
+      inpName.setAttribute('disabled', 'true');
+      inpName.style.background = '#f8fafc';
+      inpName.style.cursor = 'not-allowed';
+      inpName.oninput = function() {
+        const typed = String(inpName.value || '').trim().toLowerCase();
+        if (!typed) return;
+        const pool = (Array.isArray(window._siteContactCustomerPool) && window._siteContactCustomerPool.length > 0)
+          ? window._siteContactCustomerPool
+          : (Array.isArray(window.customerContactData) ? window.customerContactData : []);
+        const match = pool.find(cc => String(cc.name || '').trim().toLowerCase() === typed);
+        if (match) {
+          if (inpDesig) inpDesig.value = match.designation || '';
+          if (inpMob) inpMob.value = match.contact_number || match.contact || '';
+          if (inpEmail) inpEmail.value = match.email || '';
+        }
+      };
+    }
     if (inpDesig) { inpDesig.value = contact.designation || ''; inpDesig.setAttribute('readonly', 'true'); inpDesig.setAttribute('disabled', 'true'); inpDesig.style.background = '#f8fafc'; inpDesig.style.cursor = 'not-allowed'; }
     if (inpMob) { inpMob.value = contact.mobile || contact.contact || contact.contact_number || ''; inpMob.setAttribute('readonly', 'true'); inpMob.setAttribute('disabled', 'true'); inpMob.style.background = '#f8fafc'; inpMob.style.cursor = 'not-allowed'; }
     if (inpEmail) { inpEmail.value = contact.email || ''; inpEmail.setAttribute('readonly', 'true'); inpEmail.setAttribute('disabled', 'true'); inpEmail.style.background = '#f8fafc'; inpEmail.style.cursor = 'not-allowed'; }
@@ -67348,8 +67769,11 @@ window.openTransportDetailsSidePanel = async function() {
   // Fetch only this project's transports
   if (typeof NexusApi !== 'undefined' && NexusApi.indusProjects) {
     try {
+      const activeCid = (typeof window.getActiveCustomerId === 'function') ? window.getActiveCustomerId() : null;
+      const activeCname = (typeof window.getActiveGbpaCustomerName === 'function') ? window.getActiveGbpaCustomerName() : '';
       const resp = await NexusApi.indusProjects.getTransports({
-        company_name: 'Indus Tower Ltd',
+        ...(activeCid ? { customer_id: activeCid } : {}),
+        ...(activeCname ? { customer_name: activeCname, company_name: activeCname } : {}),
         project_type: window.currentViewedProjectType,
         sub_project_type: window.currentViewedSubProjectType,
         page: 1,
@@ -67591,9 +68015,12 @@ window.saveProjectTransportRecord = async function() {
   } else {
     if (typeof NexusApi !== 'undefined' && NexusApi.indusProjects) {
       try {
+        const activeCid = (typeof window.getActiveCustomerId === 'function') ? window.getActiveCustomerId() : null;
+        const activeCname = (typeof window.getActiveGbpaCustomerName === 'function') ? window.getActiveGbpaCustomerName() : '';
         await NexusApi.indusProjects.createTransport({
-          company_name: 'Indus Tower Ltd',
-          customer_name: 'Indus Tower Ltd',
+          ...(activeCid ? { customer_id: activeCid } : {}),
+          company_name: activeCname,
+          customer_name: activeCname,
           project_type: window.currentViewedProjectType,
           sub_project_type: window.currentViewedSubProjectType,
           item_code: codeVal,
@@ -67711,8 +68138,11 @@ window.openProjectActivitySidePanel = async function() {
   // Fetch only this project's activities
   if (typeof NexusApi !== 'undefined' && NexusApi.indusProjects) {
     try {
+      const activeCid = (typeof window.getActiveCustomerId === 'function') ? window.getActiveCustomerId() : null;
+      const activeCname = (typeof window.getActiveGbpaCustomerName === 'function') ? window.getActiveGbpaCustomerName() : '';
       const resp = await NexusApi.indusProjects.getActivities({
-        company_name: 'Indus Tower Ltd',
+        ...(activeCid ? { customer_id: activeCid } : {}),
+        ...(activeCname ? { customer_name: activeCname, company_name: activeCname } : {}),
         project_type: window.currentViewedProjectType,
         sub_project_type: window.currentViewedSubProjectType,
         page: 1,
@@ -67871,8 +68301,11 @@ window.saveProjectActivityRecord = async function() {
   } else {
     if (typeof NexusApi !== 'undefined' && NexusApi.indusProjects) {
       try {
+        const activeCid = (typeof window.getActiveCustomerId === 'function') ? window.getActiveCustomerId() : null;
+        const activeCname = (typeof window.getActiveGbpaCustomerName === 'function') ? window.getActiveGbpaCustomerName() : '';
         await NexusApi.indusProjects.createActivity({
-          company_name: 'Indus Tower Ltd',
+          ...(activeCid ? { customer_id: activeCid } : {}),
+          company_name: activeCname,
           project_type: window.currentViewedProjectType,
           sub_project_type: window.currentViewedSubProjectType,
           stage: stageVal,
@@ -67989,8 +68422,11 @@ window.openProjectDocSidePanel = async function() {
   // Fetch only this project's approval history
   if (typeof NexusApi !== 'undefined' && NexusApi.indusProjects) {
     try {
+      const activeCid = (typeof window.getActiveCustomerId === 'function') ? window.getActiveCustomerId() : null;
+      const activeCname = (typeof window.getActiveGbpaCustomerName === 'function') ? window.getActiveGbpaCustomerName() : '';
       const resp = await NexusApi.indusProjects.getApprovals({
-        company_name: 'Indus Tower Ltd',
+        ...(activeCid ? { customer_id: activeCid } : {}),
+        ...(activeCname ? { customer_name: activeCname, company_name: activeCname } : {}),
         sub_project_type: window.currentViewedSubProjectType,
         page: 1,
         page_size: 500
@@ -68110,9 +68546,12 @@ window.saveProjectApprovalRecord = async function() {
           showToast('Approval History updated successfully!');
         }
       } else {
+        const activeCid = (typeof window.getActiveCustomerId === 'function') ? window.getActiveCustomerId() : null;
+        const activeCname = (typeof window.getActiveGbpaCustomerName === 'function') ? window.getActiveGbpaCustomerName() : '';
         await NexusApi.indusProjects.createApproval({
-          company_name: 'Indus Tower Ltd',
-          customer_name: 'Indus Tower Ltd',
+          ...(activeCid ? { customer_id: activeCid } : {}),
+          company_name: activeCname,
+          customer_name: activeCname,
           sub_project_type: window.currentViewedSubProjectType,
           description: descVal
         });
@@ -68624,8 +69063,21 @@ window.closeBulkUploadSidePanel = function() {
   const panel = document.getElementById('bulkUploadSidePanel');
   const addCard = document.getElementById('addBulkUploadCard');
   const overlay = document.getElementById('sideFormOverlay');
-  if (panel) panel.style.display = 'none';
+  if (panel) {
+    panel.classList.remove('card-dimmed-blurred');
+    panel.style.display = 'none';
+  }
   if (addCard) addCard.style.display = 'none';
+  if (window._returnToCustomerContactAfterBulk) {
+    window._returnToCustomerContactAfterBulk = false;
+    const custContactPanel = document.getElementById('customerContactSidePanel');
+    if (custContactPanel) {
+      custContactPanel.style.display = 'block';
+      if (overlay) overlay.style.display = 'flex';
+      if (typeof renderCustomerContactTable === 'function') renderCustomerContactTable();
+      return;
+    }
+  }
   if (overlay) overlay.style.display = 'none';
 };
 
@@ -68714,13 +69166,11 @@ window.openAddBulkUploadModal = function() {
         selUploadType.value = 'projects';
       }
     } else if (pageNorm === 'site') {
-      siteTypeRow.style.display = 'block';
-      if (selUploadType) {
-        selUploadType.innerHTML = `
-          <option value="new_site" selected>New Site</option>
-          <option value="site_contact">Site Contact</option>
-        `;
-      }
+      siteTypeRow.style.display = 'none';
+      if (selUploadType) selUploadType.innerHTML = '';
+    } else if (pageNorm.includes('customer contact')) {
+      siteTypeRow.style.display = 'none';
+      if (selUploadType) selUploadType.innerHTML = '';
     } else {
       siteTypeRow.style.display = 'none';
       if (selUploadType) selUploadType.innerHTML = '';
@@ -68892,12 +69342,9 @@ window.downloadBulkCsvTemplate = function() {
   } else if (pageLower === 'expense') {
     templateFileName = 'Company_Expenses-Template.xlsx';
   } else if (pageLower === 'site') {
-    const siteVal = (selSiteType ? selSiteType.value : 'new_site').toLowerCase();
-    if (siteVal === 'site_contact' || siteVal.includes('contact')) {
-      templateFileName = 'Site_contacts-Template.xlsx';
-    } else {
-      templateFileName = 'Site_details-Template.xlsx';
-    }
+    templateFileName = 'Site_details-Template.xlsx';
+  } else if (pageLower.includes('customer contact') || pageLower.includes('site contact')) {
+    templateFileName = 'Site_contacts-Template.xlsx';
   } else if (pageLower === 'gbpa') {
     templateFileName = 'Customer_GBPA-Template.xlsx';
   } else if (pageLower === 'infra') {
@@ -69146,6 +69593,13 @@ window.handleBulkCsvFileSelected = async function(input) {
 
       showToast(`Uploading "${file.name}" for ${currentBulkUploadPageName}...`);
 
+      const activeCustIdForBulk = (typeof window.getActiveCustomerId === 'function')
+        ? window.getActiveCustomerId()
+        : (function() {
+            const raw = window.currentCustomerId || (function() { try { return sessionStorage.getItem('nexus_active_customer_id'); } catch (e) { return null; } })();
+            const n = Number(raw);
+            return (Number.isInteger(n) && n > 0) ? n : null;
+          })();
       const activeCustForBulk = (typeof window.getActiveGbpaCustomerName === 'function')
         ? window.getActiveGbpaCustomerName()
         : (window.currentCustomerName || (function() {
@@ -69168,7 +69622,8 @@ window.handleBulkCsvFileSelected = async function(input) {
         }
         ensurePageVisibleRefresh();
       } else if (isIndusProductMaterials && typeof NexusApi !== 'undefined' && NexusApi.indusGbpaMaterials) {
-        result = await NexusApi.indusGbpaMaterials.bulkUpload(file, activeCustForBulk);
+        if (!activeCustIdForBulk) throw new Error('Please select a customer before bulk uploading GBPA materials.');
+        result = await NexusApi.indusGbpaMaterials.bulkUpload(file, activeCustForBulk, activeCustIdForBulk);
         clearApiCache();
         const loader = window.fetchGbpaMaterials || (typeof fetchGbpaMaterials === 'function' ? fetchGbpaMaterials : null);
         if (loader) {
@@ -69176,7 +69631,8 @@ window.handleBulkCsvFileSelected = async function(input) {
         }
         ensurePageVisibleRefresh();
       } else if (isIndusProductExpenses && typeof NexusApi !== 'undefined' && NexusApi.indusGbpaExpenses) {
-        result = await NexusApi.indusGbpaExpenses.bulkUpload(file, activeCustForBulk);
+        if (!activeCustIdForBulk) throw new Error('Please select a customer before bulk uploading GBPA expenses.');
+        result = await NexusApi.indusGbpaExpenses.bulkUpload(file, activeCustForBulk, activeCustIdForBulk);
         clearApiCache();
         const loader = window.fetchGbpaExpenses || (typeof fetchGbpaExpenses === 'function' ? fetchGbpaExpenses : null);
         if (loader) {
@@ -69195,16 +69651,47 @@ window.handleBulkCsvFileSelected = async function(input) {
           currentDataset = [...masterExpensesData];
         }
         ensurePageVisibleRefresh();
-      } else if (pageKey.includes('site') && typeof NexusApi !== 'undefined' && NexusApi.indusSites) {
-        result = await NexusApi.indusSites.bulkUpload(file, activeCustForBulk);
+      } else if (pageKey.includes('customer contact') && typeof NexusApi !== 'undefined' && NexusApi.customers) {
+        const custIdForContacts = window.currentViewedCustomerId || activeCustIdForBulk;
+        if (!custIdForContacts) throw new Error('Please select a customer before bulk uploading contact details.');
+        result = await NexusApi.customers.bulkUploadContacts(file, custIdForContacts, activeCustForBulk);
         clearApiCache();
+        if (window.NexusCache && typeof window.NexusCache.invalidateByPrefix === 'function') {
+          window.NexusCache.invalidateByPrefix('/customers');
+          window.NexusCache.invalidateByPrefix('/customer-contacts');
+        }
+        try {
+          const freshContacts = await NexusApi.customers.getContacts({ customerId: custIdForContacts, bypassCache: true });
+          const cItems = (freshContacts && Array.isArray(freshContacts.items)) ? freshContacts.items : (Array.isArray(freshContacts) ? freshContacts : []);
+          customerContactData = cItems.map(c => ({
+            ...c,
+            id: c.id || c.contact_id,
+            contact: c.contact_number || c.contact || ''
+          }));
+          window.customerContactData = customerContactData;
+          window._siteContactCustomerPool = customerContactData;
+          if (typeof renderCustomerContactTable === 'function') renderCustomerContactTable();
+        } catch (e) {
+          console.warn('Could not refresh customer contacts after bulk upload:', e);
+        }
+      } else if (pageKey.includes('site') && typeof NexusApi !== 'undefined' && NexusApi.indusSites) {
+        if (!activeCustIdForBulk) throw new Error('Please select a customer before bulk uploading sites.');
+        result = await NexusApi.indusSites.bulkUpload(file, activeCustForBulk, activeCustIdForBulk);
+        clearApiCache();
+        if (window.NexusCache && typeof window.NexusCache.invalidateByPrefix === 'function') {
+          window.NexusCache.invalidateByPrefix('/customer/indus/sites');
+        }
         const loader = window.fetchIndusSites || (typeof fetchIndusSites === 'function' ? fetchIndusSites : null);
         if (loader) {
-          await loader(true);
+          await loader(true, true);
+        }
+        if (typeof currentModule !== 'undefined' && currentModule === 'indus_towers' && typeof currentIndusSubpage !== 'undefined' && currentIndusSubpage === 'site') {
+          currentDataset = [...(window.indusSiteData || indusSiteData || [])];
         }
         ensurePageVisibleRefresh();
       } else if (pageKey.includes('gbpa') && typeof NexusApi !== 'undefined' && NexusApi.indusGbpa) {
-        result = await NexusApi.indusGbpa.bulkUpload(file, activeCustForBulk);
+        if (!activeCustIdForBulk) throw new Error('Please select a customer before bulk uploading GBPA records.');
+        result = await NexusApi.indusGbpa.bulkUpload(file, activeCustForBulk, activeCustIdForBulk);
         clearApiCache();
         const loader = window.fetchIndusGbpa || (typeof fetchIndusGbpa === 'function' ? fetchIndusGbpa : null);
         if (loader) {
@@ -69212,7 +69699,8 @@ window.handleBulkCsvFileSelected = async function(input) {
         }
         ensurePageVisibleRefresh();
       } else if (pageKey.includes('infra') && typeof NexusApi !== 'undefined' && NexusApi.indusInfra) {
-        result = await NexusApi.indusInfra.bulkUpload(file, activeCustForBulk);
+        if (!activeCustIdForBulk) throw new Error('Please select a customer before bulk uploading infrastructure records.');
+        result = await NexusApi.indusInfra.bulkUpload(file, activeCustForBulk, activeCustIdForBulk);
         clearApiCache();
         const loader = window.fetchIndusInfra || (typeof fetchIndusInfra === 'function' ? fetchIndusInfra : null);
         if (loader) {

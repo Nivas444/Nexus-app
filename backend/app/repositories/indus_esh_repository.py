@@ -5,6 +5,7 @@ import re
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, desc, asc, func
 
+from app.core.customer_scope import apply_customer_filter, resolve_customer_scope
 from app.models.indus_esh import IndusEshDetails
 from app.models.customer import Customer
 from app.schemas.indus_esh import IndusEshCreate, IndusEshUpdate
@@ -70,6 +71,7 @@ class IndusEshRepository:
         page: int = 1,
         page_size: int = 100,
         search: Optional[str] = None,
+        customer_id: Optional[int] = None,
         company_name: Optional[str] = None,
         employee_type: Optional[str] = None,
         training_type: Optional[str] = None,
@@ -79,18 +81,14 @@ class IndusEshRepository:
     ) -> Tuple[List[IndusEshDetails], int, int]:
         query = self.db.query(IndusEshDetails)
 
-        if company_name:
-            resolved_comp = resolve_company_name(self.db, company_name)
-            query = query.filter(
-                func.lower(func.trim(IndusEshDetails.company_name)) == resolved_comp.strip().lower()
-            )
-        else:
-            query = query.filter(
-                or_(
-                    func.lower(func.trim(IndusEshDetails.company_name)) == "indus tower ltd",
-                    IndusEshDetails.company_name.is_(None)
-                )
-            )
+        query = apply_customer_filter(
+            query,
+            IndusEshDetails,
+            self.db,
+            customer_id=customer_id,
+            customer_name=company_name,
+            name_attr="company_name",
+        )
 
         if search:
             search_pattern = f"%{search.strip()}%"
@@ -136,8 +134,12 @@ class IndusEshRepository:
 
     def create(self, obj_in: IndusEshCreate) -> IndusEshDetails:
         try:
-            raw_comp = obj_in.company_name or obj_in.companyName or "Indus Tower Ltd"
-            comp_name = resolve_company_name(self.db, raw_comp)
+            resolved_cid, resolved_name = resolve_customer_scope(
+                self.db,
+                customer_id=getattr(obj_in, "customer_id", None),
+                customer_name=obj_in.company_name or obj_in.companyName,
+            )
+            comp_name = resolved_name or (obj_in.company_name or obj_in.companyName or "").strip()
             name = (obj_in.name or "").strip()
             if not name and obj_in.serviceVendorName:
                 name = obj_in.serviceVendorName.strip()
@@ -151,6 +153,7 @@ class IndusEshRepository:
             stat = obj_in.status or "Active"
 
             db_obj = IndusEshDetails(
+                customer_id=resolved_cid,
                 company_name=comp_name,
                 name=name,
                 employee_type=emp_type,

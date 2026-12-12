@@ -16175,11 +16175,11 @@
                 style="background: none; border: none; cursor: pointer; padding: 2px;">
                 <img src="icons/Add.svg" alt="Add" width="24" height="24">
               </button>
-              <button type="button" class="side-top-icon-btn" id="btnCustomerContactCsvUpload" onclick="triggerCustomerContactCsvUpload()" title="CSV / Excel Upload"
+              <button type="button" class="side-top-icon-btn" id="btnCustomerContactCsvUpload" onclick="triggerCustomerContactCsvUpload()" title="CSV Download"
                 style="background: none; border: none; cursor: pointer; padding: 2px;">
-                <img src="icons/CSV download.svg" alt="CSV Upload" width="24" height="24">
+                <img src="icons/CSV download.svg" alt="CSV Download" width="24" height="24">
               </button>
-              <button type="button" class="side-top-icon-btn" id="btnCustomerContactBulkUpload" onclick="triggerCustomerContactBulkUpload()" title="Bulk Upload Folder"
+              <button type="button" class="side-top-icon-btn" id="btnCustomerContactBulkUpload" onclick="triggerCustomerContactBulkUpload()" title="Bulk Upload"
                 style="background: none; border: none; cursor: pointer; padding: 2px;">
                 <img src="icons/Bulk Upload.svg" alt="Bulk Upload" width="24" height="24">
               </button>
@@ -16314,21 +16314,21 @@
 
         <!-- Site -> Site Contact Details Table Popup (Triggered from Add Site / Site Details) -->
         <div class="side-form-card side-contact-popup" id="siteContactSidePanel"
-          style="display: none; width: 920px !important; max-width: 96vw; background: #ffffff; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.25); overflow: hidden; border: 1px solid #e2e8f0;">
+          style="display: none; width: 1050px !important; max-width: 96vw; background: #ffffff; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.25); overflow: hidden; border: 1px solid #e2e8f0;">
           <div class="side-form-header"
-            style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 9px;">
+            style="position: relative; padding: 0 18px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 9px; gap: 12px;">
             <div class="side-form-title-badge" id="lblSiteContactCardTitle"
-              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.15rem; padding: 0 54px 0 24px; clip-path: polygon(0 0, 100% 0, calc(100% - 36px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0;">
+              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.15rem; padding: 0 54px 0 24px; clip-path: polygon(0 0, 100% 0, calc(100% - 36px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: calc(100% - 120px);">
               Site Contact Details
             </div>
-            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 14px;">
+            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 14px; flex-shrink: 0;">
               <button type="button" class="side-top-icon-btn" id="btnSiteContactAddRow" onclick="openSiteContactAddForm()" title="Add Contact"
-                style="background: none; border: none; cursor: pointer; padding: 2px;">
+                style="background: none; border: none; cursor: pointer; padding: 2px; display: inline-flex; align-items: center; justify-content: center;">
                 <img src="icons/Add.svg" alt="Add" width="24" height="24">
               </button>
               <button type="button" class="side-form-close-btn" id="btnCloseSiteContactPanel"
                 onclick="closeSiteContactModal()" aria-label="Close"
-                style="color: #ef4444; font-size: 28px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0 4px;">&times;</button>
+                style="color: #ef4444; font-size: 28px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0 4px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;">&times;</button>
             </div>
           </div>
           <div class="contact-table-wrap" style="padding: 0 16px 20px 16px; overflow-x: auto;">
@@ -17917,13 +17917,13 @@
   <script src="assets/js/core/cacheManager.js?v=20261205_01"></script>
   <script src="assets/js/core/cacheInvalidation.js?v=20261205_01"></script>
   <script src="assets/js/core/requestManager.js?v=20261205_01"></script>
-  <script src="assets/js/api.js?v=20261205_07"></script>
+  <script src="assets/js/api.js?v=20261212_01"></script>
   <script src="assets/js/core/realtimeManager.js?v=20261205_01"></script>
-  <script src="assets/js/module-loader.js?v=20261130_01"></script>
+  <script src="assets/js/module-loader.js?v=20261212_01"></script>
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
   <script src="assets/js/components/excel-filters.js?v=20261205_03"></script>
-  <script src="assets/js/home.js?v=20261211_14"></script>
+  <script src="assets/js/home.js?v=20261212_03"></script>
 </body>
 
 </html>

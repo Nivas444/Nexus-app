@@ -117,6 +117,7 @@ class IndusSiteRepository:
 
     def bulk_create(self, items: List[IndusSiteDetails]) -> List[IndusSiteDetails]:
         self.db.add_all(items)
+        self.db.flush()
         self.db.commit()
         return items
 

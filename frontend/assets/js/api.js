@@ -2199,9 +2199,13 @@
         if (params.status) query.set('status', params.status);
         if (params.sort_by) query.set('sort_by', params.sort_by);
         if (params.sort_desc !== undefined) query.set('sort_desc', params.sort_desc);
+        if (params.bypassCache) query.set('_ts', String(Date.now()));
         const qs = query.toString();
         const reqOpts = { method: 'GET' };
-        if (params.bypassCache) reqOpts.bypassCache = true;
+        if (params.bypassCache) {
+          reqOpts.bypassCache = true;
+          reqOpts.cache = 'no-store';
+        }
         return await request(`/customer/indus/sites${qs ? '?' + qs : ''}`, reqOpts);
       },
       async getById(siteId) {

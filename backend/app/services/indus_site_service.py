@@ -523,32 +523,41 @@ class IndusSiteService:
                 detail=f"Duplicate site rows detected. Upload rejected to prevent duplicates: {preview}{more}"
             )
 
-        if not new_records and row_errors:
+        if row_errors:
+            preview = "; ".join(row_errors[:5])
+            more = f" (+{len(row_errors) - 5} more)" if len(row_errors) > 5 else ""
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Failed to parse records: {'; '.join(row_errors[:5])}"
+                detail=f"Upload rejected because {len(row_errors)} row(s) have errors (all rows must be valid): {preview}{more}"
             )
 
-        if new_records:
-            try:
-                self.repo.bulk_create(new_records)
-            except IntegrityError as e:
-                self.db.rollback()
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=f"Duplicate site detected during bulk upload: {str(e.orig)}"
-                )
-            except Exception as e:
-                self.db.rollback()
-                raise HTTPException(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail=f"Database error during bulk insert: {str(e)}"
-                )
+        if not new_records:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No valid site rows found in uploaded file."
+            )
+
+        try:
+            self.repo.bulk_create(new_records)
+        except IntegrityError as e:
+            self.db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Duplicate site detected during bulk upload: {str(e.orig)}"
+            )
+        except Exception as e:
+            self.db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Database error during bulk insert: {str(e)}"
+            )
 
         return {
             "success": True,
             "imported_count": len(new_records),
-            "total_rows": len(rows_dict_list),
-            "errors": row_errors
+            "total_rows": len(new_records),
+            "total_count": len(new_records),
+            "errors": [],
+            "items": [self._to_response(rec).model_dump() for rec in new_records]
         }
 

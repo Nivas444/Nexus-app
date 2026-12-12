@@ -69697,9 +69697,28 @@ window.handleBulkCsvFileSelected = async function(input) {
         if (window.NexusCache && typeof window.NexusCache.invalidateByPrefix === 'function') {
           window.NexusCache.invalidateByPrefix('/customer/indus/sites');
         }
+        if (typeof activeColumnFilters !== 'undefined' && activeColumnFilters) {
+          activeColumnFilters = {};
+        }
+        // Immediately merge returned rows so all uploaded rows render right away
+        if (result && Array.isArray(result.items) && result.items.length > 0) {
+          const existing = Array.isArray(window.indusSiteData) ? window.indusSiteData : (Array.isArray(indusSiteData) ? indusSiteData : []);
+          const existingIds = new Set(existing.map(r => String(r.site_id || r.id || '')));
+          const merged = [...result.items.filter(r => !existingIds.has(String(r.site_id || r.id || ''))), ...existing];
+          indusSiteData = merged;
+          window.indusSiteData = merged;
+          if (typeof currentModule !== 'undefined' && currentModule === 'indus_towers' && typeof currentIndusSubpage !== 'undefined' && currentIndusSubpage === 'site') {
+            currentDataset = [...merged];
+          }
+          ensurePageVisibleRefresh();
+        }
         const loader = window.fetchIndusSites || (typeof fetchIndusSites === 'function' ? fetchIndusSites : null);
         if (loader) {
-          await loader(true, true);
+          const freshSites = await loader(true, true);
+          if (Array.isArray(freshSites) && freshSites.length > 0) {
+            indusSiteData = freshSites;
+            window.indusSiteData = freshSites;
+          }
         }
         if (typeof currentModule !== 'undefined' && currentModule === 'indus_towers' && typeof currentIndusSubpage !== 'undefined' && currentIndusSubpage === 'site') {
           currentDataset = [...(window.indusSiteData || indusSiteData || [])];

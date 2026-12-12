@@ -151,7 +151,11 @@ class IndusInfraService:
         if resolved_default_cname:
             default_customer_name = resolved_default_cname
 
-        INFRA_TEMPLATE_HEADERS = [
+        INFRA_TEMPLATE_HEADERS_CURRENT = [
+            "Item Code", "Item Categry", "Item Description",
+            "Make", "Uom", "Commissioning", "I - Map Entry",
+        ]
+        INFRA_TEMPLATE_HEADERS_LEGACY = [
             "Customer", "Item Code", "Item Categry", "Item Description",
             "Make", "Uom", "Commissioning", "I - Map Entry",
         ]
@@ -160,7 +164,7 @@ class IndusInfraService:
             file_content=file_content,
             filename=filename,
             template_label="Infra",
-            expected_header_sets=[INFRA_TEMPLATE_HEADERS],
+            expected_header_sets=[INFRA_TEMPLATE_HEADERS_CURRENT, INFRA_TEMPLATE_HEADERS_LEGACY],
         )
 
         def norm(h: str) -> str:

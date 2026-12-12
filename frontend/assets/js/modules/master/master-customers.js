@@ -1217,8 +1217,11 @@
   
 
 
+  let isSavingMasterCustomer = false;
+
   // Save Master Customer Record (for creation)
   window.saveMasterCustomerRecord = async function() {
+      if (isSavingMasterCustomer) return;
       const businessType = document.getElementById('inpBusinessType')?.value || "Projects";
       const legalName = document.getElementById('inpCustomerName')?.value?.trim();
       const customerProjectName = document.getElementById('inpCustomerProjectName')?.value?.trim();
@@ -1291,42 +1294,50 @@
       };
   
       if (typeof NexusApi !== 'undefined' && NexusApi.customers) {
-        NexusApi.customers.create(payload)
-          .then(newRecord => {
-            const mapped = {
-              ...newRecord,
-              id: newRecord.customer_id || newRecord.id || `cust-${Date.now()}`,
-              customerName: newRecord.customer_name || newRecord.customerName || customerName || legalName,
-              customerId: newRecord.customer_code || newRecord.customerId || '',
-              businessType: newRecord.business_type || newRecord.businessType || businessType,
-              gstNumber: newRecord.gst_number || newRecord.gstNumber || gstNumber,
-              gstType: newRecord.gst_type || newRecord.gstType || gstType,
-              invoiceType: newRecord.invoice_type || newRecord.invoiceType || invoiceType,
-              panNumber: newRecord.pan_number || newRecord.panNumber || panNumber,
-              address: newRecord.gst_address || newRecord.address || address,
-              poDigits: newRecord.po_stating_3_digits || newRecord.poDigits || poDigits,
-              status: newRecord.status || status
-            };
-            masterCustomerData.unshift(mapped);
-            currentDataset = [...masterCustomerData];
-            applyFiltersAndRender();
-            closeSideForm();
-            if (typeof showSvgSuccessPopup === 'function') {
-              showSvgSuccessPopup('Customer added successfully!', 'Task Completed');
-            } else {
-              showToast(`Customer ${customerName || legalName} successfully saved to database!`);
-            }
-          })
-          .catch(err => {
-            console.error('Failed to create customer in DB:', err);
-            const msg = err.detail || err.message || "Customer with this name or code already exists.";
-            if (typeof showSvgErrorPopup === 'function') {
-              showSvgErrorPopup(msg, "Error Message!");
-            } else {
-              showToast(`Error: ${msg}`);
-            }
-            // Form remains open and all field values are preserved for user correction!
-          });
+        isSavingMasterCustomer = true;
+        try {
+          const newRecord = await NexusApi.customers.create(payload);
+          const mapped = {
+            ...newRecord,
+            id: newRecord.customer_id || newRecord.id || `cust-${Date.now()}`,
+            customerName: newRecord.customer_name || newRecord.customerName || customerName || legalName,
+            customerId: newRecord.customer_code || newRecord.customerId || '',
+            businessType: newRecord.business_type || newRecord.businessType || businessType,
+            gstNumber: newRecord.gst_number || newRecord.gstNumber || gstNumber,
+            gstType: newRecord.gst_type || newRecord.gstType || gstType,
+            invoiceType: newRecord.invoice_type || newRecord.invoiceType || invoiceType,
+            panNumber: newRecord.pan_number || newRecord.panNumber || panNumber,
+            address: newRecord.gst_address || newRecord.address || address,
+            poDigits: newRecord.po_stating_3_digits || newRecord.poDigits || poDigits,
+            status: newRecord.status || status
+          };
+          if (window.NexusCache && typeof window.NexusCache.invalidateByPrefix === 'function') {
+            window.NexusCache.invalidateByPrefix('/master/customers');
+            window.NexusCache.invalidateByPrefix('/customers');
+          }
+          if (typeof NexusApi.clearCache === 'function') NexusApi.clearCache();
+          masterCustomerData.unshift(mapped);
+          window.masterCustomerData = masterCustomerData;
+          currentDataset = [...masterCustomerData];
+          applyFiltersAndRender();
+          closeSideForm();
+          if (typeof showSvgSuccessPopup === 'function') {
+            showSvgSuccessPopup('Customer added successfully!', 'Task Completed');
+          } else {
+            showToast(`Customer ${customerName || legalName} successfully saved to database!`);
+          }
+        } catch (err) {
+          console.error('Failed to create customer in DB:', err);
+          const msg = err.detail || err.message || "Customer with this name or code already exists.";
+          if (typeof showSvgErrorPopup === 'function') {
+            showSvgErrorPopup(msg, "Error Message!");
+          } else {
+            showToast(`Error: ${msg}`);
+          }
+          // Form remains open and all field values are preserved for user correction!
+        } finally {
+          isSavingMasterCustomer = false;
+        }
       } else {
         const newRecord = {
           id: `cust-${Date.now()}`,

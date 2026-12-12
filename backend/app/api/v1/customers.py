@@ -76,7 +76,9 @@ def create_customer(
     Create a new customer in the `customer` table. Enforces uniqueness on customer_name, customer_code, and legal_name.
     """
     service = CustomerService(db)
-    return service.create_customer(payload)
+    result = service.create_customer(payload)
+    reference_data_cache.invalidate_prefix("master:customers:")
+    return result
 
 @router.put("/master/customers/{customer_id}", response_model=CustomerResponse, summary="Update Customer")
 @router.put("/customers/{customer_id}", response_model=CustomerResponse, summary="Update Customer (Alias)", include_in_schema=False)
@@ -89,7 +91,9 @@ def update_customer(
     Update an existing customer record in the `customer` table.
     """
     service = CustomerService(db)
-    return service.update_customer(customer_id, payload)
+    result = service.update_customer(customer_id, payload)
+    reference_data_cache.invalidate_prefix("master:customers:")
+    return result
 
 @router.put("/master/customers/{customer_id}/restricted", response_model=CustomerResponse, summary="Indus Banner Restricted Edit")
 @router.put("/customers/{customer_id}/restricted", response_model=CustomerResponse, summary="Indus Banner Restricted Edit (Alias)", include_in_schema=False)
@@ -104,7 +108,9 @@ def update_restricted_customer(
     Modifications to customer name, legal name, code, or business type are rejected with 422.
     """
     service = CustomerService(db)
-    return service.update_restricted_customer(customer_id, payload)
+    result = service.update_restricted_customer(customer_id, payload)
+    reference_data_cache.invalidate_prefix("master:customers:")
+    return result
 
 @router.patch("/master/customers/{customer_id}/status", response_model=CustomerResponse, summary="Toggle Customer Status")
 @router.patch("/customers/{customer_id}/status", response_model=CustomerResponse, summary="Toggle Customer Status (Alias)", include_in_schema=False)
@@ -117,7 +123,9 @@ def update_customer_status(
     Update customer status (Active / In - Active).
     """
     service = CustomerService(db)
-    return service.update_status(customer_id, payload)
+    result = service.update_status(customer_id, payload)
+    reference_data_cache.invalidate_prefix("master:customers:")
+    return result
 
 @router.delete("/master/customers/{customer_id}", summary="Delete Customer")
 @router.delete("/customers/{customer_id}", summary="Delete Customer (Alias)", include_in_schema=False)
@@ -129,7 +137,9 @@ def delete_customer(
     Delete a customer from `customer` table.
     """
     service = CustomerService(db)
-    return service.delete_customer(customer_id)
+    result = service.delete_customer(customer_id)
+    reference_data_cache.invalidate_prefix("master:customers:")
+    return result
 
 # ----------------- Contact Details Endpoints -----------------
 

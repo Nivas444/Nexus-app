@@ -150,12 +150,22 @@ class CustomerService:
                 detail="Customer name already exists. Please use a different customer name."
             )
 
-        c_code = (data.customer_code or data.customerId or f"23051068{abs(hash(c_name)) % 1000:03d}").strip()
-        if self.repository.get_by_code(c_code):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Customer code already exists. Please use a different code."
-            )
+        explicit_code = (data.customer_code or data.customerId or "").strip()
+        if explicit_code:
+            c_code = explicit_code
+            if self.repository.get_by_code(c_code):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Customer code already exists. Please use a different code."
+                )
+        else:
+            import random
+            base_num = abs(hash(c_name)) % 1000
+            c_code = f"23051068{base_num:03d}"
+            attempts = 0
+            while self.repository.get_by_code(c_code) and attempts < 20:
+                c_code = f"23051068{random.randint(100, 99999):05d}"
+                attempts += 1
 
         b_type = (data.business_type or data.businessType or "Projects").strip()
         status_val = parse_status_field(data.status)

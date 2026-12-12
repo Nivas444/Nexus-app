@@ -54384,6 +54384,14 @@ function initSideFormEvents() {
 
   // Submit / Save Actions
   async function handleFormSave() {
+    const isCustomerCardOpen = document.getElementById('addCustomerCard') && document.getElementById('addCustomerCard').style.display === 'block';
+    if (isCustomerCardOpen) {
+      if (typeof window.saveMasterCustomerRecord === 'function') {
+        await window.saveMasterCustomerRecord();
+      }
+      return;
+    }
+
     if (currentModule === 'indus_towers') {
       if (typeof window.saveIndusTowersRecord === 'function') {
         await window.saveIndusTowersRecord();
@@ -57590,7 +57598,15 @@ function openSideForm() {
       const lblTitle = document.getElementById('lblCustomerCardTitle');
       if (lblTitle) lblTitle.innerText = 'Add Customer';
       const frm = document.getElementById('frmAddCustomer');
-      if (frm) frm.reset();
+      if (frm) {
+        frm.reset();
+        frm.querySelectorAll('input, select, textarea').forEach(el => {
+          el.removeAttribute('readonly');
+          el.removeAttribute('disabled');
+        });
+      }
+      const btnSubmitCust = document.getElementById('btnSubmitCustomer');
+      if (btnSubmitCust) btnSubmitCust.style.display = '';
       window.currentCustomerContext = null;
       window.currentCustomerName = '';
       window.currentCustomerId = null;

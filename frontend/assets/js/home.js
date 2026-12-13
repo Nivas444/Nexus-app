@@ -68769,19 +68769,68 @@ currentBulkUploadPageName = 'Employee';
 activeBulkUploadFilters = {};
 currentBulkUploadFilterCol = null;
 
-function getCanonicalBulkUploadTabKey(pageName) {
+function getActiveBulkUploadCustomerScope() {
+  let cid = null;
+  let cname = '';
+  try {
+    if (typeof window.getActiveCustomerId === 'function') {
+      cid = window.getActiveCustomerId();
+    }
+    if (!cid && window.currentCustomerId) cid = window.currentCustomerId;
+    if (!cid && window.currentViewedCustomerId) cid = window.currentViewedCustomerId;
+    if (!cid && window.currentCustomerContext) {
+      cid = window.currentCustomerContext.customer_id || window.currentCustomerContext.id || null;
+    }
+    if (!cid) {
+      const sCid = sessionStorage.getItem('nexus_active_customer_id');
+      if (sCid && /^\d+$/.test(String(sCid).trim())) cid = Number(String(sCid).trim());
+    }
+    if (typeof window.getActiveGbpaCustomerName === 'function') {
+      cname = window.getActiveGbpaCustomerName() || '';
+    }
+    if (!cname && window.currentCustomerName) cname = String(window.currentCustomerName);
+    if (!cname && window.currentCustomerContext) {
+      cname = window.currentCustomerContext.customerName || window.currentCustomerContext.customer_name || window.currentCustomerContext.name || '';
+    }
+    if (!cname) {
+      cname = sessionStorage.getItem('nexus_active_customer_name') || '';
+    }
+  } catch (e) {}
+
+  const cleanCid = (cid !== null && cid !== undefined && String(cid).trim() !== '') ? String(cid).trim() : '';
+  const cleanName = String(cname || '').trim();
+  const normName = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  const scopeKey = cleanCid ? `cust_${cleanCid}` : (normName ? `custname_${normName}` : 'cust_unscoped');
+  return { customerId: cleanCid, customerName: cleanName, scopeKey };
+}
+
+function getCanonicalBulkUploadTabKey(pageName, options = {}) {
   const p = String(pageName || '').trim().toLowerCase();
-  const activeCustId = (typeof window !== 'undefined' && (window.activeCustomerId || window.currentViewedCustomerId)) || '';
-  const custSuffix = activeCustId ? `__cust_${activeCustId}` : '';
+  const useModule = options.moduleName !== undefined
+    ? String(options.moduleName || '').trim().toLowerCase()
+    : (typeof currentModule !== 'undefined' ? String(currentModule || '').trim().toLowerCase() : '');
+  const isMasterModule = (useModule === 'master');
+  const custScope = options.customerScope !== undefined
+    ? String(options.customerScope || '').trim()
+    : getActiveBulkUploadCustomerScope().scopeKey;
+  const withCust = (base) => (custScope ? `${base}__${custScope}` : `${base}__unscoped`);
+
   if (!p) return 'master_employee';
   if (p === 'employee' || p === 'master_employee' || p.includes('employee')) return 'master_employee';
+  if (p === 'customer contact' || p === 'customer contacts' || p === 'customer_contact') return withCust('customer_contact');
   if (p === 'products' || p === 'product' || p === 'master_products') return 'master_products';
-  if (p === 'expense' || p === 'master_expense' || p === 'master expense' || p === 'company expense' || p === 'company expenses') return 'master_expense';
-  if (p === 'materials' || p === 'gbpa materials' || p === 'indus_gbpa_materials' || (p.includes('gbpa') && p.includes('material')) || p.includes('material')) return `indus_gbpa_materials${custSuffix}`;
-  if (p === 'gbpa expenses' || p === 'expenses' || p === 'indus_gbpa_expenses' || (p.includes('gbpa') && p.includes('expense'))) return `indus_gbpa_expenses${custSuffix}`;
-  if (p === 'gbpa' || p === 'indus_gbpa' || p === 'customer products') return `indus_gbpa${custSuffix}`;
-  if (p === 'infra' || p === 'indus_infra' || p.includes('infra')) return `indus_infra${custSuffix}`;
-  if (p === 'site' || p === 'indus_site' || p === 'new site' || p === 'site contact' || p === 'site contacts' || p === 'site details') return `indus_site${custSuffix}`;
+  if (p === 'master_expense' || p === 'master expense' || p === 'company expense' || p === 'company expenses' || (isMasterModule && (p === 'expense' || p === 'expenses'))) return 'master_expense';
+  if (isMasterModule && (p === 'materials' || p === 'material')) return 'master_products';
+  if (isMasterModule && (p === 'infra' || p.includes('infra'))) return 'master_infra';
+
+  // Customer-scoped subpages (strictly isolated per customer)
+  if (p === 'gbpa materials' || p === 'indus_gbpa_materials' || (p.includes('gbpa') && p.includes('material')) || p === 'materials' || p === 'material') return withCust('indus_gbpa_materials');
+  if (p === 'gbpa expenses' || p === 'indus_gbpa_expenses' || (p.includes('gbpa') && p.includes('expense')) || p === 'expenses' || p === 'expense') return withCust('indus_gbpa_expenses');
+  if (p === 'gbpa' || p === 'indus_gbpa' || p === 'customer products') return withCust('indus_gbpa');
+  if (p === 'infra' || p === 'indus_infra' || p.includes('infra')) return withCust('indus_infra');
+  if (p === 'site' || p === 'indus_site' || p === 'new site' || p === 'site contact' || p === 'site contacts' || p === 'site details') return withCust('indus_site');
+
+  // Worklist / Commercial pages (never leak into customer or master tabs)
   if (p === 'po amend' || p === 'po amendment' || p === 'po_amend' || p === 'worklist_po_amend') return 'worklist_po_amend';
   if (p === 'new project' || p === 'new_project' || p === 'worklist_new_project') return 'worklist_new_project';
   if (p === 'wcc' || p === 'worklist_wcc') return 'worklist_wcc';
@@ -68811,6 +68860,20 @@ function clearIndusKlSiteHistoryOnce() {
   } catch (e) {}
 }
 
+function getStoredEntryTabKey(entry) {
+  if (!entry || typeof entry !== 'object') return '';
+  if (entry.tabKey && String(entry.tabKey).trim()) {
+    return String(entry.tabKey).trim();
+  }
+  // Legacy entries without tabKey: never attach the currently viewed customer!
+  const storedScope = entry.customerId
+    ? `cust_${String(entry.customerId).trim()}`
+    : (entry.customerName
+        ? `custname_${String(entry.customerName).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')}`
+        : '');
+  return getCanonicalBulkUploadTabKey(entry.page, { customerScope: storedScope, moduleName: entry.moduleName || '' });
+}
+
 function pruneBulkUploadHistory(maxPerTab = 10) {
   if (!Array.isArray(bulkUploadHistoryData)) {
     bulkUploadHistoryData = [];
@@ -68820,7 +68883,7 @@ function pruneBulkUploadHistory(maxPerTab = 10) {
   const pruned = [];
   for (const entry of bulkUploadHistoryData) {
     if (!entry || typeof entry !== 'object') continue;
-    const key = entry.tabKey || getCanonicalBulkUploadTabKey(entry.page);
+    const key = getStoredEntryTabKey(entry);
     countsByTab[key] = (countsByTab[key] || 0) + 1;
     if (countsByTab[key] <= maxPerTab) {
       pruned.push(entry);
@@ -68839,7 +68902,7 @@ function getBulkUploadHistoryForCurrentTab() {
   const targetKey = getCanonicalBulkUploadTabKey(currentBulkUploadPageName || getCurrentBulkPageLabel());
   if (!Array.isArray(bulkUploadHistoryData)) return [];
   return bulkUploadHistoryData.filter(r => {
-    const recKey = r.tabKey || getCanonicalBulkUploadTabKey(r.page);
+    const recKey = getStoredEntryTabKey(r);
     return recKey === targetKey;
   }).slice(0, 10);
 }
@@ -69973,10 +70036,14 @@ window.handleBulkCsvFileSelected = async function(input) {
       const completedDate = new Date();
       const completedStr = `${pad(completedDate.getDate())}/${pad(completedDate.getMonth() + 1)}/${completedDate.getFullYear()} ${pad(completedDate.getHours())}:${pad(completedDate.getMinutes())}:${pad(completedDate.getSeconds())}`;
 
+      const custMetaFailed = getActiveBulkUploadCustomerScope();
       const failedLog = {
         id: `blk-${Date.now()}`,
         page: currentBulkUploadPageName || getCurrentBulkPageLabel(),
         tabKey: getCanonicalBulkUploadTabKey(currentBulkUploadPageName || getCurrentBulkPageLabel()),
+        moduleName: typeof currentModule !== 'undefined' ? currentModule : '',
+        customerId: custMetaFailed.customerId,
+        customerName: custMetaFailed.customerName,
         fileName: file.name,
         started: startedStr,
         completed: completedStr,
@@ -70011,10 +70078,14 @@ window.handleBulkCsvFileSelected = async function(input) {
     const completedDate = new Date();
     const completedStr = `${pad(completedDate.getDate())}/${pad(completedDate.getMonth() + 1)}/${completedDate.getFullYear()} ${pad(completedDate.getHours())}:${pad(completedDate.getMinutes())}:${pad(completedDate.getSeconds())}`;
 
+    const custMetaSuccess = getActiveBulkUploadCustomerScope();
     const newLog = {
       id: `blk-${Date.now()}`,
       page: currentBulkUploadPageName,
       tabKey: getCanonicalBulkUploadTabKey(currentBulkUploadPageName),
+      moduleName: typeof currentModule !== 'undefined' ? currentModule : '',
+      customerId: custMetaSuccess.customerId,
+      customerName: custMetaSuccess.customerName,
       fileName: file.name,
       started: startedStr,
       completed: completedStr,
@@ -72428,6 +72499,7 @@ window.submitBulkUploadReceivable = async function() {
     const failLog = {
       id: `blk-${Date.now()}`,
       page: 'Receivable',
+      tabKey: 'worklist_receivable',
       started: timestampStr,
       completed: timestampStr,
       totalCount: '0',
@@ -72480,6 +72552,7 @@ window.submitBulkUploadReceivable = async function() {
           const failLog = {
             id: `blk-${Date.now()}`,
             page: 'Receivable',
+            tabKey: 'worklist_receivable',
             started: timestampStr,
             completed: timestampStr,
             totalCount: '0',
@@ -72533,6 +72606,7 @@ window.submitBulkUploadReceivable = async function() {
   const newLog = {
     id: `blk-${Date.now()}`,
     page: 'Receivable',
+    tabKey: 'worklist_receivable',
     started: timestampStr,
     completed: timestampStr,
     totalCount: String(totalCount),

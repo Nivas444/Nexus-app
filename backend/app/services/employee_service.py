@@ -539,12 +539,19 @@ class EmployeeService:
                 s = "previousexperience"
             return s
 
+        existing_emp_codes = {
+            str(r[0]).strip().lower()
+            for r in self.repository.db.query(CompanyEmployee.employee_code).all()
+            if r[0] and str(r[0]).strip()
+        }
         new_records: List[CompanyEmployee] = []
         row_errors: List[str] = []
         seen_codes: set = set()
         incoming_codes: List[str] = []
 
         for idx, row in enumerate(rows_dict_list, start=2):
+            if not any(v is not None and str(v).strip() != "" for v in row.values()):
+                continue
             try:
                 def get_val(*keys: str, default: Any = None) -> Any:
                     for k in keys:
@@ -568,10 +575,13 @@ class EmployeeService:
                 if not emp_code:
                     emp_code = f"EMP-{idx:04d}"
 
-                if emp_code in seen_codes:
+                if emp_code.lower() in existing_emp_codes:
+                    row_errors.append(f"Row {idx}: Employee ID '{emp_code}' already exists in database")
+                    continue
+                if emp_code.lower() in seen_codes:
                     row_errors.append(f"Row {idx}: Duplicate Employee ID '{emp_code}' within the uploaded file")
                     continue
-                seen_codes.add(emp_code)
+                seen_codes.add(emp_code.lower())
                 incoming_codes.append(emp_code)
 
                 # Dates

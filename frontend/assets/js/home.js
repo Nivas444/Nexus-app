@@ -652,9 +652,16 @@ function openIndusProjectTypeDetails(projectTypeName) {
 }
 
 function getActiveGbpaProductFlags() {
-  const prod = (typeof indusProductsData !== 'undefined' && Array.isArray(indusProductsData))
-    ? indusProductsData.find(p => (p.item_name || p.itemName || p.productName) === selectedProductName)
-    : null;
+  const list = (typeof indusProductsData !== 'undefined' && Array.isArray(indusProductsData) && indusProductsData.length > 0)
+    ? indusProductsData
+    : (Array.isArray(window.indusProductsData) ? window.indusProductsData : []);
+  let prod = null;
+  if (window.selectedGbpaItemId) {
+    prod = list.find(p => String(p.item_id || p.id || '') === String(window.selectedGbpaItemId)) || null;
+  }
+  if (!prod) {
+    prod = list.find(p => (p.item_name || p.itemName || p.productName) === selectedProductName) || null;
+  }
   if (!prod) return { materials: true, expenses: true, infra: true };
   return {
     materials: prod.materials_enabled === undefined || prod.materials_enabled === null ? true : Boolean(prod.materials_enabled),
@@ -665,17 +672,26 @@ function getActiveGbpaProductFlags() {
 window.getActiveGbpaProductFlags = getActiveGbpaProductFlags;
 
 function getActiveGbpaItemCode(itemNameOverride) {
+  const list = (typeof indusProductsData !== 'undefined' && Array.isArray(indusProductsData) && indusProductsData.length > 0)
+    ? indusProductsData
+    : (Array.isArray(window.indusProductsData) ? window.indusProductsData : []);
+  if (!itemNameOverride && window.selectedGbpaItemId) {
+    const byId = list.find(p => String(p.item_id || p.id || '') === String(window.selectedGbpaItemId));
+    if (byId) return String(byId.item_code || byId.itemCode || '').trim();
+  }
   const targetName = (itemNameOverride || (typeof selectedProductName !== 'undefined' ? selectedProductName : '') || '').trim().toLowerCase();
   if (!targetName || targetName === 'product name') return '';
-  const list = (typeof indusProductsData !== 'undefined' && Array.isArray(indusProductsData)) ? indusProductsData : [];
   const prod = list.find(p => String(p.item_name || p.itemName || p.productName || '').trim().toLowerCase() === targetName);
   return prod ? String(prod.item_code || prod.itemCode || '').trim() : '';
 }
 window.getActiveGbpaItemCode = getActiveGbpaItemCode;
 
-function openIndusProductDetails(productName, custName) {
+function openIndusProductDetails(productName, custName, itemId) {
   if (custName && String(custName).trim()) {
     window.currentCustomerName = String(custName).trim();
+  }
+  if (itemId !== undefined && itemId !== null && String(itemId).trim() !== '') {
+    window.selectedGbpaItemId = String(itemId).trim();
   }
   currentModule = 'indus_towers';
   currentIndusSubpage = 'product_details';
@@ -701,7 +717,11 @@ function openIndusProductDetails(productName, custName) {
 window.openIndusProductDetails = openIndusProductDetails;
 
 function openIndusProductDetailsById(itemId) {
-  const list = (typeof indusProductsData !== 'undefined' && Array.isArray(indusProductsData)) ? indusProductsData : [];
+  const list = (typeof indusProductsData !== 'undefined' && Array.isArray(indusProductsData) && indusProductsData.length > 0)
+    ? indusProductsData
+    : (Array.isArray(window.indusProductsData) && window.indusProductsData.length > 0
+        ? window.indusProductsData
+        : (typeof currentDataset !== 'undefined' && Array.isArray(currentDataset) ? currentDataset : []));
   const row = list.find(p => String(p.item_id || p.id || '') === String(itemId));
   if (!row) {
     showToast('GBPA item not found.');
@@ -709,7 +729,7 @@ function openIndusProductDetailsById(itemId) {
   }
   const prodName = row.item_name || row.itemName || row.productName || 'Product Name';
   const custName = row.customer_name || row.customerName || window.currentCustomerName || 'Indus Tower Ltd';
-  openIndusProductDetails(prodName, custName);
+  openIndusProductDetails(prodName, custName, row.item_id || row.id || itemId);
 }
 window.openIndusProductDetailsById = openIndusProductDetailsById;
 
@@ -1087,13 +1107,12 @@ window.loadProjectInfraFromApi = async function() {
 let projectDprData = [];
 
 window.getActiveDprProjectIdentifiers = function() {
-  const selectedRow = (typeof currentDataset !== 'undefined' && Array.isArray(currentDataset))
+  const isInProjectsModule = (typeof currentModule !== 'undefined' && currentModule === 'projects');
+  const activeProjRow = (typeof getActivePmProject === 'function' ? getActivePmProject() : null) || window.activePmProjectRow || null;
+  const selectedRow = (!isInProjectsModule && typeof currentDataset !== 'undefined' && Array.isArray(currentDataset))
     ? currentDataset.find(r => r && r.selected && (r.poNo || r.po_no || r.siteId || r.site_id))
     : null;
-  const row = selectedRow ||
-              activePmModalRow ||
-              (typeof getActivePmProject === 'function' ? getActivePmProject() : null) ||
-              window.activePmProjectRow ||
+  const row = (isInProjectsModule ? (activeProjRow || activePmModalRow) : (selectedRow || activePmModalRow || activeProjRow)) ||
               (selectedProjectId && typeof pmStatusDataStore !== 'undefined' ? pmStatusDataStore.find(r => String(r.id) === String(selectedProjectId) || r.siteName === selectedProjectId || r.siteId === selectedProjectId) : null) ||
               (selectedProjectId && typeof commercialWorklistData !== 'undefined' ? commercialWorklistData.find(r => String(r.id) === String(selectedProjectId) || r.siteName === selectedProjectId || r.siteId === selectedProjectId) : null) ||
               null;
@@ -16453,6 +16472,8 @@ window.openPmPoleMountDetailsModal = async function() {
     overlay.style.display = 'flex';
   }
 
+  pmPoleMountDetailsData = [];
+  renderPmPoleMountDetailsTable();
   await window.loadPmPoleMountsFromApi();
 };
 
@@ -16564,6 +16585,8 @@ window.deletePmPoleMountDetail = async function() {
   try {
     await fetch(`/api/v1/commercial/dpr/pole-mounts?${params.toString()}`, { method: 'DELETE' });
   } catch (err) {}
+  pmPoleMountDetailsData = [];
+  renderPmPoleMountDetailsTable();
   await window.loadPmPoleMountsFromApi();
 };
 
@@ -16576,6 +16599,9 @@ window.loadPmSurveyFromApi = async function() {
   try {
     const ids = window.getActiveDprProjectIdentifiers();
     const params = new URLSearchParams();
+    if (ids.projectId) params.set('project_id', ids.projectId);
+    if (ids.poNo) params.set('po_no', ids.poNo);
+    if (ids.siteId) params.set('site_id', ids.siteId);
     if (ids.subProjectType) params.set('sub_project_type', ids.subProjectType);
     const res = await fetch(`/api/v1/commercial/dpr/survey?${params.toString()}`);
     if (res.ok) {
@@ -16650,6 +16676,8 @@ window.openPmSurveyReportModal = async function() {
     overlay.style.display = 'flex';
   }
 
+  pmSurveyReportData = [];
+  renderPmSurveyReportTable();
   await window.loadPmSurveyFromApi();
 };
 
@@ -16711,6 +16739,9 @@ window.savePmNewSurveyItem = async function() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        projectId: ids.projectId,
+        poNo: ids.poNo,
+        siteId: ids.siteId,
         subProjectType: ids.subProjectType || 'Civil',
         description: desc,
         observation: '',
@@ -16892,6 +16923,8 @@ window.openPmCivilWorksModal = async function() {
     overlay.style.display = 'flex';
   }
 
+  pmCivilWorksData = [];
+  renderPmCivilWorksTable();
   await window.loadPmCivilWorksFromApi();
 };
 
@@ -65976,6 +66009,8 @@ window.openDprSurveyReportModal = async function() {
     overlay.style.display = 'flex';
   }
 
+  pmSurveyReportData = [];
+  renderPmSurveyReportTable();
   await window.loadPmSurveyFromApi();
 };
 
@@ -66087,8 +66122,9 @@ window.saveDprSurveyItem = async function() {
       });
     } else {
       const createPayload = {
-        companyName: 'Indus Tower Ltd',
-        customerName: 'Indus Tower Ltd',
+        projectId: ids.projectId,
+        poNo: ids.poNo,
+        siteId: ids.siteId,
         subProjectType: ids.subProjectType || 'Civil',
         description: desc,
         observation: obsVal,

@@ -185,10 +185,25 @@ class IndusInfraService:
                 return str(int(val))
             return str(val).strip()
 
+        from app.core.customer_scope import apply_customer_filter
+        existing_infra_q = self.db.query(IndusCustomerInfra.item_code, IndusCustomerInfra.infra_description)
+        if resolved_default_cid is not None or (resolved_default_cname or default_customer_name):
+            existing_infra_q = apply_customer_filter(
+                existing_infra_q,
+                IndusCustomerInfra,
+                self.db,
+                customer_id=resolved_default_cid,
+                customer_name=resolved_default_cname or default_customer_name,
+            )
+        existing_infra_rows = existing_infra_q.all()
+        existing_infra_codes = {str(r[0]).strip().lower() for r in existing_infra_rows if r[0] and str(r[0]).strip()}
+        existing_infra_descs = {str(r[1]).strip().lower() for r in existing_infra_rows if r[1] and str(r[1]).strip()}
+
         new_records = []
         row_errors = []
         error_rows: List[Dict[str, Any]] = []
         incoming_codes = []
+        seen_codes = set()
         seen_descriptions = set()
         auto_code_offset = 0
         total_data_rows = 0
@@ -225,6 +240,17 @@ class IndusInfraService:
                 if not item_code:
                     item_code = generate_next_infra_item_code(self.db, offset=auto_code_offset)
                     auto_code_offset += 1
+                code_key = item_code.strip().lower()
+                if code_key in seen_codes:
+                    msg = f"Duplicate Item Code '{item_code}' within uploaded file."
+                    row_errors.append(f"Row {idx}: {msg}")
+                    error_rows.append({**raw_row_map, "Error Remarks": msg})
+                    continue
+                if code_key in existing_infra_codes:
+                    msg = f"Item Code '{item_code}' already exists for this customer."
+                    row_errors.append(f"Row {idx}: {msg}")
+                    error_rows.append({**raw_row_map, "Error Remarks": msg})
+                    continue
                 cat = raw_row_map["Item Categry"] or "Infra Item"
                 desc = raw_row_map["Item Description"] or cat
                 desc_key = desc.strip().lower()
@@ -233,11 +259,12 @@ class IndusInfraService:
                     row_errors.append(f"Row {idx}: {msg}")
                     error_rows.append({**raw_row_map, "Error Remarks": msg})
                     continue
-                if self.repo.get_by_description(desc, customer_id=resolved_default_cid):
+                if desc_key in existing_infra_descs:
                     msg = f"Infra Description '{desc}' already exists for this customer."
                     row_errors.append(f"Row {idx}: {msg}")
                     error_rows.append({**raw_row_map, "Error Remarks": msg})
                     continue
+                seen_codes.add(code_key)
                 seen_descriptions.add(desc_key)
                 make = clean_cell(get_val("Make", default=""))
                 uom = raw_row_map["Uom"] or "Nos"

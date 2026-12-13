@@ -1662,8 +1662,11 @@ def _find_telecom_project(db: Session, project_id: Optional[str] = None, po_no: 
     proj = None
     if project_id:
         pid_str = str(project_id).strip()
-        if pid_str.isdigit():
-            proj = q.filter(TelecomProject.project_id == int(pid_str)).first()
+        pid_clean = pid_str
+        if pid_clean.lower().startswith("prj-"):
+            pid_clean = pid_clean[4:].strip()
+        if pid_clean.isdigit():
+            proj = q.filter(TelecomProject.project_id == int(pid_clean)).first()
         if not proj:
             proj = q.filter(TelecomProject.project_code == pid_str).first()
     if not proj and po_no and site_id:
@@ -2522,30 +2525,88 @@ def create_dpr_tasks(
 # SURVEY DETAILS ENDPOINTS (indus_customer_project_type_supply / indus_customer_survey in Master DB)
 # --------------------------------------------------------------------------
 
-@router.get("/dpr/survey", summary="List Survey Details from indus_customer_project_type_supply / indus_customer_survey in Master DB")
+def _ensure_project_survey_reports_table(db: Session):
+    from sqlalchemy import text
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS project_survey_reports (
+            id SERIAL PRIMARY KEY,
+            project_id BIGINT,
+            po_no VARCHAR(100),
+            site_id VARCHAR(100),
+            sub_project_type VARCHAR(150),
+            description TEXT,
+            observation TEXT,
+            remarks TEXT,
+            photo_data TEXT,
+            photo_name VARCHAR(255),
+            created_at TIMESTAMPTZ DEFAULT NOW()
+        )
+    """))
+    db.commit()
+
+
+@router.get("/dpr/survey", summary="List Survey Details strictly isolated per project")
 def list_dpr_survey(
+    project_id: Optional[str] = Query(None),
+    po_no: Optional[str] = Query(None),
+    site_id: Optional[str] = Query(None),
     sub_project_type: Optional[str] = Query(None),
-    master_db: Session = Depends(get_db)
+    db: Session = Depends(get_project_db),
 ):
-    from app.models.indus_project import IndusCustomerProjectTypeSupply
-    q = master_db.query(IndusCustomerProjectTypeSupply)
-    if sub_project_type and sub_project_type.strip():
-        scoped = q.filter(IndusCustomerProjectTypeSupply.sub_project_type.ilike(sub_project_type.strip())).order_by(
-            IndusCustomerProjectTypeSupply.sub_project_type_detail_id.asc()
-        ).all()
-        rows = scoped if scoped else q.order_by(IndusCustomerProjectTypeSupply.sub_project_type_detail_id.asc()).all()
+    from sqlalchemy import text
+    _ensure_project_survey_reports_table(db)
+    proj = _find_telecom_project(db, project_id=project_id, po_no=po_no, site_id=site_id)
+
+    pid = proj.project_id if proj else None
+    pno = (proj.po_no if proj else (po_no or "")).strip()
+    sid = (proj.site_id if proj else (site_id or "")).strip()
+
+    if pid is None and not (pno and sid):
+        return {"success": True, "count": 0, "data": []}
+
+    if pid is not None and pno and sid:
+        rows = db.execute(
+            text("""
+                SELECT id, sub_project_type, description, observation, remarks,
+                       (photo_data IS NOT NULL AND photo_data <> '') AS has_photo, photo_name
+                FROM project_survey_reports
+                WHERE project_id = :pid OR (po_no = :pno AND site_id = :sid)
+                ORDER BY id ASC
+            """),
+            {"pid": pid, "pno": pno, "sid": sid},
+        ).fetchall()
+    elif pid is not None:
+        rows = db.execute(
+            text("""
+                SELECT id, sub_project_type, description, observation, remarks,
+                       (photo_data IS NOT NULL AND photo_data <> '') AS has_photo, photo_name
+                FROM project_survey_reports
+                WHERE project_id = :pid
+                ORDER BY id ASC
+            """),
+            {"pid": pid},
+        ).fetchall()
     else:
-        rows = q.order_by(IndusCustomerProjectTypeSupply.sub_project_type_detail_id.asc()).all()
+        rows = db.execute(
+            text("""
+                SELECT id, sub_project_type, description, observation, remarks,
+                       (photo_data IS NOT NULL AND photo_data <> '') AS has_photo, photo_name
+                FROM project_survey_reports
+                WHERE po_no = :pno AND site_id = :sid
+                ORDER BY id ASC
+            """),
+            {"pno": pno, "sid": sid},
+        ).fetchall()
 
     data = [
         {
-            "id": r.sub_project_type_detail_id,
-            "subProjectType": r.sub_project_type or "",
-            "description": r.description or "",
-            "observation": r.observation or "",
-            "remarks": r.remarks or "",
-            "hasPhoto": bool(r.photo_data),
-            "photoName": r.photo_name or ""
+            "id": r[0],
+            "subProjectType": r[1] or "",
+            "description": r[2] or "",
+            "observation": r[3] or "",
+            "remarks": r[4] or "",
+            "hasPhoto": bool(r[5]),
+            "photoName": r[6] or ""
         }
         for r in rows
     ]
@@ -2591,13 +2652,29 @@ def get_dpr_survey_photo(
             return f"data:image/jpeg;base64,{raw_str}"
         return ""
 
-    rec = master_db.query(IndusCustomerProjectTypeSupply).filter(
-        IndusCustomerProjectTypeSupply.sub_project_type_detail_id == item_id
-    ).first()
+    photo_src = ""
+    photo_name = f"survey_photo_{item_id}.png"
+    try:
+        _ensure_project_survey_reports_table(project_db)
+        ps_row = project_db.execute(
+            text("SELECT photo_data, photo_name FROM project_survey_reports WHERE id = :id LIMIT 1"),
+            {"id": item_id}
+        ).fetchone()
+        if ps_row and ps_row[0]:
+            photo_src = _normalize_image_src(ps_row[0])
+            if ps_row[1]:
+                photo_name = ps_row[1]
+    except Exception:
+        pass
 
-    raw_photo = rec.photo_data if rec else None
-    photo_name = (rec.photo_name if rec and rec.photo_name else f"survey_photo_{item_id}.png")
-    photo_src = _normalize_image_src(raw_photo)
+    if not photo_src:
+        rec = master_db.query(IndusCustomerProjectTypeSupply).filter(
+            IndusCustomerProjectTypeSupply.sub_project_type_detail_id == item_id
+        ).first()
+        raw_photo = rec.photo_data if rec else None
+        if rec and rec.photo_name:
+            photo_name = rec.photo_name
+        photo_src = _normalize_image_src(raw_photo)
 
     # Fallback 1: check project_db indus_customer_project_type_supply
     if not photo_src:
@@ -2642,98 +2719,118 @@ def get_dpr_survey_photo(
     }
 
 
-@router.post("/dpr/survey", summary="Create Survey Detail in Master DB")
+@router.post("/dpr/survey", summary="Create Survey Detail strictly scoped to a project in Project DB")
 def create_dpr_survey(
     payload: dict,
-    master_db: Session = Depends(get_db)
+    db: Session = Depends(get_project_db),
 ):
-    from app.models.indus_project import IndusCustomerProjectTypeSupply
+    from sqlalchemy import text
+    _ensure_project_survey_reports_table(db)
+    proj = _find_telecom_project(
+        db,
+        project_id=payload.get("projectId") or payload.get("project_id"),
+        po_no=payload.get("poNo") or payload.get("po_no"),
+        site_id=payload.get("siteId") or payload.get("site_id"),
+    )
+    pid = proj.project_id if proj else None
+    pno = (proj.po_no if proj else (payload.get("poNo") or payload.get("po_no") or "")).strip()
+    sid = (proj.site_id if proj else (payload.get("siteId") or payload.get("site_id") or "")).strip()
+    sub_pt = (payload.get("subProjectType") or payload.get("sub_project_type") or (proj.sub_project_type if proj else "Civil") or "Civil").strip()
+    desc = (payload.get("description") or "").strip()
+    obs = (payload.get("observation") or "").strip()
+    rem = (payload.get("remarks") or "").strip()
     photo_data = payload.get("photoData") or payload.get("photo_data") or None
     photo_name = (payload.get("photoName") or payload.get("photo_name") or "").strip() or None
-    rec = IndusCustomerProjectTypeSupply(
-        company_name=payload.get("companyName") or payload.get("company_name") or "Nexus",
-        customer_name=payload.get("customerName") or payload.get("customer_name") or "Indus Tower Ltd",
-        sub_project_type=(payload.get("subProjectType") or payload.get("sub_project_type") or "Civil").strip(),
-        description=(payload.get("description") or "").strip(),
-        observation=(payload.get("observation") or "").strip(),
-        remarks=(payload.get("remarks") or "").strip(),
-        photo_data=photo_data,
-        photo_name=photo_name
-    )
-    master_db.add(rec)
-    master_db.commit()
-    master_db.refresh(rec)
+
+    res = db.execute(
+        text("""
+            INSERT INTO project_survey_reports
+                (project_id, po_no, site_id, sub_project_type, description, observation, remarks, photo_data, photo_name)
+            VALUES
+                (:pid, :pno, :sid, :sub_pt, :desc, :obs, :rem, :pdata, :pname)
+            RETURNING id
+        """),
+        {
+            "pid": pid,
+            "pno": pno,
+            "sid": sid,
+            "sub_pt": sub_pt,
+            "desc": desc,
+            "obs": obs,
+            "rem": rem,
+            "pdata": photo_data,
+            "pname": photo_name,
+        },
+    ).fetchone()
+    db.commit()
+    new_id = res[0] if res else None
     return {
         "success": True,
         "data": {
-            "id": rec.sub_project_type_detail_id,
-            "subProjectType": rec.sub_project_type or "",
-            "description": rec.description or "",
-            "observation": rec.observation or "",
-            "remarks": rec.remarks or "",
-            "hasPhoto": bool(rec.photo_data),
-            "photoName": rec.photo_name or ""
+            "id": new_id,
+            "subProjectType": sub_pt,
+            "description": desc,
+            "observation": obs,
+            "remarks": rem,
+            "hasPhoto": bool(photo_data),
+            "photoName": photo_name or ""
         }
     }
 
 
-@router.put("/dpr/survey/{item_id}", summary="Update Survey Detail in Master DB")
+@router.put("/dpr/survey/{item_id}", summary="Update Survey Detail in Project DB")
 def update_dpr_survey(
     item_id: int,
     payload: dict,
-    master_db: Session = Depends(get_db)
+    db: Session = Depends(get_project_db),
 ):
-    from app.models.indus_project import IndusCustomerProjectTypeSupply
-    rec = master_db.query(IndusCustomerProjectTypeSupply).filter(
-        IndusCustomerProjectTypeSupply.sub_project_type_detail_id == item_id
-    ).first()
-    if not rec:
+    from sqlalchemy import text
+    _ensure_project_survey_reports_table(db)
+    row = db.execute(
+        text("SELECT id, sub_project_type, description, observation, remarks, photo_data, photo_name FROM project_survey_reports WHERE id = :id"),
+        {"id": item_id},
+    ).fetchone()
+    if not row:
         raise HTTPException(status_code=404, detail="Survey item not found")
-    if "subProjectType" in payload or "sub_project_type" in payload:
-        rec.sub_project_type = (payload.get("subProjectType") or payload.get("sub_project_type") or "").strip()
-    if "description" in payload and payload["description"] is not None:
-        rec.description = str(payload["description"]).strip()
-    if "observation" in payload and payload["observation"] is not None:
-        rec.observation = str(payload["observation"]).strip()
-    if "remarks" in payload and payload["remarks"] is not None:
-        rec.remarks = str(payload["remarks"]).strip()
-    if "photoData" in payload or "photo_data" in payload:
-        pd = payload.get("photoData") if "photoData" in payload else payload.get("photo_data")
-        if pd:
-            rec.photo_data = str(pd)
-    if "photoName" in payload or "photo_name" in payload:
-        pn = payload.get("photoName") if "photoName" in payload else payload.get("photo_name")
-        if pn:
-            rec.photo_name = str(pn).strip()
-    master_db.commit()
-    master_db.refresh(rec)
+    desc = str(payload.get("description") if "description" in payload and payload["description"] is not None else (row[2] or "")).strip()
+    obs = str(payload.get("observation") if "observation" in payload and payload["observation"] is not None else (row[3] or "")).strip()
+    rem = str(payload.get("remarks") if "remarks" in payload and payload["remarks"] is not None else (row[4] or "")).strip()
+    pdata = (payload.get("photoData") or payload.get("photo_data")) or row[5]
+    pname = (payload.get("photoName") or payload.get("photo_name")) or row[6]
+    db.execute(
+        text("""
+            UPDATE project_survey_reports
+            SET description = :desc, observation = :obs, remarks = :rem, photo_data = :pdata, photo_name = :pname
+            WHERE id = :id
+        """),
+        {"desc": desc, "obs": obs, "rem": rem, "pdata": pdata, "pname": pname, "id": item_id},
+    )
+    db.commit()
     return {
         "success": True,
         "data": {
-            "id": rec.sub_project_type_detail_id,
-            "subProjectType": rec.sub_project_type or "",
-            "description": rec.description or "",
-            "observation": rec.observation or "",
-            "remarks": rec.remarks or "",
-            "hasPhoto": bool(rec.photo_data),
-            "photoName": rec.photo_name or ""
+            "id": item_id,
+            "subProjectType": row[1] or "",
+            "description": desc,
+            "observation": obs,
+            "remarks": rem,
+            "hasPhoto": bool(pdata),
+            "photoName": pname or ""
         }
     }
 
 
-@router.delete("/dpr/survey/{item_id}", summary="Delete Survey Detail from Master DB")
+@router.delete("/dpr/survey/{item_id}", summary="Delete Survey Detail from Project DB")
 def delete_dpr_survey(
     item_id: int,
-    master_db: Session = Depends(get_db)
+    db: Session = Depends(get_project_db),
 ):
-    from app.models.indus_project import IndusCustomerProjectTypeSupply
-    rec = master_db.query(IndusCustomerProjectTypeSupply).filter(
-        IndusCustomerProjectTypeSupply.sub_project_type_detail_id == item_id
-    ).first()
-    if not rec:
+    from sqlalchemy import text
+    _ensure_project_survey_reports_table(db)
+    res = db.execute(text("DELETE FROM project_survey_reports WHERE id = :id"), {"id": item_id})
+    db.commit()
+    if res.rowcount == 0:
         raise HTTPException(status_code=404, detail="Survey item not found")
-    master_db.delete(rec)
-    master_db.commit()
     return {"success": True, "deletedId": item_id}
 
 
@@ -2772,16 +2869,29 @@ def list_dpr_pole_mounts(
 
     items = []
     if proj:
-        rows = db.execute(
-            text("""
-                SELECT id, project_id, po_no, site_id, mount_type, sector, height, azimuth
-                FROM project_pole_mounts
-                WHERE project_id = :pid
-                   OR (po_no = :pno AND site_id = :sid)
-                ORDER BY id ASC
-            """),
-            {"pid": proj.project_id, "pno": proj.po_no or "", "sid": proj.site_id or ""},
-        ).fetchall()
+        pno = (proj.po_no or "").strip()
+        sid = (proj.site_id or "").strip()
+        if pno and sid:
+            rows = db.execute(
+                text("""
+                    SELECT id, project_id, po_no, site_id, mount_type, sector, height, azimuth
+                    FROM project_pole_mounts
+                    WHERE project_id = :pid
+                       OR (po_no = :pno AND site_id = :sid)
+                    ORDER BY id ASC
+                """),
+                {"pid": proj.project_id, "pno": pno, "sid": sid},
+            ).fetchall()
+        else:
+            rows = db.execute(
+                text("""
+                    SELECT id, project_id, po_no, site_id, mount_type, sector, height, azimuth
+                    FROM project_pole_mounts
+                    WHERE project_id = :pid
+                    ORDER BY id ASC
+                """),
+                {"pid": proj.project_id},
+            ).fetchall()
         for r in rows:
             items.append({
                 "id": f"pm-mount-{r[0]}",
@@ -2982,17 +3092,31 @@ def list_dpr_civil_works(
 
     items = []
     if proj:
-        rows = db.execute(
-            text("""
-                SELECT id, project_id, po_no, site_id, drawing_name, file_name,
-                       (drawing_documents IS NOT NULL AND drawing_documents <> '') AS has_doc
-                FROM project_civil_works
-                WHERE project_id = :pid
-                   OR (po_no = :pno AND site_id = :sid)
-                ORDER BY id ASC
-            """),
-            {"pid": proj.project_id, "pno": proj.po_no or "", "sid": proj.site_id or ""},
-        ).fetchall()
+        pno = (proj.po_no or "").strip()
+        sid = (proj.site_id or "").strip()
+        if pno and sid:
+            rows = db.execute(
+                text("""
+                    SELECT id, project_id, po_no, site_id, drawing_name, file_name,
+                           (drawing_documents IS NOT NULL AND drawing_documents <> '') AS has_doc
+                    FROM project_civil_works
+                    WHERE project_id = :pid
+                       OR (po_no = :pno AND site_id = :sid)
+                    ORDER BY id ASC
+                """),
+                {"pid": proj.project_id, "pno": pno, "sid": sid},
+            ).fetchall()
+        else:
+            rows = db.execute(
+                text("""
+                    SELECT id, project_id, po_no, site_id, drawing_name, file_name,
+                           (drawing_documents IS NOT NULL AND drawing_documents <> '') AS has_doc
+                    FROM project_civil_works
+                    WHERE project_id = :pid
+                    ORDER BY id ASC
+                """),
+                {"pid": proj.project_id},
+            ).fetchall()
         for r in rows:
             dname = r[4] or ""
             items.append({
@@ -3336,27 +3460,6 @@ def _sync_gbpa_infra_items_for_doc_type(
                     db.add(new_rec)
                     existing_by_key[key] = new_rec
                     changed = True
-        else:
-            # Standalone GBPA item not yet on a PO: still show in STN/SRN with BOQ Request Pending
-            if not existing_by_cat.get(cat_k):
-                key = ("", "", cat_k)
-                if key not in existing_by_key:
-                    new_rec = IndusProjectInfra(
-                        company_name="Nexus",
-                        customer_name=g.customer_name or "Indus Tower Ltd",
-                        po_no=None,
-                        site_id=None,
-                        document_type=target_upper,
-                        infra_category=name,
-                        infra_description=None if target_upper in ("STN", "SRN") else (g.item_description or name),
-                        infra_type=target_upper,
-                        uom=None if target_upper in ("STN", "SRN") else (g.uom or "Nos"),
-                        qty=None if target_upper in ("STN", "SRN") else Decimal("0"),
-                        status="BOQ Request Pending",
-                    )
-                    db.add(new_rec)
-                    existing_by_key[key] = new_rec
-                    changed = True
 
     if changed:
         db.commit()
@@ -3487,15 +3590,20 @@ def list_stn_infra_items(
     dirty_commit = False
     result = []
     for r in rows:
+        pk = str(r.po_no or "").strip().lower()
+        sk = str(r.site_id or "").strip().lower()
+        # Only show real STN rows linked to an actual project/PO in telecom_project
+        if not pk and not sk:
+            continue
+        pinfo = by_po_site.get((pk, sk)) or by_po.get(pk)
+        if not pinfo:
+            continue
         # Rule: when row contains no boq no and boq date and no set status, status is BOQ Request Pending
         has_no_boq = (not r.boq_number or not str(r.boq_number).strip()) and not r.boq_date
         if has_no_boq:
             st = r.status if r.status in ("BOQ Pending", "BOQ Request Pending") else "BOQ Request Pending"
         else:
             st = r.status or "Dispatch Request Pending"
-        pk = str(r.po_no or "").strip().lower()
-        sk = str(r.site_id or "").strip().lower()
-        pinfo = by_po_site.get((pk, sk)) or by_po.get(pk) or {}
         has_ship_to = bool(r.received_location and str(r.received_location).strip())
         resolved_resp = _resolve_stn_responsible(st, role_names, pinfo.get("project_manager"), has_ship_to=has_ship_to)
         if resolved_resp and (r.responsible or "").strip() != resolved_resp:
@@ -3595,14 +3703,19 @@ def list_srn_infra_items(
     dirty_commit = False
     result = []
     for r in rows:
+        pk = str(r.po_no or "").strip().lower()
+        sk = str(r.site_id or "").strip().lower()
+        # Only show real SRN rows linked to an actual project/PO in telecom_project
+        if not pk and not sk:
+            continue
+        pinfo = by_po_site.get((pk, sk)) or by_po.get(pk)
+        if not pinfo:
+            continue
         has_no_boq = (not r.boq_number or not str(r.boq_number).strip()) and not r.boq_date
         if has_no_boq:
             st = r.status if r.status in ("BOQ Pending", "BOQ Request Pending") else "BOQ Request Pending"
         else:
             st = r.status or "Document Request Pending"
-        pk = str(r.po_no or "").strip().lower()
-        sk = str(r.site_id or "").strip().lower()
-        pinfo = by_po_site.get((pk, sk)) or by_po.get(pk) or {}
         resolved_resp = _resolve_srn_responsible(st, role_names, pinfo.get("project_manager"))
         if resolved_resp and (r.responsible or "").strip() != resolved_resp:
             r.responsible = resolved_resp

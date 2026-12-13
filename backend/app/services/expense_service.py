@@ -332,7 +332,17 @@ class ExpenseService:
         row_errors: List[str] = []
         incoming_names: List[str] = []
 
+        existing_exp_rows = self.repository.db.query(CompanyExpense.expense_code, CompanyExpense.expense_name).all()
+        existing_exp_codes = {str(r[0]).strip().lower() for r in existing_exp_rows if r[0] and str(r[0]).strip()}
+        existing_exp_names = {str(r[1]).strip().lower() for r in existing_exp_rows if r[1] and str(r[1]).strip()}
+        seen_exp_codes = set()
+        seen_exp_names = set()
+        total_data_rows = 0
+
         for idx, row in enumerate(rows_dict_list, start=2):
+            if not any(v is not None and str(v).strip() != "" for v in row.values()):
+                continue
+            total_data_rows += 1
             try:
                 def get_val(*keys: str, default: Any = None) -> Any:
                     for k in keys:
@@ -357,6 +367,15 @@ class ExpenseService:
                 rcm_val = parse_boolean_field(get_val("RCM", default="No"))
                 status_val = parse_status_field(get_val("Status", default="Active"))
                 exp_code = str(get_val("Expense Code", "Expense ID", "Code", default="") or "").strip() or f"EXP-{head[:3].upper()}-{idx:04d}"
+
+                if exp_code.lower() in existing_exp_codes or exp_code.lower() in seen_exp_codes:
+                    row_errors.append(f"Row {idx}: Duplicate Expense Code '{exp_code}'.")
+                    continue
+                if exp_name.lower() in existing_exp_names or exp_name.lower() in seen_exp_names:
+                    row_errors.append(f"Row {idx}: Duplicate Expense Name '{exp_name}'.")
+                    continue
+                seen_exp_codes.add(exp_code.lower())
+                seen_exp_names.add(exp_name.lower())
                 sac_code = str(get_val("SAC Code", "SAC", default="998313") or "998313").strip()
                 uom = str(get_val("Uom", "UOM", default="Nos") or "Nos").strip()
 
@@ -382,37 +401,22 @@ class ExpenseService:
             except Exception as e:
                 row_errors.append(f"Row {idx}: {str(e)}")
 
-        if not new_records and row_errors:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Failed to parse records: {'; '.join(row_errors[:5])}"
-            )
-
-        # Idempotency check: if all incoming expense names already exist in DB
-        if incoming_names:
-            existing_count = self.repository.db.query(CompanyExpense).filter(
-                CompanyExpense.expense_name.in_(incoming_names)
-            ).count()
-            if existing_count == len(incoming_names):
-                return {
-                    "success": True,
-                    "imported_count": len(incoming_names),
-                    "is_retry": True,
-                    "message": "Upload already processed. No duplicate records created.",
-                    "errors": []
-                }
-
-        try:
-            self.repository.bulk_create(new_records)
-        except Exception as e:
-            self.repository.db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Database error during bulk insert: {str(e)}"
-            )
+        imported_count = 0
+        if new_records:
+            try:
+                self.repository.bulk_create(new_records)
+                imported_count = len(new_records)
+            except Exception as e:
+                self.repository.db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Database error during bulk insert: {str(e)}"
+                )
 
         return {
-            "success": True,
-            "imported_count": len(new_records),
+            "success": len(row_errors) == 0,
+            "imported_count": imported_count,
+            "total_count": total_data_rows,
+            "error_count": len(row_errors),
             "errors": row_errors
         }

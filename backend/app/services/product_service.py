@@ -349,7 +349,17 @@ class ProductService:
         row_errors: List[str] = []
         incoming_heads: List[str] = []
 
+        existing_prod_rows = self.repository.db.query(CompanyProduct.material_code, CompanyProduct.product_name).all()
+        existing_prod_codes = {str(r[0]).strip().lower() for r in existing_prod_rows if r[0] and str(r[0]).strip()}
+        existing_prod_names = {str(r[1]).strip().lower() for r in existing_prod_rows if r[1] and str(r[1]).strip()}
+        seen_prod_codes = set()
+        seen_prod_names = set()
+        total_data_rows = 0
+
         for idx, row in enumerate(rows_dict_list, start=2):
+            if not any(v is not None and str(v).strip() != "" for v in row.values()):
+                continue
+            total_data_rows += 1
             try:
                 def get_val(*keys: str, default: Any = None) -> Any:
                     for k in keys:
@@ -368,6 +378,15 @@ class ProductService:
                 category = str(get_val("Material Categry", "Material Category", "Category", default="Tower Infrastructure") or "Tower Infrastructure").strip()
                 mat_code = str(get_val("Material Code", "Product Code", "Code", default="") or "").strip() or f"PRD-{idx:04d}"
                 mat_desc = str(get_val("Material Description", "Description", default="") or "").strip() or mat_head
+
+                if mat_code.lower() in existing_prod_codes or mat_code.lower() in seen_prod_codes:
+                    row_errors.append(f"Row {idx}: Duplicate Material Code '{mat_code}'.")
+                    continue
+                if mat_head.lower() in existing_prod_names or mat_head.lower() in seen_prod_names:
+                    row_errors.append(f"Row {idx}: Duplicate Material/Product Name '{mat_head}'.")
+                    continue
+                seen_prod_codes.add(mat_code.lower())
+                seen_prod_names.add(mat_head.lower())
                 uom = str(get_val("Uom", "UOM", default="Nos") or "Nos").strip()
                 sale_uom = str(get_val("Sale Uom", "Sale UOM", default="Nos") or "Nos").strip()
                 
@@ -401,37 +420,22 @@ class ProductService:
             except Exception as e:
                 row_errors.append(f"Row {idx}: {str(e)}")
 
-        if not new_records and row_errors:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Failed to parse records: {'; '.join(row_errors[:5])}"
-            )
-
-        # Idempotency check: if all incoming material heads already exist in DB
-        if incoming_heads:
-            existing_count = self.repository.db.query(CompanyProduct).filter(
-                CompanyProduct.material_head.in_(incoming_heads)
-            ).count()
-            if existing_count == len(incoming_heads):
-                return {
-                    "success": True,
-                    "imported_count": len(incoming_heads),
-                    "is_retry": True,
-                    "message": "Upload already processed. No duplicate records created.",
-                    "errors": []
-                }
-
-        try:
-            self.repository.bulk_create(new_records)
-        except Exception as e:
-            self.repository.db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Database error during bulk insert: {str(e)}"
-            )
+        imported_count = 0
+        if new_records:
+            try:
+                self.repository.bulk_create(new_records)
+                imported_count = len(new_records)
+            except Exception as e:
+                self.repository.db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Database error during bulk insert: {str(e)}"
+                )
 
         return {
-            "success": True,
-            "imported_count": len(new_records),
+            "success": len(row_errors) == 0,
+            "imported_count": imported_count,
+            "total_count": total_data_rows,
+            "error_count": len(row_errors),
             "errors": row_errors
         }

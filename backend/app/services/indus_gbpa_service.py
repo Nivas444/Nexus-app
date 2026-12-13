@@ -473,19 +473,36 @@ class IndusGbpaService:
         def norm(h: str) -> str:
             return re.sub(r'[^a-zA-Z0-9]', '', str(h)).lower()
 
+        from app.core.customer_scope import apply_customer_filter
+        existing_q = self.db.query(IndusCustomerGbpa.item_code)
+        if resolved_default_cid is not None or (resolved_default_cname or default_customer_name):
+            existing_q = apply_customer_filter(
+                existing_q,
+                IndusCustomerGbpa,
+                self.db,
+                customer_id=resolved_default_cid,
+                customer_name=resolved_default_cname or default_customer_name,
+            )
+        existing_codes = {str(r[0]).strip().lower() for r in existing_q.all() if r[0] and str(r[0]).strip()}
+
         new_records = []
         row_errors = []
-        incoming_codes = []
+        error_rows = []
+        seen_codes_in_file = set()
+        total_data_rows = 0
 
         for idx, row in enumerate(rows_dict_list, start=2):
+            if not any(v is not None and str(v).strip() != "" for v in row.values()):
+                continue
+            total_data_rows += 1
             try:
                 def get_val(*keys: str, default: Any = None) -> Any:
                     for k in keys:
-                        if k in row and row[k] is not None:
+                        if k in row and row[k] is not None and str(row[k]).strip() != "":
                             return row[k]
                         k_norm = norm(k)
                         for rk, rv in row.items():
-                            if rv is not None and norm(rk) == k_norm:
+                            if rv is not None and str(rv).strip() != "" and norm(rk) == k_norm:
                                 return rv
                     return default
 
@@ -502,6 +519,25 @@ class IndusGbpaService:
                     item_name = item_code
                 elif not item_code:
                     item_code = f"GBPA-{idx:04d}"
+
+                code_key = item_code.lower()
+                if code_key in existing_codes:
+                    msg = f"Item Code '{item_code}' already exists for this customer."
+                    row_errors.append(f"Row {idx}: {msg}")
+                    error_rows.append({
+                        **{h: str(get_val(h, default="") or "").strip() for h in GBPA_TEMPLATE_HEADERS_WITH_GST},
+                        "Error Remarks": msg,
+                    })
+                    continue
+                if code_key in seen_codes_in_file:
+                    msg = f"Duplicate Item Code '{item_code}' within uploaded file."
+                    row_errors.append(f"Row {idx}: {msg}")
+                    error_rows.append({
+                        **{h: str(get_val(h, default="") or "").strip() for h in GBPA_TEMPLATE_HEADERS_WITH_GST},
+                        "Error Remarks": msg,
+                    })
+                    continue
+                seen_codes_in_file.add(code_key)
 
                 item_type = str(get_val("ItemType", "Item Type", default="Capex") or "Capex").strip()
                 item_desc = str(get_val("Item Description", "Description", default="") or "").strip() or item_name
@@ -564,48 +600,30 @@ class IndusGbpaService:
                     status="Active"
                 )
                 new_records.append(gbpa_record)
-                incoming_codes.append(item_code)
             except Exception as e:
                 row_errors.append(f"Row {idx}: {str(e)}")
+                error_rows.append({
+                    **{h: "" for h in GBPA_TEMPLATE_HEADERS_WITH_GST},
+                    "Error Remarks": str(e),
+                })
 
-        if not new_records and row_errors:
+        if total_data_rows == 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Failed to parse records: {'; '.join(row_errors[:5])}"
+                detail="Uploaded file contains no data rows."
             )
 
-        # Idempotency check: if all incoming item_codes already exist in DB for this customer
-        if incoming_codes:
-            from app.core.customer_scope import apply_customer_filter
-            idemp_query = self.db.query(IndusCustomerGbpa).filter(
-                IndusCustomerGbpa.item_code.in_(incoming_codes)
-            )
-            if resolved_default_cid is not None or (resolved_default_cname or default_customer_name):
-                idemp_query = apply_customer_filter(
-                    idemp_query,
-                    IndusCustomerGbpa,
-                    self.db,
-                    customer_id=resolved_default_cid,
-                    customer_name=resolved_default_cname or default_customer_name,
+        imported_count = 0
+        if new_records:
+            try:
+                self.repo.bulk_create(new_records)
+                imported_count = len(new_records)
+            except Exception as e:
+                self.db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Database error during bulk insert: {str(e)}"
                 )
-            existing_count = idemp_query.count()
-            if existing_count == len(incoming_codes):
-                return {
-                    "success": True,
-                    "imported_count": len(incoming_codes),
-                    "is_retry": True,
-                    "message": "Upload already processed. No duplicate records created.",
-                    "errors": []
-                }
-
-        try:
-            self.repo.bulk_create(new_records)
-        except Exception as e:
-            self.db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Database error during bulk insert: {str(e)}"
-            )
 
         # Propagate STN/SRN Doc Type to Project DB indus_project_infra for Infra page sync
         for rec in new_records:
@@ -620,10 +638,24 @@ class IndusGbpaService:
                     customer_name=rec.customer_name,
                 )
 
+        error_count = len(error_rows)
+        if error_count == 0:
+            msg = f"Successfully imported {imported_count} GBPA record(s)."
+        elif imported_count > 0:
+            msg = f"Imported {imported_count} GBPA record(s) with {error_count} error row(s)."
+        else:
+            msg = f"Upload rejected: {error_count} duplicate/error row(s) found."
+
         return {
-            "success": True,
-            "imported_count": len(new_records),
-            "errors": row_errors
+            "success": (error_count == 0),
+            "message": msg,
+            "imported_count": imported_count,
+            "total_count": total_data_rows,
+            "total_rows": total_data_rows,
+            "error_count": error_count,
+            "errors": row_errors,
+            "template_headers": GBPA_TEMPLATE_HEADERS_WITH_GST,
+            "error_rows": error_rows,
         }
 
 

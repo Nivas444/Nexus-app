@@ -477,11 +477,14 @@
         currentDataset = [...indusProjectSurveyData];
       }
     } else if (currentIndusSubpage === 'product_details') {
+      const activeCust = getActiveGbpaCustomerName();
+      const activeCid = getActiveCustomerId();
+      const custParams = { ...(activeCid ? { customer_id: activeCid } : {}), ...(activeCust ? { customer_name: activeCust } : {}) };
       const itemFilter = getActiveGbpaItemFilter();
       if (currentIndusProductSubpage === 'materials') {
         currentDataset = [...indusProductMaterialsData];
         if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaMaterials) {
-          NexusApi.indusGbpaMaterials.getAll({ customer_name: activeCust, ...itemFilter, page: 1, page_size: 500 }).then(resp => {
+          NexusApi.indusGbpaMaterials.getAll({ ...custParams, ...itemFilter, page: 1, page_size: 500 }).then(resp => {
             if (resp && resp.items) {
               indusProductMaterialsData = resp.items;
               if (currentIndusSubpage === 'product_details' && currentIndusProductSubpage === 'materials') {
@@ -494,7 +497,7 @@
       } else if (currentIndusProductSubpage === 'expenses') {
         currentDataset = [...indusProductExpensesData];
         if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaExpenses) {
-          NexusApi.indusGbpaExpenses.getAll({ customer_name: activeCust, ...itemFilter, page: 1, page_size: 500 }).then(resp => {
+          NexusApi.indusGbpaExpenses.getAll({ ...custParams, ...itemFilter, page: 1, page_size: 500 }).then(resp => {
             if (resp && resp.items) {
               indusProductExpensesData = resp.items;
               if (currentIndusSubpage === 'product_details' && currentIndusProductSubpage === 'expenses') {
@@ -507,7 +510,7 @@
       } else if (currentIndusProductSubpage === 'infra') {
         currentDataset = [...indusProductInfraData];
         if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaInfra) {
-          NexusApi.indusGbpaInfra.getAll({ customer_name: activeCust, ...itemFilter, page: 1, page_size: 500 }).then(resp => {
+          NexusApi.indusGbpaInfra.getAll({ ...custParams, ...itemFilter, page: 1, page_size: 500 }).then(resp => {
             if (resp && resp.items) {
               indusProductInfraData = resp.items;
               if (currentIndusSubpage === 'product_details' && currentIndusProductSubpage === 'infra') {

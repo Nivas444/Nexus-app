@@ -305,10 +305,32 @@ class IndusProjectRepository:
         self,
         project_type: Optional[str] = None,
         sub_project_type: Optional[str] = None,
+        customer_id: Optional[int] = None,
+        customer_name: Optional[str] = None,
         stage: Optional[str] = None,
         search: Optional[str] = None
     ) -> List[IndusCustomerProjectTypeActivity]:
         query = self.db.query(IndusCustomerProjectTypeActivity)
+
+        if customer_id is not None or (customer_name and customer_name.strip()):
+            _, resolved_cname = resolve_customer_scope(
+                self.db,
+                customer_id=customer_id,
+                customer_name=customer_name,
+                require_customer=False,
+            )
+            target_names = set()
+            if resolved_cname and resolved_cname.strip():
+                target_names.add(resolved_cname.strip().lower())
+            if customer_name and customer_name.strip():
+                target_names.add(customer_name.strip().lower())
+            if target_names:
+                # Match strictly to this customer's name (never leak another customer's activities)
+                conds = [func.lower(func.trim(IndusCustomerProjectTypeActivity.company_name)) == n for n in target_names]
+                if "indus towers ltd" in target_names or "indus tower ltd" in target_names:
+                    conds.append(func.lower(func.trim(IndusCustomerProjectTypeActivity.company_name)) == "indus tower ltd")
+                    conds.append(func.lower(func.trim(IndusCustomerProjectTypeActivity.company_name)) == "indus towers ltd")
+                query = query.filter(or_(*conds))
 
         if project_type:
             query = query.filter(IndusCustomerProjectTypeActivity.project_type.ilike(project_type.strip()))
@@ -408,20 +430,31 @@ class IndusProjectRepository:
         self,
         project_type: Optional[str] = None,
         sub_project_type: Optional[str] = None,
+        customer_id: Optional[int] = None,
         customer_name: Optional[str] = None,
         status: Optional[str] = None,
         search: Optional[str] = None
     ) -> List[IndusCustomerProjectsTypeAdditionalTransport]:
         query = self.db.query(IndusCustomerProjectsTypeAdditionalTransport)
 
-        if customer_name:
-            resolved_cust = resolve_customer_name(self.db, customer_name)
-            query = query.filter(
-                or_(
-                    IndusCustomerProjectsTypeAdditionalTransport.customer_name.ilike(f"%{resolved_cust}%"),
-                    IndusCustomerProjectsTypeAdditionalTransport.customer_name == "Indus Tower Ltd"
-                )
+        if customer_id is not None or (customer_name and customer_name.strip()):
+            _, resolved_cname = resolve_customer_scope(
+                self.db,
+                customer_id=customer_id,
+                customer_name=customer_name,
+                require_customer=False,
             )
+            target_names = set()
+            if resolved_cname and resolved_cname.strip():
+                target_names.add(resolved_cname.strip().lower())
+            if customer_name and customer_name.strip():
+                target_names.add(customer_name.strip().lower())
+            if target_names:
+                conds = [func.lower(func.trim(IndusCustomerProjectsTypeAdditionalTransport.customer_name)) == n for n in target_names]
+                if "indus towers ltd" in target_names or "indus tower ltd" in target_names:
+                    conds.append(func.lower(func.trim(IndusCustomerProjectsTypeAdditionalTransport.customer_name)) == "indus tower ltd")
+                    conds.append(func.lower(func.trim(IndusCustomerProjectsTypeAdditionalTransport.customer_name)) == "indus towers ltd")
+                query = query.filter(or_(*conds))
 
         if project_type:
             query = query.filter(IndusCustomerProjectsTypeAdditionalTransport.project_type.ilike(project_type.strip()))
@@ -540,19 +573,30 @@ class IndusProjectRepository:
     def get_approvals(
         self,
         sub_project_type: Optional[str] = None,
+        customer_id: Optional[int] = None,
         customer_name: Optional[str] = None,
         search: Optional[str] = None
     ) -> List[IndusCustomerProjectTypeSupply]:
         query = self.db.query(IndusCustomerProjectTypeSupply)
 
-        if customer_name:
-            resolved_cust = resolve_customer_name(self.db, customer_name)
-            query = query.filter(
-                or_(
-                    IndusCustomerProjectTypeSupply.customer_name.ilike(f"%{resolved_cust}%"),
-                    IndusCustomerProjectTypeSupply.customer_name == "Indus Tower Ltd"
-                )
+        if customer_id is not None or (customer_name and customer_name.strip()):
+            _, resolved_cname = resolve_customer_scope(
+                self.db,
+                customer_id=customer_id,
+                customer_name=customer_name,
+                require_customer=False,
             )
+            target_names = set()
+            if resolved_cname and resolved_cname.strip():
+                target_names.add(resolved_cname.strip().lower())
+            if customer_name and customer_name.strip():
+                target_names.add(customer_name.strip().lower())
+            if target_names:
+                conds = [func.lower(func.trim(IndusCustomerProjectTypeSupply.customer_name)) == n for n in target_names]
+                if "indus towers ltd" in target_names or "indus tower ltd" in target_names:
+                    conds.append(func.lower(func.trim(IndusCustomerProjectTypeSupply.customer_name)) == "indus tower ltd")
+                    conds.append(func.lower(func.trim(IndusCustomerProjectTypeSupply.customer_name)) == "indus towers ltd")
+                query = query.filter(or_(*conds))
 
         if sub_project_type:
             query = query.filter(IndusCustomerProjectTypeSupply.sub_project_type.ilike(sub_project_type.strip()))

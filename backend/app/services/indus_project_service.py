@@ -214,12 +214,16 @@ class IndusProjectService:
         self,
         project_type: Optional[str] = None,
         sub_project_type: Optional[str] = None,
+        customer_id: Optional[int] = None,
+        customer_name: Optional[str] = None,
         stage: Optional[str] = None,
         search: Optional[str] = None
     ) -> IndusProjectActivityListResponse:
         items = self.repo.get_activities(
             project_type=project_type,
             sub_project_type=sub_project_type,
+            customer_id=customer_id,
+            customer_name=customer_name,
             stage=stage,
             search=search
         )
@@ -273,6 +277,7 @@ class IndusProjectService:
         self,
         project_type: Optional[str] = None,
         sub_project_type: Optional[str] = None,
+        customer_id: Optional[int] = None,
         customer_name: Optional[str] = None,
         status_filter: Optional[str] = None,
         search: Optional[str] = None
@@ -280,6 +285,7 @@ class IndusProjectService:
         items = self.repo.get_transports(
             project_type=project_type,
             sub_project_type=sub_project_type,
+            customer_id=customer_id,
             customer_name=customer_name,
             status=status_filter,
             search=search
@@ -333,11 +339,13 @@ class IndusProjectService:
     def get_approvals_list(
         self,
         sub_project_type: Optional[str] = None,
+        customer_id: Optional[int] = None,
         customer_name: Optional[str] = None,
         search: Optional[str] = None
     ) -> IndusProjectApprovalListResponse:
         items = self.repo.get_approvals(
             sub_project_type=sub_project_type,
+            customer_id=customer_id,
             customer_name=customer_name,
             search=search
         )

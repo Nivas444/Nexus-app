@@ -44,10 +44,20 @@
     return { cid, cname, params };
   }
 
-  async function fetchIndusProjects(renderAfter = true) {
+  async function fetchIndusProjects(renderAfter = true, bypassCache = false) {
     if (typeof NexusApi === 'undefined' || !NexusApi.indusProjects) return [];
     const reqGen = _customerFetchGeneration;
-    const { cid, params } = _buildCustomerQueryParams();
+    const { cid, cname, params } = _buildCustomerQueryParams();
+    if (cid === null && !cname) {
+      indusProjectsData = [];
+      window.indusProjectsData = [];
+      if (currentIndusSubpage === 'projects') {
+        currentDataset = [];
+        if (renderAfter && typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+      }
+      return [];
+    }
+    if (bypassCache) params.bypassCache = true;
     try {
       const resp = await NexusApi.indusProjects.getAll(params);
       if (reqGen !== _customerFetchGeneration || getActiveCustomerId() !== cid) return [];
@@ -66,6 +76,7 @@
         additionalTransport: item.additional_transport || 'Yes',
         status: item.status || 'Active'
       }));
+      window.indusProjectsData = indusProjectsData;
       if (currentIndusSubpage === 'projects') {
         currentDataset = [...indusProjectsData];
         if (renderAfter && typeof applyFiltersAndRender === 'function') {
@@ -78,6 +89,7 @@
       console.error('Error fetching customer projects:', err);
       if (reqGen === _customerFetchGeneration && getActiveCustomerId() === cid) {
         indusProjectsData = [];
+        window.indusProjectsData = [];
         if (currentIndusSubpage === 'projects') {
           currentDataset = [];
           if (renderAfter && typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
@@ -429,6 +441,7 @@
     indusProductsData = [];
     indusInfraData = [];
     indusProjectsData = [];
+    window.indusProjectsData = [];
     indusEshData = [];
     indusProductMaterialsData = [];
     indusProductExpensesData = [];
@@ -453,7 +466,7 @@
       fetchIndusInfra(true);
     } else if (currentIndusSubpage === 'projects') {
       currentDataset = [...indusProjectsData];
-      fetchIndusProjects(true);
+      fetchIndusProjects(true, true);
     } else if (currentIndusSubpage === 'esh') {
       currentDataset = [...indusEshData];
       fetchIndusEsh(true);

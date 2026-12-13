@@ -97,6 +97,8 @@ def delete_project(
 def list_project_activities(
     project_type: Optional[str] = Query(None, description="Filter strictly by Project Type"),
     sub_project_type: Optional[str] = Query(None, description="Filter strictly by Sub Project Type"),
+    customer_id: Optional[int] = Query(None, ge=1, description="Filter strictly by Customer ID"),
+    customer_name: Optional[str] = Query(None, description="Filter strictly by Customer Name"),
     stage: Optional[str] = Query(None, description="Filter by stage"),
     search: Optional[str] = Query(None, description="Search term"),
     db: Session = Depends(get_db)
@@ -105,6 +107,8 @@ def list_project_activities(
     return service.get_activities_list(
         project_type=project_type,
         sub_project_type=sub_project_type,
+        customer_id=customer_id,
+        customer_name=customer_name,
         stage=stage,
         search=search
     )
@@ -167,6 +171,7 @@ def delete_project_activity(
 def list_project_transports(
     project_type: Optional[str] = Query(None, description="Filter strictly by Project Type"),
     sub_project_type: Optional[str] = Query(None, description="Filter strictly by Sub Project Type"),
+    customer_id: Optional[int] = Query(None, ge=1, description="Filter strictly by Customer ID"),
     customer_name: Optional[str] = Query(None, description="Filter by customer name"),
     status: Optional[str] = Query(None, description="Filter by status"),
     search: Optional[str] = Query(None, description="Search term"),
@@ -176,6 +181,7 @@ def list_project_transports(
     return service.get_transports_list(
         project_type=project_type,
         sub_project_type=sub_project_type,
+        customer_id=customer_id,
         customer_name=customer_name,
         status_filter=status,
         search=search
@@ -238,6 +244,7 @@ def delete_project_transport(
 @router.get("/indus/project-approvals", response_model=IndusProjectApprovalListResponse, summary="List Project Approval History (Singular Direct Alias)", include_in_schema=False)
 def list_project_approvals(
     sub_project_type: Optional[str] = Query(None, description="Filter strictly by Sub Project Type"),
+    customer_id: Optional[int] = Query(None, ge=1, description="Filter strictly by Customer ID"),
     customer_name: Optional[str] = Query(None, description="Filter by customer name"),
     search: Optional[str] = Query(None, description="Search term"),
     db: Session = Depends(get_db)
@@ -245,6 +252,7 @@ def list_project_approvals(
     service = IndusProjectService(db)
     return service.get_approvals_list(
         sub_project_type=sub_project_type,
+        customer_id=customer_id,
         customer_name=customer_name,
         search=search
     )

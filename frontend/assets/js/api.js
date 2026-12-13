@@ -2536,7 +2536,7 @@
         if (params.sort_by) query.set('sort_by', params.sort_by);
         if (params.sort_desc !== undefined) query.set('sort_desc', params.sort_desc);
         const qs = query.toString();
-        return await request(`/customer/indus/projects${qs ? '?' + qs : ''}`, { method: 'GET' });
+        return await request(`/customer/indus/projects${qs ? '?' + qs : ''}`, { method: 'GET', bypassCache: Boolean(params.bypassCache) });
       },
       async getById(projectId) {
         return await request(`/customer/indus/projects/${projectId}`, { method: 'GET' });
@@ -2567,7 +2567,7 @@
         if (params.stage) query.set('stage', params.stage);
         if (params.search) query.set('search', params.search);
         const qs = query.toString();
-        return await request(`/customer/indus/projects/activities/list${qs ? '?' + qs : ''}`, { method: 'GET' });
+        return await request(`/customer/indus/projects/activities/list${qs ? '?' + qs : ''}`, { method: 'GET', bypassCache: Boolean(params.bypassCache) });
       },
       async getActivityById(activityId) {
         return await request(`/customer/indus/projects-activities/${activityId}`, { method: 'GET' });
@@ -2598,7 +2598,7 @@
         if (params.status) query.set('status', params.status);
         if (params.search) query.set('search', params.search);
         const qs = query.toString();
-        return await request(`/customer/indus/projects/transports/list${qs ? '?' + qs : ''}`, { method: 'GET' });
+        return await request(`/customer/indus/projects/transports/list${qs ? '?' + qs : ''}`, { method: 'GET', bypassCache: Boolean(params.bypassCache) });
       },
       async getTransportById(transportId) {
         return await request(`/customer/indus/projects-transports/${transportId}`, { method: 'GET' });
@@ -2627,7 +2627,7 @@
         if (params.customer_name || params.customerName) query.set('customer_name', params.customer_name || params.customerName);
         if (params.search) query.set('search', params.search);
         const qs = query.toString();
-        return await request(`/customer/indus/projects/approvals/list${qs ? '?' + qs : ''}`, { method: 'GET' });
+        return await request(`/customer/indus/projects/approvals/list${qs ? '?' + qs : ''}`, { method: 'GET', bypassCache: Boolean(params.bypassCache) });
       },
       async getApprovalById(approvalId) {
         return await request(`/customer/indus/projects-approvals/${approvalId}`, { method: 'GET' });

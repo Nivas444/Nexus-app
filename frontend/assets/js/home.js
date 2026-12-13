@@ -14078,11 +14078,12 @@ function renderIndusToolbar() {
         return;
       }
       const headers = [
-        'Infra Category', 'Infra Description', 'UOM', 'Commissioning', 'I - Map', 'Status'
+        'Item Code', 'Infra Category', 'Infra Description', 'UOM', 'Commissioning', 'I - Map', 'Status'
       ];
       const rowArrays = sourceRows.map(row => {
         const comm = row.commissioning ? (String(row.commissioning).toLowerCase().includes('no') ? 'No' : 'Yes') : 'No';
         return [
+          row.item_code || row.itemCode || '',
           row.infra_category || row.infraCategory || '',
           row.infra_description || row.infraDescription || '',
           row.uom || '',
@@ -14477,6 +14478,12 @@ function renderIndusTableHead() {
       <tr class="master-view-header">
         <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
           <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+            <span>Item Code</span>
+            <button type="button" class="filter-funnel-btn ${activeColumnFilters['item_code'] ? 'has-active-filter' : ''}" data-filter-col="item_code" title="Filter Item Code">&#9660;</button>
+          </div>
+        </th>
+        <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
+          <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
             <span>Infra Category</span>
             <button type="button" class="filter-funnel-btn ${activeColumnFilters['infraCategory'] ? 'has-active-filter' : ''}" data-filter-col="infraCategory" title="Filter Infra Category">&#9660;</button>
           </div>
@@ -14517,7 +14524,10 @@ function renderIndusTableHead() {
           </div>
         </th>
         <th style="width: 30ch; min-width: 30ch; max-width: 30ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
-          <span>Item Code</span>
+          <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+            <span>Item Code</span>
+            <button type="button" class="filter-funnel-btn ${activeColumnFilters['itemCode'] ? 'has-active-filter' : ''}" data-filter-col="itemCode" title="Filter Item Code">&#9660;</button>
+          </div>
         </th>
         <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
           <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
@@ -24317,23 +24327,61 @@ function loadProjectsDataset() {
         window._fetchingCommercialProjects = false;
       });
     }
-    currentDataset = (commercialWorklistData || []).map(item => ({
-      id: item.id,
-      customer: item.customerName || item.customer || '',
-      projectId: item.projectId || '',
-      poNo: item.poNo || '',
-      poAgeing: item.ageing || item.poAgeing || '0 Days',
-      poStatus: item.poStatus || 'Open',
-      siteId: item.siteId || '',
-      siteName: item.siteName || '',
-      projectType: item.projectType || '',
-      subProjectType: item.subProjectType || '',
-      projectStatus: item.projectStatus || item.status || 'New',
-      task: item.task || '',
-      pendingWith: item.pendingWith || '',
-      supportRequired: item.supportRequired || '',
-      pendingWith2: item.pendingWith2 || ''
-    }));
+    currentDataset = (commercialWorklistData || []).map(item => {
+      const rawStatus = String(item.projectStatus || item.status || '').trim();
+      const rawStatusLow = rawStatus.toLowerCase();
+      const rawTask = String(item.task || item.currentTask || '').trim();
+      const rawTaskLow = rawTask.toLowerCase();
+
+      const isActiveExec = ['yts', 'wip', 'hold', 'nr'].includes(rawStatusLow);
+      const isExplicitCompleted = (rawStatusLow === 'completed' || rawStatusLow === 'complete');
+      const isJmsOrPostStageText = (txt) => {
+        if (!txt) return false;
+        const l = txt.toLowerCase();
+        return l.includes('jms') || l.includes('approval pending') || l.includes('po amend') ||
+          l.includes('to be submit') || l.includes('wcc') || l.includes('invoice') ||
+          l.includes('receivable') || l.includes('submitted') || l.includes('rejected');
+      };
+      const hasJmsStarted = isJmsOrPostStageText(rawTask) || isJmsOrPostStageText(rawStatus);
+
+      let displayProjectStatus = '';
+      if (rawStatusLow === 'yts') displayProjectStatus = 'YTS';
+      else if (rawStatusLow === 'wip') displayProjectStatus = 'WIP';
+      else if (rawStatusLow === 'hold') displayProjectStatus = 'HOLD';
+      else if (rawStatusLow === 'nr') displayProjectStatus = 'NR';
+      else if (isExplicitCompleted || hasJmsStarted) displayProjectStatus = 'Completed';
+
+      let displayTask = 'Project to be complete';
+      if (displayProjectStatus === 'Completed') {
+        if (isJmsOrPostStageText(rawTask)) {
+          displayTask = rawTask;
+        } else if (isJmsOrPostStageText(rawStatus)) {
+          displayTask = rawStatus;
+        } else if (rawTask && rawTaskLow !== 'project to be complete' && rawTaskLow !== 'completed') {
+          displayTask = rawTask;
+        } else {
+          displayTask = 'Completed';
+        }
+      }
+
+      return {
+        id: item.id,
+        customer: item.customerName || item.customer || '',
+        projectId: item.projectId || '',
+        poNo: item.poNo || '',
+        poAgeing: item.ageing || item.poAgeing || '0 Days',
+        poStatus: item.poStatus || 'Open',
+        siteId: item.siteId || '',
+        siteName: item.siteName || '',
+        projectType: item.projectType || '',
+        subProjectType: item.subProjectType || '',
+        projectStatus: displayProjectStatus,
+        task: displayTask,
+        pendingWith: item.pendingWith || '',
+        supportRequired: item.supportRequired || '',
+        pendingWith2: item.pendingWith2 || ''
+      };
+    });
   }
 }
 
@@ -51366,15 +51414,18 @@ function applyFiltersAndRender() {
       tbody.innerHTML = filteredDataset.map(row => {
         const isInactive = (row.status || '').toLowerCase().includes('in');
         const rowId = row.item_infrastructure_detail_id || row.id || '';
+        const itemCode = row.item_code || row.itemCode || '';
         const cat = row.infra_category || row.infraCategory || '';
         const desc = row.infra_description || row.infraDescription || '';
         const uom = row.uom || '';
         const comm = row.commissioning ? (String(row.commissioning).toLowerCase().includes('no') ? 'No' : (String(row.commissioning).toLowerCase().includes('yes') ? 'Yes' : 'Yes')) : 'No';
         const imap = row.i_map || row.iMap || 'No';
+        const safeItemCode = String(itemCode).replace(/"/g, '&quot;');
         const safeCat = String(cat).replace(/'/g, "\\'").replace(/"/g, '&quot;');
         const safeDesc = String(desc).replace(/"/g, '&quot;');
         return `
           <tr data-row-id="${rowId}" style="border-bottom: 1px solid #e2e8f0;">
+            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: left !important; padding: 10px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b;" title="${safeItemCode}">${itemCode}</td>
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: left !important; padding: 10px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b;" title="${safeCat}">${cat}</td>
             <td style="width: 50ch; min-width: 50ch; max-width: 50ch; text-align: left !important; padding: 10px 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b;" title="${safeDesc}">
               <a href="#" class="req-link td-link-blue" onclick="handleInfraClick('${rowId}', '${safeCat}'); return false;" style="color: #0454e4; text-decoration: underline; text-decoration-color: #0454e4; text-underline-offset: 3px; font-weight: 600; cursor: pointer;">${desc}</a>

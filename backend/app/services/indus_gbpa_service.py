@@ -443,6 +443,11 @@ class IndusGbpaService:
         if resolved_default_cname:
             default_customer_name = resolved_default_cname
 
+        GBPA_TEMPLATE_HEADERS_WITH_GST = [
+            "Item Code", "Item Name", "ItemType", "Item Description",
+            "Uom", "Rate", "HSN / SAC", "HSN / SAC Code", "GST", "Budget (%)",
+            "Non-standard", "Expenses", "Materials", "Infra", "STN", "SRN",
+        ]
         GBPA_TEMPLATE_HEADERS_WITH_STN_SRN = [
             "Item Code", "Item Name", "ItemType", "Item Description",
             "Uom", "Rate", "HSN / SAC", "HSN / SAC Code", "Budget (%)",
@@ -458,7 +463,11 @@ class IndusGbpaService:
             file_content=file_content,
             filename=filename,
             template_label="GBPA",
-            expected_header_sets=[GBPA_TEMPLATE_HEADERS_WITH_STN_SRN, GBPA_TEMPLATE_HEADERS_LEGACY],
+            expected_header_sets=[
+                GBPA_TEMPLATE_HEADERS_WITH_GST,
+                GBPA_TEMPLATE_HEADERS_WITH_STN_SRN,
+                GBPA_TEMPLATE_HEADERS_LEGACY,
+            ],
         )
 
         def norm(h: str) -> str:
@@ -501,6 +510,7 @@ class IndusGbpaService:
                 rate_val = _parse_numeric(get_val("Rate", default="0"))
                 hsn_sac = str(get_val("HSN / SAC", "HSN/SAC", "HSN_SAC", default="HSN") or "HSN").strip()
                 hsn_sac_code = str(get_val("HSN / SAC Code", "HSN/SAC Code", "HSN Code", default="") or "").strip()
+                gst_rate_val = _parse_numeric(get_val("GST", "GST (%)", "GST Rate", default=None))
                 
                 budget_pct = _parse_numeric(get_val("Budget (%)", "Budget %", "Budget Percentage", default=None))
                 budget_amt = None
@@ -543,6 +553,7 @@ class IndusGbpaService:
                     hsn_sac_code=hsn_sac_code if hsn_sac_code else None,
                     uom=uom,
                     rate=rate_val,
+                    gst_rate=gst_rate_val,
                     budget_percentage=budget_pct,
                     budget_amount=budget_amt,
                     non_standard=non_standard_bool,

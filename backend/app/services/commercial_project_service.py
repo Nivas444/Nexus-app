@@ -616,22 +616,41 @@ class CommercialProjectService:
 
         projects = self.db.query(TelecomProject).order_by(TelecomProject.project_id.desc()).all()
 
-        # Enrich with respective District and Town from Master Sites (`indus_site_details`)
+        # Enrich with respective District, Town, and authoritative Customer Name from Master Sites (`indus_site_details`)
         site_loc_by_code: Dict[str, Tuple[str, str]] = {}
         site_loc_by_name: Dict[str, Tuple[str, str]] = {}
+        site_cust_by_code: Dict[str, List[str]] = {}
+        site_cust_by_name: Dict[str, List[str]] = {}
         if projects:
             try:
                 from sqlalchemy import text
                 site_rows = self.db.execute(text(
-                    "SELECT site_code, site_name, district, town FROM indus_site_details"
+                    """
+                    SELECT s.site_code, s.site_name, s.district, s.town,
+                           COALESCE(NULLIF(TRIM(c.customer_name), ''), s.customer_name) AS resolved_customer
+                    FROM indus_site_details s
+                    LEFT JOIN customer c ON c.customer_id = s.customer_id
+                    ORDER BY s.site_id ASC
+                    """
                 )).fetchall()
-                for s_code, s_name, s_dist, s_town in site_rows:
+                for s_code, s_name, s_dist, s_town, s_cust in site_rows:
                     dist_val = str(s_dist or "").strip()
                     town_val = str(s_town or "").strip()
+                    cust_val = str(s_cust or "").strip()
                     if s_code and str(s_code).strip():
-                        site_loc_by_code[str(s_code).strip().lower()] = (dist_val, town_val)
+                        ck = str(s_code).strip().lower()
+                        site_loc_by_code[ck] = (dist_val, town_val)
+                        if cust_val:
+                            site_cust_by_code.setdefault(ck, [])
+                            if cust_val not in site_cust_by_code[ck]:
+                                site_cust_by_code[ck].append(cust_val)
                     if s_name and str(s_name).strip():
-                        site_loc_by_name[str(s_name).strip().lower()] = (dist_val, town_val)
+                        nk = str(s_name).strip().lower()
+                        site_loc_by_name[nk] = (dist_val, town_val)
+                        if cust_val:
+                            site_cust_by_name.setdefault(nk, [])
+                            if cust_val not in site_cust_by_name[nk]:
+                                site_cust_by_name[nk].append(cust_val)
             except Exception:
                 pass
 
@@ -738,6 +757,9 @@ class CommercialProjectService:
             return "Pending"
 
         today = date.today()
+        def _norm_cust(val: str) -> str:
+            return re.sub(r"[^a-z0-9]", "", str(val or "").lower())
+
         items = []
         for p in projects:
             item = self._map_project_to_item(p, today)
@@ -754,6 +776,13 @@ class CommercialProjectService:
             else:
                 item.district = ""
                 item.town = ""
+
+            # Resolve authoritative Customer Name with respect to Site Name / Site ID
+            cust_candidates = site_cust_by_name.get(sn) or site_cust_by_code.get(sk) or []
+            if cust_candidates:
+                stored_norm = _norm_cust(item.customerName)
+                matched_cust = next((c for c in cust_candidates if _norm_cust(c) == stored_norm), None)
+                item.customerName = matched_cust if matched_cust else cust_candidates[0]
 
             stn_list = stn_by_po_site.get((pk, sk)) or stn_by_po.get(pk) or stn_by_site.get(sk) or []
             srn_list = srn_by_po_site.get((pk, sk)) or srn_by_po.get(pk) or srn_by_site.get(sk) or []

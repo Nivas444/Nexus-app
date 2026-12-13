@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Optional, Any, List, Dict
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -153,6 +153,10 @@ class IndusInfraService:
 
         INFRA_TEMPLATE_HEADERS_CURRENT = [
             "Item Code", "Item Categry", "Item Description",
+            "Uom", "Commissioning", "I - Map Entry",
+        ]
+        INFRA_TEMPLATE_HEADERS_WITH_MAKE = [
+            "Item Code", "Item Categry", "Item Description",
             "Make", "Uom", "Commissioning", "I - Map Entry",
         ]
         INFRA_TEMPLATE_HEADERS_LEGACY = [
@@ -164,53 +168,82 @@ class IndusInfraService:
             file_content=file_content,
             filename=filename,
             template_label="Infra",
-            expected_header_sets=[INFRA_TEMPLATE_HEADERS_CURRENT, INFRA_TEMPLATE_HEADERS_LEGACY],
+            expected_header_sets=[
+                INFRA_TEMPLATE_HEADERS_CURRENT,
+                INFRA_TEMPLATE_HEADERS_WITH_MAKE,
+                INFRA_TEMPLATE_HEADERS_LEGACY,
+            ],
         )
 
         def norm(h: str) -> str:
             return re.sub(r'[^a-zA-Z0-9]', '', str(h)).lower()
 
+        def clean_cell(val: Any) -> str:
+            if val is None:
+                return ""
+            if isinstance(val, float) and val.is_integer():
+                return str(int(val))
+            return str(val).strip()
+
         new_records = []
         row_errors = []
+        error_rows: List[Dict[str, Any]] = []
         incoming_codes = []
         seen_descriptions = set()
         auto_code_offset = 0
+        total_data_rows = 0
 
         for idx, row in enumerate(rows_dict_list, start=2):
+            if not any(v is not None and str(v).strip() != "" for v in row.values()):
+                continue
+            total_data_rows += 1
             try:
                 def get_val(*keys: str, default: Any = None) -> Any:
                     for k in keys:
-                        if k in row and row[k] is not None:
+                        if k in row and row[k] is not None and str(row[k]).strip() != "":
                             return row[k]
                         k_norm = norm(k)
                         for rk, rv in row.items():
-                            if rv is not None and norm(rk) == k_norm:
+                            if rv is not None and str(rv).strip() != "" and norm(rk) == k_norm:
                                 return rv
                     return default
+
+                raw_row_map = {
+                    "Item Code": clean_cell(get_val("Item Code", "ItemCode", default="")),
+                    "Item Categry": clean_cell(get_val("Item Categry", "Item Category", "Infra Category", default="")),
+                    "Item Description": clean_cell(get_val("Item Description", "Infra Description", "Description", default="")),
+                    "Uom": clean_cell(get_val("Uom", "UOM", default="")),
+                    "Commissioning": clean_cell(get_val("Commissioning", default="")),
+                    "I - Map Entry": clean_cell(get_val("I - Map Entry", "IMapEntry", "I-Map", "IMap", default="")),
+                }
 
                 if default_customer_name and default_customer_name.strip():
                     cust_name = resolve_customer_name(self.db, default_customer_name.strip())
                 else:
                     cust_name = resolve_customer_name(self.db, str(get_val("Customer", default="Indus Tower Ltd") or "Indus Tower Ltd"))
-                item_code = str(get_val("Item Code", "ItemCode", default="") or "").strip()
+                item_code = raw_row_map["Item Code"]
                 if not item_code:
                     item_code = generate_next_infra_item_code(self.db, offset=auto_code_offset)
                     auto_code_offset += 1
-                cat = str(get_val("Item Categry", "Item Category", "Infra Category", default="Infra Item") or "Infra Item").strip()
-                desc = str(get_val("Item Description", "Infra Description", "Description", default="") or "").strip() or cat
+                cat = raw_row_map["Item Categry"] or "Infra Item"
+                desc = raw_row_map["Item Description"] or cat
                 desc_key = desc.strip().lower()
                 if desc_key in seen_descriptions:
-                    row_errors.append(f"Row {idx}: Duplicate Infra Description '{desc}' within uploaded file.")
+                    msg = f"Duplicate Infra Description '{desc}' within uploaded file."
+                    row_errors.append(f"Row {idx}: {msg}")
+                    error_rows.append({**raw_row_map, "Error Remarks": msg})
                     continue
                 if self.repo.get_by_description(desc, customer_id=resolved_default_cid):
-                    row_errors.append(f"Row {idx}: Infra Description '{desc}' already exists for this customer.")
+                    msg = f"Infra Description '{desc}' already exists for this customer."
+                    row_errors.append(f"Row {idx}: {msg}")
+                    error_rows.append({**raw_row_map, "Error Remarks": msg})
                     continue
                 seen_descriptions.add(desc_key)
-                make = str(get_val("Make", default="") or "").strip()
-                uom = str(get_val("Uom", "UOM", default="Nos") or "Nos").strip()
+                make = clean_cell(get_val("Make", default=""))
+                uom = raw_row_map["Uom"] or "Nos"
                 comm_raw = get_val("Commissioning", default="No")
                 comm_date = parse_commissioning_value(comm_raw)
-                imap = str(get_val("I - Map Entry", "IMapEntry", "I-Map", "IMap", default="No") or "No").strip()
+                imap = raw_row_map["I - Map Entry"] or "No"
 
                 infra_record = IndusCustomerInfra(
                     company_name="Nexus",
@@ -230,39 +263,79 @@ class IndusInfraService:
                     incoming_codes.append(item_code)
             except Exception as e:
                 row_errors.append(f"Row {idx}: {str(e)}")
+                error_rows.append({
+                    "Item Code": "",
+                    "Item Categry": "",
+                    "Item Description": "",
+                    "Uom": "",
+                    "Commissioning": "",
+                    "I - Map Entry": "",
+                    "Error Remarks": str(e),
+                })
 
-        if not new_records and row_errors:
+        if total_data_rows == 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Failed to parse records: {'; '.join(row_errors[:5])}"
+                detail="Uploaded file contains no data rows."
             )
 
-        # Idempotency check: if all incoming item_codes already exist in DB
-        if incoming_codes:
-            existing_count = self.db.query(IndusCustomerInfra).filter(
-                IndusCustomerInfra.item_code.in_(incoming_codes)
-            ).count()
-            if existing_count == len(incoming_codes):
-                return {
-                    "success": True,
-                    "imported_count": len(incoming_codes),
-                    "is_retry": True,
-                    "message": "Upload already processed. No duplicate records created.",
-                    "errors": []
-                }
+        imported_count = 0
+        if new_records:
+            # Idempotency check scoped ONLY to this customer
+            if incoming_codes:
+                from app.core.customer_scope import apply_customer_filter
+                idemp_q = self.db.query(IndusCustomerInfra).filter(
+                    IndusCustomerInfra.item_code.in_(incoming_codes)
+                )
+                if resolved_default_cid is not None or (resolved_default_cname or default_customer_name):
+                    idemp_q = apply_customer_filter(
+                        idemp_q,
+                        IndusCustomerInfra,
+                        self.db,
+                        customer_id=resolved_default_cid,
+                        customer_name=resolved_default_cname or default_customer_name,
+                    )
+                if idemp_q.count() == len(incoming_codes) and not error_rows:
+                    return {
+                        "success": True,
+                        "imported_count": len(incoming_codes),
+                        "total_count": total_data_rows,
+                        "total_rows": total_data_rows,
+                        "error_count": 0,
+                        "is_retry": True,
+                        "message": "Upload already processed. No duplicate records created.",
+                        "errors": [],
+                        "template_headers": INFRA_TEMPLATE_HEADERS_CURRENT,
+                        "error_rows": [],
+                    }
 
-        try:
-            self.repo.bulk_create(new_records)
-        except Exception as e:
-            self.db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Database error during bulk insert: {str(e)}"
-            )
+            try:
+                self.repo.bulk_create(new_records)
+                imported_count = len(new_records)
+            except Exception as e:
+                self.db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Database error during bulk insert: {str(e)}"
+                )
+
+        error_count = len(error_rows)
+        if error_count == 0:
+            msg = f"Successfully imported {imported_count} infra record(s)."
+        elif imported_count > 0:
+            msg = f"Imported {imported_count} infra record(s) with {error_count} error row(s)."
+        else:
+            msg = f"Upload failed: {error_count} error row(s) found."
 
         return {
-            "success": True,
-            "imported_count": len(new_records),
-            "errors": row_errors
+            "success": (error_count == 0),
+            "message": msg,
+            "imported_count": imported_count,
+            "total_count": total_data_rows,
+            "total_rows": total_data_rows,
+            "error_count": error_count,
+            "errors": row_errors,
+            "template_headers": INFRA_TEMPLATE_HEADERS_CURRENT,
+            "error_rows": error_rows,
         }
 

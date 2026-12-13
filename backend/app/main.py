@@ -6,7 +6,7 @@ import uuid
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask, BackgroundTasks
 
@@ -178,8 +178,21 @@ def health_check():
 # Register Version 1 Routers
 app.include_router(api_router, prefix=settings.API_V1_STR)
 
-# Mount Frontend Static Files if directory exists
+# Avoid noisy 404s for favicon and clean /home SPA route
 frontend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../frontend"))
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon_no_content():
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+@app.get("/home", include_in_schema=False)
+def serve_home_spa():
+    home_file = os.path.join(frontend_dir, "home.html")
+    if os.path.exists(home_file):
+        return FileResponse(home_file)
+    return JSONResponse(status_code=status.HTTP_404_NOT_FOUND, content={"detail": "home.html not found"})
+
+# Mount Frontend Static Files if directory exists
 if os.path.exists(frontend_dir):
     app.mount("/static", StaticFiles(directory=frontend_dir, html=True), name="static")
     app.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")

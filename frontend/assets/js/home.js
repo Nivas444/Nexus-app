@@ -18974,7 +18974,7 @@ window.loadWmStnFromApi = async function() {
       : ((typeof window !== 'undefined' && window.NexusApi && window.NexusApi.baseUrl)
           ? window.NexusApi.baseUrl
           : '');
-    const resp = await fetch(`${apiBase}/api/v1/commercial/wh/stn`);
+    const resp = await fetch(`${apiBase.replace(/\/api\/v1\/?$/, '')}/api/v1/commercial/wh/stn`);
     if (!resp.ok) return;
     const json = await resp.json();
     if (json && json.success && Array.isArray(json.items) && json.items.length > 0) {
@@ -18998,7 +18998,7 @@ window.loadWmSrnFromApi = async function() {
       : ((typeof window !== 'undefined' && window.NexusApi && window.NexusApi.baseUrl)
           ? window.NexusApi.baseUrl
           : '');
-    const resp = await fetch(`${apiBase}/api/v1/commercial/wh/srn`);
+    const resp = await fetch(`${apiBase.replace(/\/api\/v1\/?$/, '')}/api/v1/commercial/wh/srn`);
     if (!resp.ok) return;
     const json = await resp.json();
     if (json && json.success && Array.isArray(json.items) && json.items.length > 0) {
@@ -28734,7 +28734,7 @@ window.handleWmTransferReceiveTick = async function(rowId) {
       : ((typeof window !== 'undefined' && window.NexusApi && window.NexusApi.baseUrl)
           ? window.NexusApi.baseUrl
           : '');
-    const resp = await fetch(`${apiBase}/api/v1/commercial/infra/${infraId}/receive`, {
+    const resp = await fetch(`${apiBase.replace(/\/api\/v1\/?$/, '')}/api/v1/commercial/infra/${infraId}/receive`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ received_by: managerName })
@@ -28808,7 +28808,7 @@ window.handleWmTransferDispatchTick = async function(rowId) {
       : ((typeof window !== 'undefined' && window.NexusApi && window.NexusApi.baseUrl)
           ? window.NexusApi.baseUrl
           : '');
-    await fetch(`${apiBase}/api/v1/commercial/infra/${infraId}/dispatch`, {
+    await fetch(`${apiBase.replace(/\/api\/v1\/?$/, '')}/api/v1/commercial/infra/${infraId}/dispatch`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -49803,12 +49803,12 @@ function applyFiltersAndRender() {
               ${row.subProjectType || ''}
             </td>
             <!-- 8. STN: 24ch & left -->
-            <td style="width: 24ch; min-width: 24ch; max-width: 24ch; text-align: left !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${(row.stn || '').replace(/"/g, '&quot;')}">
-              ${row.stn || ''}
+            <td style="width: 24ch; min-width: 24ch; max-width: 24ch; text-align: left !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${(row.stn || 'Not Required').replace(/"/g, '&quot;')}">
+              ${row.stn || 'Not Required'}
             </td>
             <!-- 9. SRN: 24ch & left -->
-            <td style="width: 24ch; min-width: 24ch; max-width: 24ch; text-align: left !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${(row.srn || '').replace(/"/g, '&quot;')}">
-              ${row.srn || ''}
+            <td style="width: 24ch; min-width: 24ch; max-width: 24ch; text-align: left !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${(row.srn || 'Not Required').replace(/"/g, '&quot;')}">
+              ${row.srn || 'Not Required'}
             </td>
             <!-- 10. Materials: 20ch & left (Status from WH MIN page by Site Name) -->
             <td style="width: 20ch; min-width: 20ch; max-width: 20ch; text-align: left !important; padding: 10px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${((typeof window.resolveWhMinStatusForSite === 'function' ? window.resolveWhMinStatusForSite(row) : (row.materials || '')) || '').replace(/"/g, '&quot;')}">

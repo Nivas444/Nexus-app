@@ -784,10 +784,10 @@ class CommercialProjectService:
                 matched_cust = next((c for c in cust_candidates if _norm_cust(c) == stored_norm), None)
                 item.customerName = matched_cust if matched_cust else cust_candidates[0]
 
-            stn_list = stn_by_po_site.get((pk, sk)) or stn_by_po.get(pk) or stn_by_site.get(sk) or []
-            srn_list = srn_by_po_site.get((pk, sk)) or srn_by_po.get(pk) or srn_by_site.get(sk) or []
-            item.stn = ", ".join(dict.fromkeys(stn_list)) if stn_list else ""
-            item.srn = ", ".join(dict.fromkeys(srn_list)) if srn_list else ""
+            stn_list = stn_by_po_site.get((pk, sk)) or (stn_by_po.get(pk) if pk else None) or []
+            srn_list = srn_by_po_site.get((pk, sk)) or (srn_by_po.get(pk) if pk else None) or []
+            item.stn = ", ".join(dict.fromkeys(stn_list)) if stn_list else "Not Required"
+            item.srn = ", ".join(dict.fromkeys(srn_list)) if srn_list else "Not Required"
 
             m_rows = (
                 mat_by_po_site.get((pk, sk))

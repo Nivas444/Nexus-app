@@ -501,7 +501,18 @@
   // automatically send JWT + HttpOnly cookies + CSRF token, show the activity loader, and handle 401/403 centrally.
   if (_nativeFetch) {
     window.fetch = async function nexusAuthenticatedFetch(input, init = {}) {
-      const urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+      let urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+      // Normalize accidental double /api/v1/api/v1/ prefixes and route relative /api/v1/ to API_BASE_URL on different local ports
+      if (typeof input === 'string' && urlStr) {
+        let fixedUrl = urlStr.replace(/\/api\/v1\/api\/v1\//g, '/api/v1/');
+        if (isLocalDifferentOrigin && fixedUrl.startsWith('/api/v1/')) {
+          fixedUrl = API_BASE_URL + fixedUrl.slice('/api/v1'.length);
+        }
+        if (fixedUrl !== urlStr) {
+          input = fixedUrl;
+          urlStr = fixedUrl;
+        }
+      }
       if (!isProtectedApiUrl(urlStr)) {
         return _nativeFetch(input, init);
       }

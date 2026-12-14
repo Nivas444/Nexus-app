@@ -4141,6 +4141,55 @@ def update_stn_dispatch_details(
     db.commit()
     db.refresh(record)
 
+    # When STN row is Dispatch Request Pending with Ship To set (responsible = Warehouse / I-Warehouse Manager),
+    # persist the row details into Project DB `task` table (update if already exists for this STN item).
+    if final_status.lower() == "dispatch request pending" and has_ship_to:
+        from datetime import date as _date
+        from app.models.commercial_project import ProjectTask, TelecomProject
+        proj_code = None
+        if record.po_no or record.site_id:
+            pq = db.query(TelecomProject)
+            if record.po_no and record.site_id:
+                p_match = pq.filter(TelecomProject.po_no == record.po_no, TelecomProject.site_id == record.site_id).first()
+            elif record.po_no:
+                p_match = pq.filter(TelecomProject.po_no == record.po_no).first()
+            else:
+                p_match = pq.filter(TelecomProject.site_id == record.site_id).first()
+            if p_match and p_match.project_code:
+                proj_code = p_match.project_code
+
+        task_proj_id = str(payload.get("projectId") or payload.get("project_id") or proj_code or record.po_no or "").strip() or None
+        task_resp = (record.responsible or resolved_resp or "").strip() or None
+        existing_task = db.query(ProjectTask).filter(
+            ProjectTask.doc_type == "STN",
+            ProjectTask.po_no == record.po_no,
+            ProjectTask.site_id == record.site_id,
+            ProjectTask.infra_category == record.infra_category,
+            ProjectTask.boq_no == record.boq_number,
+        ).first()
+        if existing_task:
+            existing_task.status = final_status
+            existing_task.responsible = task_resp
+            existing_task.project_id = task_proj_id or existing_task.project_id
+            existing_task.qty = float(record.qty) if record.qty is not None else existing_task.qty
+            existing_task.activity_date = _date.today()
+        else:
+            task_rec = ProjectTask(
+                task_name=f"STN - {record.infra_category}" if record.infra_category else "STN",
+                activity_date=_date.today(),
+                po_no=record.po_no or None,
+                site_id=record.site_id or None,
+                boq_no=record.boq_number or None,
+                project_id=task_proj_id,
+                infra_category=record.infra_category or None,
+                status=final_status,
+                responsible=task_resp,
+                qty=float(record.qty) if record.qty is not None else None,
+                doc_type="STN",
+            )
+            db.add(task_rec)
+        db.commit()
+
     return {
         "success": True,
         "data": {

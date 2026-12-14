@@ -39523,34 +39523,6 @@ window.handleWorklistStnTickAction = async function() {
   }
   const dispatchReqRows = selectedRows.filter(r => String(r.status || '').trim().toLowerCase() === 'dispatch request pending');
   if (dispatchReqRows.length > 0) {
-    // If responsible is Project Manager, also add selected row details to Project DB `task` table
-    const pmDispatchRows = dispatchReqRows.filter(r => {
-      const resp = String(resolveStnResponsibleLabel(r) || r.responsible || '').trim().toLowerCase();
-      return resp === 'project manager' || resp.includes('project manager');
-    });
-    for (const row of pmDispatchRows) {
-      try {
-        await fetch('/api/v1/commercial/infra-task', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            id: row.id,
-            boqNo: row.boqNo || '',
-            projectId: row.projectId || '',
-            infraCategory: row.infraCategory || '',
-            siteId: row.siteId || '',
-            poNo: row.poNo || '',
-            status: row.status || 'Dispatch Request Pending',
-            responsible: resolveStnResponsibleLabel(row) || row.responsible || 'Project Manager',
-            qty: row.qty || '',
-            docType: 'STN',
-            updateInfraStatus: false
-          })
-        });
-      } catch (e) {
-        console.warn('API error adding STN task to Project DB:', e);
-      }
-    }
     openAddStnDispatchModal(dispatchReqRows);
     return;
   }
@@ -40505,6 +40477,7 @@ window.submitAddStnDispatchForm = async function() {
         body: JSON.stringify({
           id: row.id,
           stnNo: row.stnNo,
+          projectId: row.projectId || '',
           dispatchLocation: savedDispatchedLoc,
           receiptName: receiptName,
           status: nextStatus

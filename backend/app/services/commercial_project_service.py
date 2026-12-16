@@ -616,14 +616,29 @@ class CommercialProjectService:
 
         projects = self.db.query(TelecomProject).order_by(TelecomProject.project_id.desc()).all()
 
-        # Enrich with respective District, Town, and authoritative Customer Name from Master Sites (`indus_site_details`)
+        # Enrich with respective District, Town, and authoritative Customer Name
+        # Priority for Customer Name: PO starting digits (`customer.po_stating_3_digits`) -> stored `customer_name` -> Master Site fallback
         site_loc_by_code: Dict[str, Tuple[str, str]] = {}
         site_loc_by_name: Dict[str, Tuple[str, str]] = {}
         site_cust_by_code: Dict[str, List[str]] = {}
         site_cust_by_name: Dict[str, List[str]] = {}
+        po_prefix_customers: List[Tuple[str, str]] = []
         if projects:
             try:
                 from sqlalchemy import text
+                prefix_rows = self.db.execute(text(
+                    """
+                    SELECT TRIM(po_stating_3_digits) AS pref, TRIM(customer_name) AS cname
+                    FROM customer
+                    WHERE COALESCE(TRIM(po_stating_3_digits), '') <> ''
+                      AND COALESCE(TRIM(customer_name), '') <> ''
+                    """
+                )).fetchall()
+                po_prefix_customers = sorted(
+                    [(str(pr[0]).strip(), str(pr[1]).strip()) for pr in prefix_rows if pr[0] and pr[1]],
+                    key=lambda x: len(x[0]),
+                    reverse=True,
+                )
                 site_rows = self.db.execute(text(
                     """
                     SELECT s.site_code, s.site_name, s.district, s.town,
@@ -777,12 +792,15 @@ class CommercialProjectService:
                 item.district = ""
                 item.town = ""
 
-            # Resolve authoritative Customer Name with respect to Site Name / Site ID
-            cust_candidates = site_cust_by_name.get(sn) or site_cust_by_code.get(sk) or []
-            if cust_candidates:
-                stored_norm = _norm_cust(item.customerName)
-                matched_cust = next((c for c in cust_candidates if _norm_cust(c) == stored_norm), None)
-                item.customerName = matched_cust if matched_cust else cust_candidates[0]
+            # Resolve authoritative Customer Name: PO starting digits first (prevents cross-customer leakage)
+            po_clean = re.sub(r"\s+", "", str(p.po_no or "").strip())
+            po_matched_cust = next((cname for pref, cname in po_prefix_customers if po_clean.startswith(pref)), None)
+            if po_matched_cust:
+                item.customerName = po_matched_cust
+            elif not (item.customerName or "").strip():
+                cust_candidates = site_cust_by_name.get(sn) or site_cust_by_code.get(sk) or []
+                if cust_candidates:
+                    item.customerName = cust_candidates[0]
 
             stn_list = stn_by_po_site.get((pk, sk)) or (stn_by_po.get(pk) if pk else None) or []
             srn_list = srn_by_po_site.get((pk, sk)) or (srn_by_po.get(pk) if pk else None) or []
@@ -1592,37 +1610,19 @@ class CommercialProjectService:
 
 
 
-        # Verify required Project template headers
+        # Verify required Project template headers (Customer column is optional; matched from PO No starting digits)
 
-
-
-        required_project_headers = ["customer", "pono", "podate", "potype", "projectid", "siteid"]
-
-
+        required_project_headers = ["pono", "podate", "potype", "projectid", "siteid"]
 
         missing_headers = [req for req in required_project_headers if not any(req in nh for nh in norm_headers)]
 
-
-
-
-
-
-
         if missing_headers:
-
-
 
             raise HTTPException(
 
-
-
                 status_code=status.HTTP_400_BAD_REQUEST,
 
-
-
-                detail=f"Invalid Project template. Expected headers: Customer, PO No, PO Date, PO Type, Project ID, Project Type, Sub-Project Type, Site ID, Site Name, PO Amount."
-
-
+                detail=f"Invalid Project template. Expected headers: PO No, PO Date, PO Type, Project ID, Project Type, Sub-Project Type, Site ID, Site Name, PO Amount."
 
             )
 
@@ -1710,6 +1710,7 @@ class CommercialProjectService:
             return s
 
         master_customers: Dict[str, str] = {}
+        po_prefix_to_customer: List[Tuple[str, str]] = []
         master_project_types: Set[str] = set()
         master_sub_project_types: Set[str] = set()
         master_project_type_pairs: Set[Tuple[str, str]] = set()
@@ -1720,6 +1721,9 @@ class CommercialProjectService:
             SELECT 'cust' AS kind, customer_name AS v1, legal_name AS v2 FROM customer
             UNION ALL
             SELECT 'cust_code' AS kind, customer_code AS v1, customer_name AS v2 FROM customer
+            UNION ALL
+            SELECT 'cust_po_prefix' AS kind, po_stating_3_digits AS v1, customer_name AS v2 FROM customer
+            WHERE COALESCE(TRIM(po_stating_3_digits), '') <> ''
             UNION ALL
             SELECT 'pt'   AS kind, project_type AS v1, sub_project_type AS v2 FROM indus_customer_project_type
             UNION ALL
@@ -1745,6 +1749,9 @@ class CommercialProjectService:
                 for k in (s1, n1):
                     if k:
                         master_customers.setdefault(k, canonical)
+            elif kind == "cust_po_prefix":
+                if raw1 and raw2:
+                    po_prefix_to_customer.append((re.sub(r"\s+", "", raw1), raw2))
             elif kind == "pt":
                 if s1:
                     master_project_types.add(s1)
@@ -1762,6 +1769,9 @@ class CommercialProjectService:
             elif kind == "proj":
                 if s1 and s2:
                     existing_po_site_pairs.add((s1, s2))
+
+        # Sort prefixes longest-first for deterministic matching
+        po_prefix_to_customer.sort(key=lambda x: len(x[0]), reverse=True)
 
         def _format_cell_for_report(val: Any) -> str:
             if val is None:
@@ -1795,8 +1805,14 @@ class CommercialProjectService:
                 for c_idx in range(num_headers)
             }
 
-            customer = str(_cell(raw_tuple, idx_customer) or "").strip()
-            po_no = str(_cell(raw_tuple, idx_pono) or "").strip()
+            raw_po_val = _cell(raw_tuple, idx_pono)
+            if isinstance(raw_po_val, float) and raw_po_val.is_integer():
+                po_no = str(int(raw_po_val))
+            else:
+                po_no = str(raw_po_val or "").strip()
+                if re.fullmatch(r"\d+\.0+", po_no):
+                    po_no = po_no.split(".")[0]
+            customer = str(_cell(raw_tuple, idx_customer) or "").strip() if idx_customer else ""
             po_date_raw = _cell(raw_tuple, idx_podate)
             po_type = str(_cell(raw_tuple, idx_potype) or "").strip()
             project_code = str(_cell(raw_tuple, idx_projid) or "").strip()
@@ -1808,19 +1824,33 @@ class CommercialProjectService:
 
             row_specific_errors: List[str] = []
 
-            # 1. Required fields & Master existence checks
-            cust_key = _norm_key(customer)
-            if not customer:
-                row_specific_errors.append("Customer name is required.")
-            elif customer.lower() in master_customers:
-                customer = master_customers[customer.lower()]
-            elif cust_key in master_customers:
-                customer = master_customers[cust_key]
-            else:
-                row_specific_errors.append(f"Customer '{customer}' not found in Master Customers.")
-
+            # 1. Required fields & PO starting digits -> Master Customer resolution (strict per-customer isolation)
             if not po_no:
                 row_specific_errors.append("PO No is required.")
+            else:
+                po_digits = re.sub(r"\s+", "", po_no)
+                matched_by_prefix = next(
+                    (cname for pref, cname in po_prefix_to_customer if po_digits.startswith(pref)),
+                    None,
+                )
+                if matched_by_prefix:
+                    # If an optional Customer column was also provided, ensure it doesn't conflict with PO prefix
+                    if customer:
+                        provided_canonical = master_customers.get(customer.lower()) or master_customers.get(_norm_key(customer))
+                        if provided_canonical and _norm_key(provided_canonical) != _norm_key(matched_by_prefix):
+                            row_specific_errors.append(
+                                f"PO No '{po_no}' belongs to customer '{matched_by_prefix}', not '{customer}'."
+                            )
+                        else:
+                            customer = matched_by_prefix
+                    else:
+                        customer = matched_by_prefix
+                    if "Customer" not in raw_row_map:
+                        raw_row_map["Customer"] = customer
+                else:
+                    row_specific_errors.append(
+                        f"PO No '{po_no}' starting digits do not match any Master Customer PO prefix."
+                    )
 
             pt_key = _norm_key(project_type)
             spt_key = _norm_key(sub_project_type)

@@ -5622,12 +5622,12 @@ body.standalone-mode .worklist-main-full {
    PROJECT MANAGER PROJECT DETAILS MODAL & CONTROLS
    ========================================================================== */
 .side-form-container:has(.pm-project-details-card) {
-  max-width: 1060px !important;
+  max-width: 1380px !important;
 }
 
 .pm-project-details-card {
-  width: 1020px !important;
-  max-width: 94vw !important;
+  width: 1120px;
+  max-width: 96vw !important;
   background: #ffffff !important;
   border-radius: 12px !important;
   padding: 0 0 20px 0 !important;
@@ -5930,12 +5930,19 @@ body.standalone-mode .worklist-main-full {
 
 #lblPmHeaderSlantedBadge {
   flex: 1 1 auto !important;
+  min-width: 0 !important;
   margin-right: 8px !important;
-  width: calc(100% - 100px) !important;
+  width: calc(100% - 110px) !important;
   display: grid !important;
   grid-template-columns: 1.35fr 1fr 1.35fr !important;
   align-items: center !important;
-  padding: 0 65px 0 24px !important;
+  padding: 0 54px 0 20px !important;
+  font-size: 0.88rem !important;
+  line-height: 1.25 !important;
+}
+
+#lblPmHeaderSlantedBadge span {
+  font-size: 0.88rem !important;
 }
 
 #lblPmHeaderPoInfoWrap {

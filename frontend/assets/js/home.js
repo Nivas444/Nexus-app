@@ -15891,7 +15891,30 @@ window.openPmProjectDetailsModal = function(rowId) {
   const pType = row.projectType || 'Run project';
   const subType = row.subProjectType || 'Civil';
   const poNum = row.poNo || '4500128934';
-  const poCategory = (row.poType === 'Capex') ? '0-Capex' : '0-Opex';
+  let rawPoType = String(row.poType || row.po_type || '').trim();
+  if (!rawPoType) {
+    const matchComm =
+      (typeof commercialWorklistData !== 'undefined' && Array.isArray(commercialWorklistData)
+        ? commercialWorklistData.find(r =>
+            (row.poNo && String(r.poNo || r.po_no || '').trim().toLowerCase() === String(row.poNo).trim().toLowerCase()) ||
+            (row.projectId && String(r.projectId || r.project_id || '').trim().toLowerCase() === String(row.projectId).trim().toLowerCase()) ||
+            String(r.id) === String(row.id)
+          )
+        : null) ||
+      (typeof projectsMainData !== 'undefined' && Array.isArray(projectsMainData)
+        ? projectsMainData.find(r =>
+            (row.poNo && String(r.poNo || r.po_no || '').trim().toLowerCase() === String(row.poNo).trim().toLowerCase()) ||
+            String(r.id) === String(row.id)
+          )
+        : null);
+    if (matchComm) rawPoType = String(matchComm.poType || matchComm.po_type || '').trim();
+  }
+  const rawPoLow = rawPoType.toLowerCase();
+  const poCategory = rawPoLow.includes('capex')
+    ? (/^\d+-/.test(rawPoType) ? rawPoType : '0-Capex')
+    : rawPoLow.includes('opex')
+      ? (/^\d+-/.test(rawPoType) ? rawPoType : '0-Opex')
+      : (rawPoType || '0-Capex');
   const sId = row.siteId || 'IN-123456';
   const sName = row.siteName || 'Guindy Hub';
 
@@ -20053,7 +20076,8 @@ window.populatePmTaskOptions = async function(selectEl, projectRow) {
     allowMir = Boolean(feat && feat.tspMaterials);
   }
 
-  // 3. Build filtered options list
+  // 3. Build filtered options list (Survey -> siteSurvey toggle, MIR -> GBPA materials toggle, Project to be complete -> ptw toggle)
+  const allowProjectComplete = Boolean(feat && feat.ptw);
   const opts = [];
   if (allowSurvey) {
     opts.push({ value: 'Survey to be complete', label: 'Survey to be complete' });
@@ -20061,14 +20085,20 @@ window.populatePmTaskOptions = async function(selectEl, projectRow) {
   if (allowMir) {
     opts.push({ value: 'MIR to be raise', label: 'MIR to be raise' });
   }
-  opts.push({ value: 'Project to be complete', label: 'Project to be complete' });
+  if (allowProjectComplete) {
+    opts.push({ value: 'Project to be complete', label: 'Project to be complete' });
+  }
 
   const prevVal = selectEl.value;
-  selectEl.innerHTML = opts.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
-  if (opts.some(o => o.value === prevVal)) {
-    selectEl.value = prevVal;
+  if (opts.length === 0) {
+    selectEl.innerHTML = `<option value="" disabled selected>No tasks enabled</option>`;
   } else {
-    selectEl.selectedIndex = 0;
+    selectEl.innerHTML = opts.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
+    if (opts.some(o => o.value === prevVal)) {
+      selectEl.value = prevVal;
+    } else {
+      selectEl.selectedIndex = 0;
+    }
   }
 
   if (selectEl.id === 'selPmTaskType' && typeof window.onPmTaskTypeChange === 'function') {

@@ -2396,6 +2396,9 @@ def list_dpr_tasks(
             "ePtwId": r.e_ptw_id,
             "hPtwId": r.h_ptw_id,
             "mPtwId": r.m_ptw_id,
+            "eptwName": r.eptw_name,
+            "hptwName": r.hptw_name,
+            "mptwName": r.mptw_name,
             "supervisorName": r.supervisor_name or "",
             "employeeId": r.employee_id or "",
             "poNo": r.po_no or "",
@@ -2434,6 +2437,10 @@ def create_dpr_tasks(
     e_ptw_id = str(payload.get("ePtwId") or payload.get("e_ptw_id") or "").strip() or None if e_ptw else None
     h_ptw_id = str(payload.get("hPtwId") or payload.get("h_ptw_id") or "").strip() or None if h_ptw else None
     m_ptw_id = str(payload.get("mPtwId") or payload.get("m_ptw_id") or "").strip() or None if m_ptw else None
+
+    eptw_name = str(payload.get("eptwName") or payload.get("eptw_name") or payload.get("ePtwName") or "").strip() or None if e_ptw else None
+    hptw_name = str(payload.get("hptwName") or payload.get("hptw_name") or payload.get("hPtwName") or "").strip() or None if h_ptw else None
+    mptw_name = str(payload.get("mptwName") or payload.get("mptw_name") or payload.get("mPtwName") or "").strip() or None if m_ptw else None
 
     po_no = str(payload.get("poNo") or payload.get("po_no") or "").strip() or None
     site_id = str(payload.get("siteId") or payload.get("site_id") or "").strip() or None
@@ -2484,6 +2491,9 @@ def create_dpr_tasks(
             e_ptw_id=e_ptw_id,
             h_ptw_id=h_ptw_id,
             m_ptw_id=m_ptw_id,
+            eptw_name=eptw_name,
+            hptw_name=hptw_name,
+            mptw_name=mptw_name,
             supervisor_name=sup_name,
             employee_id=resolved_emp_id,
             po_no=po_no,
@@ -2511,6 +2521,9 @@ def create_dpr_tasks(
                 "ePtwId": r.e_ptw_id,
                 "hPtwId": r.h_ptw_id,
                 "mPtwId": r.m_ptw_id,
+                "eptwName": r.eptw_name,
+                "hptwName": r.hptw_name,
+                "mptwName": r.mptw_name,
                 "supervisorName": r.supervisor_name,
                 "employeeId": r.employee_id,
                 "poNo": r.po_no,
@@ -2518,6 +2531,141 @@ def create_dpr_tasks(
             }
             for r in created_rows
         ],
+    }
+
+
+@router.get("/mis/ptw", summary="List PTW tasks for MIS login from nexus_project.task")
+def list_mis_ptw_tasks(
+    db: Session = Depends(get_project_db),
+):
+    from sqlalchemy import or_
+    from app.models.commercial_project import ProjectTask, TelecomProject
+
+    rows = (
+        db.query(ProjectTask)
+        .filter(
+            or_(
+                ProjectTask.e_ptw.is_(True),
+                ProjectTask.h_ptw.is_(True),
+                ProjectTask.m_ptw.is_(True),
+            )
+        )
+        .order_by(ProjectTask.id.desc())
+        .all()
+    )
+
+    # Build lookup from telecom_project for site_name, project_type, sub_project_type
+    proj_by_pair = {}
+    proj_by_site = {}
+    proj_by_po = {}
+    try:
+        po_set = {str(r.po_no).strip() for r in rows if r.po_no and str(r.po_no).strip()}
+        site_set = {str(r.site_id).strip() for r in rows if r.site_id and str(r.site_id).strip()}
+        if po_set or site_set:
+            q_proj = db.query(TelecomProject)
+            conds = []
+            if po_set:
+                conds.append(TelecomProject.po_no.in_(list(po_set)))
+            if site_set:
+                conds.append(TelecomProject.site_id.in_(list(site_set)))
+            for p in q_proj.filter(or_(*conds)).all():
+                p_po = str(p.po_no or "").strip().lower()
+                p_site = str(p.site_id or "").strip().lower()
+                info = {
+                    "siteName": p.site_name or "",
+                    "projectType": p.project_type or "",
+                    "subProjectType": p.sub_project_type or "",
+                    "projectId": p.project_id or "",
+                }
+                if p_po and p_site:
+                    proj_by_pair[(p_po, p_site)] = info
+                if p_site and p_site not in proj_by_site:
+                    proj_by_site[p_site] = info
+                if p_po and p_po not in proj_by_po:
+                    proj_by_po[p_po] = info
+    except Exception:
+        pass
+
+    data = []
+    for r in rows:
+        r_po = str(r.po_no or "").strip()
+        r_site = str(r.site_id or "").strip()
+        pinfo = (
+            proj_by_pair.get((r_po.lower(), r_site.lower()))
+            or proj_by_site.get(r_site.lower())
+            or proj_by_po.get(r_po.lower())
+            or {}
+        )
+        date_str = r.activity_date.strftime("%d-%m-%Y") if r.activity_date else ""
+
+        ptw_specs = [
+            ("e", "E-PTW", bool(r.e_ptw), r.e_ptw_id, r.eptw_name),
+            ("h", "H-PTW", bool(r.h_ptw), r.h_ptw_id, r.hptw_name),
+            ("m", "M-PTW", bool(r.m_ptw), r.m_ptw_id, r.mptw_name),
+        ]
+        for ptw_key, ptw_label, enabled, ptw_id_val, ptw_name_val in ptw_specs:
+            if not enabled:
+                continue
+            clean_ptw_id = str(ptw_id_val or "").strip()
+            clean_name = str(ptw_name_val or "").strip() or str(r.supervisor_name or "").strip()
+            data.append({
+                "id": f"{r.id}-{ptw_key}",
+                "taskId": r.id,
+                "ptwKey": ptw_key,
+                "date": date_str,
+                "siteName": pinfo.get("siteName") or "",
+                "siteId": r_site,
+                "poNo": r_po,
+                "projectType": pinfo.get("projectType") or "",
+                "subProjectType": pinfo.get("subProjectType") or "",
+                "ptwType": ptw_label,
+                "ptwNumber": clean_ptw_id,
+                "ptwStatus": "Issued" if clean_ptw_id else "Pending",
+                "supervisor": clean_name,
+            })
+
+    return {"success": True, "count": len(data), "data": data}
+
+
+@router.patch("/mis/ptw/{task_id}", summary="Update PTW ID on task table from MIS PTW page")
+@router.post("/mis/ptw/{task_id}", summary="Update PTW ID on task table from MIS PTW page (POST alias)", include_in_schema=False)
+def update_mis_ptw_id(
+    task_id: int,
+    payload: dict,
+    db: Session = Depends(get_project_db),
+):
+    from app.models.commercial_project import ProjectTask
+
+    rec = db.query(ProjectTask).filter(ProjectTask.id == task_id).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+
+    raw_key = str(payload.get("ptwKey") or payload.get("ptw_key") or payload.get("ptwType") or payload.get("ptw_type") or "").strip().lower()
+    raw_id = payload.get("ptwId") if "ptwId" in payload else (payload.get("ptw_id") if "ptw_id" in payload else payload.get("ptwNumber", ""))
+    clean_id = str(raw_id or "").strip() or None
+
+    if raw_key in ("e", "e-ptw", "eptw"):
+        rec.e_ptw_id = clean_id
+        ptw_key, ptw_type = "e", "E-PTW"
+    elif raw_key in ("h", "h-ptw", "hptw"):
+        rec.h_ptw_id = clean_id
+        ptw_key, ptw_type = "h", "H-PTW"
+    elif raw_key in ("m", "m-ptw", "mptw"):
+        rec.m_ptw_id = clean_id
+        ptw_key, ptw_type = "m", "M-PTW"
+    else:
+        raise HTTPException(status_code=400, detail="Valid ptwType/ptwKey (E-PTW, H-PTW, or M-PTW) is required")
+
+    db.commit()
+    db.refresh(rec)
+
+    return {
+        "success": True,
+        "taskId": rec.id,
+        "ptwKey": ptw_key,
+        "ptwType": ptw_type,
+        "ptwNumber": clean_id or "",
+        "ptwStatus": "Issued" if clean_id else "Pending",
     }
 
 

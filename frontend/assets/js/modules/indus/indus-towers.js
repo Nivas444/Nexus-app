@@ -427,6 +427,26 @@
         const matched = masterCustomerData.find(c => String(c.customer_id || c.id) === String(customerId));
         if (matched) window.currentCustomerContext = matched;
       }
+    } else if (customerName && String(customerName).trim()) {
+      let resolvedId = null;
+      if (typeof masterCustomerData !== 'undefined' && Array.isArray(masterCustomerData)) {
+        const cleanLow = String(customerName).trim().toLowerCase();
+        const matched = masterCustomerData.find(c =>
+          String(c.customerName || c.customer_name || c.legalName || '').trim().toLowerCase() === cleanLow
+        );
+        if (matched) {
+          resolvedId = matched.customer_id || matched.id || null;
+          window.currentCustomerContext = matched;
+        }
+      }
+      if (resolvedId !== null) {
+        window.currentCustomerId = resolvedId;
+        try { sessionStorage.setItem('nexus_active_customer_id', String(resolvedId)); } catch (e) {}
+      } else {
+        window.currentCustomerId = null;
+        window.currentCustomerContext = null;
+        try { sessionStorage.removeItem('nexus_active_customer_id'); } catch (e) {}
+      }
     }
     const displayName = window.currentCustomerName || (function() {
       try { return sessionStorage.getItem('nexus_active_customer_name') || ''; } catch (e) { return ''; }
@@ -436,7 +456,10 @@
       currentIndusSubpage = 'site';
       activeColumnFilters = {};
     }
-    // Always clear previous customer's in-memory arrays before rendering
+    // Always clear previous customer's in-memory arrays & project context before rendering
+    window.currentViewedProjectId = null;
+    window.currentViewedProjectType = '';
+    window.currentViewedSubProjectType = '';
     indusSiteData = [];
     indusProductsData = [];
     indusInfraData = [];

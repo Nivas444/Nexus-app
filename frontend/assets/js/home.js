@@ -1137,18 +1137,26 @@ window.loadMisWorklistFromApi = async function(forceRefresh = false) {
   if (window._fetchingMisWorklist && !forceRefresh) return;
   window._fetchingMisWorklist = true;
   try {
-    const res = await fetch('/api/v1/commercial/dpr');
-    if (res.ok) {
-      const json = await res.json();
+    const token = localStorage.getItem('nexus_access_token') || sessionStorage.getItem('nexus_access_token') || '';
+    const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
+    const [ptwRes, dprRes] = await Promise.all([
+      fetch('/api/v1/commercial/mis/ptw', { headers, cache: 'no-store' }).catch(() => null),
+      fetch('/api/v1/commercial/dpr', { headers, cache: 'no-store' }).catch(() => null)
+    ]);
+    if (ptwRes && ptwRes.ok) {
+      const ptwJson = await ptwRes.json();
+      window.misPtwDataStore = Array.isArray(ptwJson.data) ? ptwJson.data : [];
+    } else if (dprRes && dprRes.ok) {
+      window.misPtwDataStore = [];
+    }
+    if (dprRes && dprRes.ok) {
+      const json = await dprRes.json();
       const rows = Array.isArray(json.data) ? json.data : [];
-      window.misPtwDataStore = rows.filter(r =>
-        Boolean((r.ptwType && String(r.ptwType).trim()) || (r.ptwNumber && String(r.ptwNumber).trim()) || (r.ptwStatus && String(r.ptwStatus).trim()))
-      );
       window.misQaDataStore = rows.filter(r =>
         Boolean((r.status && String(r.status).trim()) || (r.auditEngineer && String(r.auditEngineer).trim()))
       );
-      window._misWorklistLoaded = true;
     }
+    window._misWorklistLoaded = true;
   } catch (err) {
     console.warn('Error loading MIS PTW/QA records:', err);
   } finally {
@@ -1158,6 +1166,43 @@ window.loadMisWorklistFromApi = async function(forceRefresh = false) {
   if ((role === 'MIS' || role === 'MIS Manager') && currentModule === 'worklist') {
     if (typeof loadWorklistDataset === 'function') loadWorklistDataset();
     if (typeof renderWorklistTableBody === 'function') renderWorklistTableBody();
+  }
+};
+
+window.saveMisPtwNumber = async function(taskId, ptwKey, inputId) {
+  const inp = document.getElementById(inputId);
+  const ptwVal = inp ? String(inp.value || '').trim() : '';
+  if (!taskId || !ptwKey) return;
+  try {
+    const token = localStorage.getItem('nexus_access_token') || sessionStorage.getItem('nexus_access_token') || '';
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    const res = await fetch(`/api/v1/commercial/mis/ptw/${encodeURIComponent(taskId)}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ ptwKey: ptwKey, ptwId: ptwVal })
+    });
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw new Error(errJson.detail || `Failed to save PTW ID (${res.status})`);
+    }
+    const json = await res.json();
+    const rowId = `${taskId}-${ptwKey}`;
+    if (Array.isArray(window.misPtwDataStore)) {
+      const target = window.misPtwDataStore.find(r => String(r.id) === rowId);
+      if (target) {
+        target.ptwNumber = json.ptwNumber || '';
+        target.ptwStatus = json.ptwStatus || (ptwVal ? 'Issued' : 'Pending');
+      }
+    }
+    if (typeof loadWorklistDataset === 'function') loadWorklistDataset();
+    if (typeof renderWorklistTableBody === 'function') renderWorklistTableBody();
+    if (typeof showToast === 'function') {
+      showToast(ptwVal ? `PTW ID (${ptwVal}) saved successfully.` : 'PTW ID cleared.');
+    }
+  } catch (err) {
+    console.error('Error saving MIS PTW ID:', err);
+    if (typeof showToast === 'function') showToast(err.message || 'Failed to save PTW ID.');
   }
 };
 
@@ -15869,11 +15914,13 @@ window.openPmProjectDetailsModal = function(rowId) {
     if (isNewBuild) {
       if (newBuildLayout) newBuildLayout.style.display = 'grid';
       if (nonNewBuildLayout) nonNewBuildLayout.style.display = 'none';
-      modal.style.width = '1260px';
+      modal.style.width = '1340px';
+      modal.style.maxWidth = '96vw';
     } else {
       if (newBuildLayout) newBuildLayout.style.display = 'none';
       if (nonNewBuildLayout) nonNewBuildLayout.style.display = 'grid';
-      modal.style.width = '1040px';
+      modal.style.width = '1120px';
+      modal.style.maxWidth = '96vw';
     }
   }
 
@@ -15967,6 +16014,74 @@ window.openPmProjectDetailsModal = function(rowId) {
     modal.style.display = 'block';
     overlay.style.display = 'flex';
   }
+
+  // Configure Edit/Save icon & read-only state (Projects module / Project ID tab opens read-only by default)
+  const isNewProjectOnboarding = (currentModule === 'worklist' && currentWorklistView === 'new_project');
+  const btnEditToggle = document.getElementById('btnPmProjectDetailsEditToggle');
+  const btnSubmitWrap = document.getElementById('btnPmProjectSubmit')?.parentElement;
+  if (isNewProjectOnboarding) {
+    if (btnEditToggle) btnEditToggle.style.display = 'none';
+    if (btnSubmitWrap) btnSubmitWrap.style.display = 'flex';
+    isPmProjectDetailsEditing = true;
+    window.setPmProjectDetailsReadOnly(false);
+  } else {
+    if (btnEditToggle) btnEditToggle.style.display = 'inline-flex';
+    if (btnSubmitWrap) btnSubmitWrap.style.display = 'none';
+    isPmProjectDetailsEditing = false;
+    window.setPmProjectDetailsReadOnly(true);
+  }
+};
+
+let isPmProjectDetailsEditing = false;
+
+window.setPmProjectDetailsReadOnly = function(isReadOnly) {
+  const editableSelects = document.querySelectorAll('#pmTowerTypeSelect, #pmTowerHeightSelect, #pmSbcSelect, #pmWindSpeedSelect');
+  editableSelects.forEach(sel => {
+    sel.disabled = !!isReadOnly;
+  });
+
+  const toggleSwitches = document.querySelectorAll('#pmProjectDetailsModal .pm-project-toggle-switch');
+  toggleSwitches.forEach(sw => {
+    if (isReadOnly) {
+      sw.classList.add('disabled');
+    } else {
+      sw.classList.remove('disabled');
+    }
+    const chk = sw.querySelector('input[type="checkbox"]');
+    if (chk) {
+      chk.disabled = !!isReadOnly;
+    }
+  });
+
+  const txtPlanningBoq = document.getElementById('pmPlanningBoqBox');
+  if (txtPlanningBoq) {
+    txtPlanningBoq.readOnly = !!isReadOnly;
+    txtPlanningBoq.disabled = !!isReadOnly;
+    txtPlanningBoq.style.background = isReadOnly ? '#f8fafc' : '#ffffff';
+    txtPlanningBoq.style.color = isReadOnly ? '#64748b' : '#0f172a';
+    txtPlanningBoq.style.cursor = isReadOnly ? 'not-allowed' : 'text';
+  }
+
+  const imgIcon = document.getElementById('imgPmProjectDetailsEditIcon');
+  const btnToggle = document.getElementById('btnPmProjectDetailsEditToggle');
+  if (imgIcon) {
+    imgIcon.src = isReadOnly ? 'icons/Edit.svg' : 'icons/Save.svg';
+    imgIcon.alt = isReadOnly ? 'Edit' : 'Save';
+  }
+  if (btnToggle) {
+    btnToggle.title = isReadOnly ? 'Edit Project Details' : 'Save Changes';
+    btnToggle.setAttribute('aria-label', isReadOnly ? 'Edit' : 'Save');
+  }
+};
+
+window.togglePmProjectDetailsEditSave = async function() {
+  if (!isPmProjectDetailsEditing) {
+    isPmProjectDetailsEditing = true;
+    window.setPmProjectDetailsReadOnly(false);
+    if (typeof showToast === 'function') showToast('Edit mode enabled');
+  } else {
+    await window.savePmProjectDetails({ fromEditSaveIcon: true });
+  }
 };
 
 window.closePmProjectModal = function() {
@@ -16039,7 +16154,8 @@ window.resolvePoGbpaToggles = async function(poNo, customerName) {
   return { hasMaterial: false, hasInfra: false, resolved: false };
 };
 
-window.savePmProjectDetails = async function() {
+window.savePmProjectDetails = async function(options) {
+  const fromEditSaveIcon = !!(options && options.fromEditSaveIcon);
   const isNewBuild = activePmModalRow ? ((activePmModalRow.projectType || '').trim().toLowerCase() === 'new build') : true;
 
   const getToggleVal = (nbId, nonNbId) => {
@@ -16077,7 +16193,10 @@ window.savePmProjectDetails = async function() {
   const windSpeedVal = document.getElementById('pmWindSpeedSelect')?.value || '';
   const planningBoqVal = document.getElementById('pmPlanningBoqBox')?.value || '';
 
-  const targetStatus = hasGbpaInfra ? 'YTS' : 'WIP';
+  const existingStatus = activePmModalRow ? String(activePmModalRow.projectStatus || activePmModalRow.status || '').trim() : '';
+  const targetStatus = (fromEditSaveIcon && existingStatus && existingStatus.toLowerCase() !== 'new' && existingStatus.toLowerCase() !== 'new project')
+    ? existingStatus
+    : (hasGbpaInfra ? 'YTS' : 'WIP');
 
   const updatedSettings = {
     siteSurvey: isSiteSurvey,
@@ -16239,6 +16358,20 @@ window.savePmProjectDetails = async function() {
       } catch(e) {}
     }
 
+    // Update projectsMainData if present so Projects landing table reflects edits immediately
+    if (typeof projectsMainData !== 'undefined' && Array.isArray(projectsMainData)) {
+      projectsMainData.forEach(r => {
+        if ((sName && String(r.siteName || '').trim().toLowerCase() === sName) ||
+            (sId && String(r.siteId || '').trim().toLowerCase() === sId) ||
+            (pId && String(r.projectId || '').trim().toLowerCase() === pId) ||
+            String(r.id) === String(activePmModalRow.id)) {
+          r.projectStatus = finalStatus;
+          r.status = finalStatus;
+          Object.assign(r, updatedSettings);
+        }
+      });
+    }
+
     try {
       localStorage.setItem('siteFeatureSettingsMap', JSON.stringify(siteFeatureSettingsMap));
     } catch(e) {}
@@ -16248,6 +16381,28 @@ window.savePmProjectDetails = async function() {
   try {
     localStorage.setItem('pmProjectFeatureSettings', JSON.stringify(pmProjectFeatureSettings));
   } catch(e) {}
+
+  if (fromEditSaveIcon) {
+    isPmProjectDetailsEditing = false;
+    window.setPmProjectDetailsReadOnly(true);
+    if (typeof NexusApi !== 'undefined' && typeof NexusApi.clearCache === 'function') {
+      try { NexusApi.clearCache(); } catch (e) {}
+    }
+    if (currentModule === 'projects') {
+      if (typeof renderApp === 'function') renderApp();
+      if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+    } else {
+      loadWorklistDataset();
+      renderApp();
+      renderWorklistFooter();
+    }
+    if (typeof showSvgSuccessPopup === 'function') {
+      showSvgSuccessPopup('Project details updated successfully!', 'Task Completed');
+    } else if (typeof showToast === 'function') {
+      showToast('Project details updated successfully!');
+    }
+    return;
+  }
 
   const role = getAuthenticatedUserRole();
   if (role === 'Project Manager') {
@@ -19422,6 +19577,11 @@ window.openProjectPlanModal = function() {
     if (selType) selType.value = '';
     const rowAct = document.getElementById('rowPmPlanActivity');
     if (rowAct) rowAct.style.display = 'none';
+    const selAct = document.getElementById('selPmPlanActivity');
+    if (selAct && typeof window.populatePmTaskOptions === 'function') {
+      const firstSelected = (currentDataset || []).find(r => r.selected) || window.activePmProjectRow || null;
+      window.populatePmTaskOptions(selAct, firstSelected);
+    }
     const rowMove = document.getElementById('rowPmPlanMoveTo');
     if (rowMove) rowMove.style.display = 'none';
     const rowWh = document.getElementById('rowPmPlanWhLocation');
@@ -19847,7 +20007,76 @@ window.submitMembersTask = function() {
   openPmTaskModal(selectedMembers);
 };
 
-window.openPmTaskModal = function(selectedMembers) {
+window.populatePmTaskOptions = async function(selectEl, projectRow) {
+  if (!selectEl) return;
+
+  // Resolve the target project row
+  let row = projectRow || window.activePmProjectRow || activePmModalRow || null;
+  if (!row && typeof selectedProjectId !== 'undefined' && selectedProjectId) {
+    row =
+      (typeof pmStatusDataStore !== 'undefined' && Array.isArray(pmStatusDataStore)
+        ? pmStatusDataStore.find(r => String(r.id) === String(selectedProjectId) || String(r.projectId) === String(selectedProjectId))
+        : null) ||
+      (typeof commercialWorklistData !== 'undefined' && Array.isArray(commercialWorklistData)
+        ? commercialWorklistData.find(r => String(r.id) === String(selectedProjectId) || String(r.projectId) === String(selectedProjectId))
+        : null) ||
+      (typeof projectsMainData !== 'undefined' && Array.isArray(projectsMainData)
+        ? projectsMainData.find(r => String(r.id) === String(selectedProjectId) || String(r.projectId) === String(selectedProjectId))
+        : null);
+  }
+  if (!row && Array.isArray(currentDataset)) {
+    row = currentDataset.find(r => r.selected) || null;
+  }
+
+  // 1. Check Site Survey toggle for this project
+  const feat = (row && typeof getSiteFeatureSettings === 'function') ? getSiteFeatureSettings(row) : {};
+  const allowSurvey = Boolean(feat && feat.siteSurvey);
+
+  // 2. Check GBPA Materials toggle across all items of this project's PO (show MIR if ANY item has materials ON)
+  let allowMir = false;
+  const cleanPo = String((row && (row.poNo || row.po_no)) || '').trim();
+  const cleanCust = String((row && (row.customerName || row.customer)) || '').trim();
+  if (cleanPo && typeof NexusApi !== 'undefined' && NexusApi.commercial && typeof NexusApi.commercial.getCurrentPoGbpaItems === 'function') {
+    try {
+      const matResp = await NexusApi.commercial.getCurrentPoGbpaItems({
+        po_no: cleanPo,
+        toggle: 'materials',
+        customer_name: cleanCust,
+        bypassCache: true
+      });
+      allowMir = !!(matResp && Array.isArray(matResp.data) && matResp.data.length > 0);
+    } catch (e) {
+      console.warn('Failed to check GBPA materials toggle for task options:', e);
+      allowMir = Boolean(feat && feat.tspMaterials);
+    }
+  } else {
+    allowMir = Boolean(feat && feat.tspMaterials);
+  }
+
+  // 3. Build filtered options list
+  const opts = [];
+  if (allowSurvey) {
+    opts.push({ value: 'Survey to be complete', label: 'Survey to be complete' });
+  }
+  if (allowMir) {
+    opts.push({ value: 'MIR to be raise', label: 'MIR to be raise' });
+  }
+  opts.push({ value: 'Project to be complete', label: 'Project to be complete' });
+
+  const prevVal = selectEl.value;
+  selectEl.innerHTML = opts.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
+  if (opts.some(o => o.value === prevVal)) {
+    selectEl.value = prevVal;
+  } else {
+    selectEl.selectedIndex = 0;
+  }
+
+  if (selectEl.id === 'selPmTaskType' && typeof window.onPmTaskTypeChange === 'function') {
+    window.onPmTaskTypeChange();
+  }
+};
+
+window.openPmTaskModal = async function(selectedMembers) {
   window._selectedTaskMembers = selectedMembers || (pmMembersDataStore || []).filter(m => m.selected);
   const overlay = document.getElementById('sideFormOverlay');
   if (!overlay) return;
@@ -19860,7 +20089,9 @@ window.openPmTaskModal = function(selectedMembers) {
   const modal = document.getElementById('pmTaskModal');
   if (modal) {
     const selTask = document.getElementById('selPmTaskType');
-    if (selTask) selTask.selectedIndex = 0;
+    if (selTask) {
+      await window.populatePmTaskOptions(selTask);
+    }
 
     const inpDate = document.getElementById('inpPmTaskDate');
     if (inpDate) {
@@ -20062,9 +20293,9 @@ window.submitPmTaskFinalDetails = async function() {
   const ePtwEnabled = isProjectComplete && Boolean(document.getElementById('chkPmTaskEPtw')?.checked);
   const hPtwEnabled = isProjectComplete && Boolean(document.getElementById('chkPmTaskHPtw')?.checked);
   const mPtwEnabled = isProjectComplete && Boolean(document.getElementById('chkPmTaskMPtw')?.checked);
-  const ePtwId = ePtwEnabled ? (document.getElementById('selPmTaskEPtw')?.value || '').trim() : null;
-  const hPtwId = hPtwEnabled ? (document.getElementById('selPmTaskHPtw')?.value || '').trim() : null;
-  const mPtwId = mPtwEnabled ? (document.getElementById('selPmTaskMPtw')?.value || '').trim() : null;
+  const eptwName = ePtwEnabled ? (document.getElementById('selPmTaskEPtw')?.value || '').trim() : null;
+  const hptwName = hPtwEnabled ? (document.getElementById('selPmTaskHPtw')?.value || '').trim() : null;
+  const mptwName = mPtwEnabled ? (document.getElementById('selPmTaskMPtw')?.value || '').trim() : null;
 
   const selectedMembers = (Array.isArray(window._selectedTaskMembers) && window._selectedTaskMembers.length > 0)
     ? window._selectedTaskMembers
@@ -20091,9 +20322,12 @@ window.submitPmTaskFinalDetails = async function() {
     ePtw: ePtwEnabled,
     hPtw: hPtwEnabled,
     mPtw: mPtwEnabled,
-    ePtwId: ePtwId,
-    hPtwId: hPtwId,
-    mPtwId: mPtwId,
+    eptwName: eptwName,
+    hptwName: hptwName,
+    mptwName: mptwName,
+    ePtwId: null,
+    hPtwId: null,
+    mPtwId: null,
     poNo: poNo,
     siteId: siteId,
     members: selectedMembers.map(m => ({
@@ -40993,13 +41227,30 @@ window.savePmEditProjectUpdate = async function() {
     console.error('Failed to update telecom_project in project db:', err);
   }
 
-  // 3. Update in-memory pmStatusDataStore and localStorage
+  // 3. Update in-memory pmStatusDataStore, commercialWorklistData, and localStorage
   const selectedIds = new Set(selectedRows.map(r => String(r.id)));
+  const selectedProjIds = new Set(selectedRows.map(r => String(r.projectId || '').trim().toLowerCase()).filter(Boolean));
+  const selectedSiteIds = new Set(selectedRows.map(r => String(r.siteId || '').trim().toLowerCase()).filter(Boolean));
+
+  const matchesSelectedRow = (r) => {
+    if (!r) return false;
+    if (selectedIds.has(String(r.id))) return true;
+    const pid = String(r.projectId || r.project_id || '').trim().toLowerCase();
+    if (pid && selectedProjIds.has(pid)) return true;
+    const sid = String(r.siteId || r.site_id || '').trim().toLowerCase();
+    const pno = String(r.poNo || r.po_no || '').trim().toLowerCase();
+    if (sid && selectedSiteIds.has(sid) && selectedRows.some(s => String(s.poNo || s.po_no || '').trim().toLowerCase() === pno)) {
+      return true;
+    }
+    return false;
+  };
 
   if (typeof pmStatusDataStore !== 'undefined' && Array.isArray(pmStatusDataStore)) {
     pmStatusDataStore.forEach(r => {
-      if (selectedIds.has(String(r.id)) || (r.projectId && selectedRows.some(s => s.projectId === r.projectId))) {
+      if (matchesSelectedRow(r)) {
         r.status = targetStatus;
+        r.projectStatus = targetStatus;
+        r.project_status = targetStatus;
         r.supportRequired = supportVal;
         r.pendingWith = pendingWithVal;
         r.remarks = remarksVal;
@@ -41011,19 +41262,51 @@ window.savePmEditProjectUpdate = async function() {
     } catch(e) {}
   }
 
-  // Switch to the target status tab so the user sees the moved row in its new tab
-  currentWorklistView = targetStatus.toLowerCase();
+  if (typeof commercialWorklistData !== 'undefined' && Array.isArray(commercialWorklistData)) {
+    commercialWorklistData.forEach(r => {
+      if (matchesSelectedRow(r)) {
+        r.status = targetStatus;
+        r.projectStatus = targetStatus;
+        r.project_status = targetStatus;
+        r.supportRequired = supportVal;
+        r.pendingWith = pendingWithVal;
+        r.remarks = remarksVal;
+        r.selected = false;
+      }
+    });
+    try {
+      localStorage.setItem('commercialWorklistData', JSON.stringify(commercialWorklistData));
+    } catch(e) {}
+  }
+
+  if (typeof NexusApi !== 'undefined' && typeof NexusApi.clearCache === 'function') {
+    try { NexusApi.clearCache(); } catch (e) {}
+  }
+
+  // Switch immediately to the target status view and update green banner + table + footer without refresh
+  const targetViewKey = targetStatus.toLowerCase();
+  if (['yts', 'wip', 'hold', 'nr'].includes(targetViewKey)) {
+    currentWorklistView = targetViewKey;
+  }
   activeColumnFilters = {};
   updateURL();
 
   closePmEditProjectUpdateModal();
-  loadWorklistDataset();
+  if (typeof renderApp === 'function') {
+    renderApp();
+  } else {
+    loadWorklistDataset();
+    renderWorklistToolbar();
+    renderWorklistTableHead();
+    renderWorklistFooter();
+  }
   applyFiltersAndRender();
-  renderWorklistToolbar();
-  renderWorklistFooter();
+  if (typeof renderActiveProjectsDashboard === 'function' && isActiveProjectsDashboardOpen) {
+    renderActiveProjectsDashboard();
+  }
 
   const statusDisplayName = targetStatus === 'NR' ? 'NR' : targetStatus;
-  showToast(`Record updated & saved to telecom_project (${statusDisplayName})!`);
+  showToast(`Record moved to ${statusDisplayName} - Project!`);
 };
 
 window.editSelectedPmRow = function() {
@@ -47772,7 +48055,12 @@ function applyFiltersAndRender() {
         </tr>
       `).join('');
     } else {
-      tbody.innerHTML = rows.map(r => `
+      tbody.innerHTML = rows.map(r => {
+        const safePtwVal = String(r.ptwNumber || r.ptwNo || '').replace(/"/g, '&quot;');
+        const inputId = `inpMisPtwId_${r.taskId || r.id || ''}_${r.ptwKey || 'e'}`;
+        const hasTaskLink = Boolean(r.taskId && r.ptwKey);
+        const statusColor = (String(r.ptwStatus || '').toLowerCase() === 'issued') ? '#16a34a' : '#d97706';
+        return `
         <tr data-row-id="${r.id || ''}">
           <td style="text-align: center !important; padding: 10px 8px;">${r.date || ''}</td>
           <td style="text-align: left !important; padding: 10px 12px; font-weight: 500;">${r.siteName || ''}</td>
@@ -47780,12 +48068,25 @@ function applyFiltersAndRender() {
           <td style="text-align: center !important; padding: 10px 8px;">${r.poNo || ''}</td>
           <td style="text-align: center !important; padding: 10px 8px;">${r.projectType || ''}</td>
           <td style="text-align: left !important; padding: 10px 10px;">${r.subProjectType || ''}</td>
-          <td style="text-align: center !important; padding: 10px 8px;">${r.ptwType || ''}</td>
-          <td style="text-align: center !important; padding: 10px 8px;">${r.ptwNumber || r.ptwNo || ''}</td>
-          <td style="text-align: center !important; padding: 10px 8px; font-weight: 600;">${r.ptwStatus || ''}</td>
+          <td style="text-align: center !important; padding: 10px 8px; font-weight: 600;">${r.ptwType || ''}</td>
+          <td style="text-align: center !important; padding: 6px 8px;">
+            ${hasTaskLink ? `
+              <div style="display: inline-flex; align-items: center; gap: 6px; width: 100%; justify-content: center;">
+                <input type="text" id="${inputId}" value="${safePtwVal}" placeholder="Enter PTW ID"
+                  onkeydown="if(event.key==='Enter'){event.preventDefault(); saveMisPtwNumber(${Number(r.taskId)}, '${r.ptwKey}', '${inputId}');}"
+                  style="width: 120px; height: 30px; padding: 2px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.85rem; color: #0f172a; text-align: center; outline: none; box-sizing: border-box;">
+                <button type="button" onclick="saveMisPtwNumber(${Number(r.taskId)}, '${r.ptwKey}', '${inputId}')" title="Save PTW ID" aria-label="Save PTW ID"
+                  style="background: transparent; border: none; padding: 2px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                  <img src="icons/Save.svg" alt="Save" style="width: 18px; height: 18px; display: block;">
+                </button>
+              </div>
+            ` : (r.ptwNumber || r.ptwNo || '')}
+          </td>
+          <td style="text-align: center !important; padding: 10px 8px; font-weight: 600; color: ${statusColor};">${r.ptwStatus || ''}</td>
           <td style="text-align: left !important; padding: 10px 10px;">${r.supervisor || r.updateBy || ''}</td>
         </tr>
-      `).join('');
+      `;
+      }).join('');
     }
     return;
   }
@@ -68565,27 +68866,34 @@ window.openProjectDocSidePanel = async function() {
     tbody.innerHTML = `<tr><td style="text-align: center; color: #94a3b8; padding: 24px;">Loading approval history...</td></tr>`;
   }
 
-  // Fetch only this project's approval history
-  if (typeof NexusApi !== 'undefined' && NexusApi.indusProjects) {
+  // Fetch only this project's survey report / approval history (strictly isolated by customer + sub_project_type)
+  const scopedSubType = String(window.currentViewedSubProjectType || '').trim();
+  if (scopedSubType && typeof NexusApi !== 'undefined' && NexusApi.indusProjects) {
     try {
       const activeCid = (typeof window.getActiveCustomerId === 'function') ? window.getActiveCustomerId() : null;
       const activeCname = (typeof window.getActiveGbpaCustomerName === 'function') ? window.getActiveGbpaCustomerName() : '';
       const resp = await NexusApi.indusProjects.getApprovals({
         ...(activeCid ? { customer_id: activeCid } : {}),
         ...(activeCname ? { customer_name: activeCname, company_name: activeCname } : {}),
-        sub_project_type: window.currentViewedSubProjectType,
+        sub_project_type: scopedSubType,
+        bypassCache: true,
         page: 1,
         page_size: 500
       });
       const items = (resp && (resp.items || resp)) || [];
-      indusProjectDocData = items.map(item => ({
-        id: item.sub_project_type_detail_id || item.id,
-        description: item.description || item.observation || item.remarks || ''
-      }));
+      const targetSubLow = scopedSubType.toLowerCase();
+      indusProjectDocData = items
+        .filter(item => String(item.sub_project_type || item.subProjectType || '').trim().toLowerCase() === targetSubLow)
+        .map(item => ({
+          id: item.sub_project_type_detail_id || item.id,
+          description: item.description || item.observation || item.remarks || ''
+        }));
     } catch (err) {
       console.warn('Failed to load project approvals:', err);
       indusProjectDocData = [];
     }
+  } else {
+    indusProjectDocData = [];
   }
 
   renderProjectDocTable();

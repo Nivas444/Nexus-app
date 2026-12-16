@@ -580,26 +580,21 @@ class IndusProjectRepository:
         query = self.db.query(IndusCustomerProjectTypeSupply)
 
         if customer_id is not None or (customer_name and customer_name.strip()):
-            _, resolved_cname = resolve_customer_scope(
+            query = apply_customer_filter(
+                query,
+                IndusCustomerProjectTypeSupply,
                 self.db,
                 customer_id=customer_id,
                 customer_name=customer_name,
-                require_customer=False,
             )
-            target_names = set()
-            if resolved_cname and resolved_cname.strip():
-                target_names.add(resolved_cname.strip().lower())
-            if customer_name and customer_name.strip():
-                target_names.add(customer_name.strip().lower())
-            if target_names:
-                conds = [func.lower(func.trim(IndusCustomerProjectTypeSupply.customer_name)) == n for n in target_names]
-                if "indus towers ltd" in target_names or "indus tower ltd" in target_names:
-                    conds.append(func.lower(func.trim(IndusCustomerProjectTypeSupply.customer_name)) == "indus tower ltd")
-                    conds.append(func.lower(func.trim(IndusCustomerProjectTypeSupply.customer_name)) == "indus towers ltd")
-                query = query.filter(or_(*conds))
 
-        if sub_project_type:
-            query = query.filter(IndusCustomerProjectTypeSupply.sub_project_type.ilike(sub_project_type.strip()))
+        if sub_project_type is not None:
+            clean_sub = sub_project_type.strip()
+            if not clean_sub:
+                return []
+            query = query.filter(
+                func.lower(func.trim(func.coalesce(IndusCustomerProjectTypeSupply.sub_project_type, ""))) == clean_sub.lower()
+            )
 
         if search:
             search_pattern = f"%{search.strip()}%"
@@ -621,8 +616,14 @@ class IndusProjectRepository:
 
     def create_approval(self, obj_in: IndusProjectApprovalCreate) -> IndusCustomerProjectTypeSupply:
         try:
-            raw_cust = obj_in.customer_name or obj_in.customerName or "Indus Tower Ltd"
-            cust_name = resolve_customer_name(self.db, raw_cust)
+            resolved_cid, resolved_cname = resolve_customer_scope(
+                self.db,
+                customer_id=getattr(obj_in, "customer_id", None),
+                customer_name=obj_in.customer_name or obj_in.customerName,
+                require_customer=False,
+            )
+            raw_cust = obj_in.customer_name or obj_in.customerName or ""
+            cust_name = resolved_cname or (raw_cust.strip() if raw_cust else None)
             comp_name = (obj_in.company_name or obj_in.companyName or "Nexus").strip()
             sub_type = (obj_in.sub_project_type or obj_in.subProjectType or "").strip()
             desc_val = (obj_in.description or "").strip()
@@ -630,6 +631,7 @@ class IndusProjectRepository:
             rem_val = (obj_in.remarks or "").strip()
 
             db_obj = IndusCustomerProjectTypeSupply(
+                customer_id=resolved_cid,
                 company_name=comp_name,
                 customer_name=cust_name,
                 sub_project_type=sub_type,

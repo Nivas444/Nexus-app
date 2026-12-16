@@ -3885,6 +3885,8 @@ def list_srn_infra_items(
             "ageing": f"{r.boq_ageing} Days" if r.boq_ageing is not None else "",
             "remarks": r.remarks or "",
             "documents": r.documents or None,
+            "receivedLocation": r.received_location or "",
+            "receivedBy": r.received_by or "",
             "materialDispatchDate": r.document_date.strftime("%Y-%m-%d") if r.document_date else "",
             "dispatchDate": r.document_date.strftime("%Y-%m-%d") if r.document_date else ""
         })
@@ -4246,11 +4248,12 @@ def update_stn_dispatch_details(
     row_id = payload.get("id")
     stn_no = payload.get("stnNo") or payload.get("stn_no")
     dispatch_location = payload.get("dispatchLocation") or payload.get("receivedLocation") or payload.get("received_location") or payload.get("location") or ""
-    receipt_name = payload.get("receiptName") or payload.get("receivedBy") or payload.get("received_by") or ""
+    warehouse_location = payload.get("warehouseLocation") or payload.get("warehouse_location") or ""
+    receipt_name = payload.get("receivedBy") or payload.get("received_by") or payload.get("receiptName") or ""
 
     is_warehouse = str(dispatch_location).strip().lower() == "warehouse"
     final_location = "Warehouse" if is_warehouse else str(dispatch_location).strip()
-    final_receipt_name = None if is_warehouse else (str(receipt_name).strip() or None)
+    final_receipt_name = (str(warehouse_location or receipt_name).strip() or None) if is_warehouse else (str(receipt_name).strip() or None)
 
     req_status = payload.get("status")
     final_status = str(req_status).strip() if req_status else "Dispatch Approval Pending"

@@ -11525,6 +11525,8 @@ function normalizeWorklistSrnItem(item, idx = 0) {
     boqNo: item.boqNo || '',
     boqDate: item.boqDate || '',
     infraDescription: item.infraDescription || item.infra_description || '',
+    receivedLocation: item.receivedLocation || item.received_location || '',
+    receivedBy: item.receivedBy || item.received_by || '',
     dispatchDate: item.dispatchDate || item.materialDispatchDate || item.material_dispatch_date || item.documentDate || '',
     materialDispatchDate: item.materialDispatchDate || item.dispatchDate || item.material_dispatch_date || item.documentDate || '',
     qty: hasQtyVal ? normalizeWorklistQtyVal(item.qty) : '',
@@ -15937,14 +15939,12 @@ window.openPmProjectDetailsModal = function(rowId) {
     if (isNewBuild) {
       if (newBuildLayout) newBuildLayout.style.display = 'grid';
       if (nonNewBuildLayout) nonNewBuildLayout.style.display = 'none';
-      modal.style.width = '1340px';
-      modal.style.maxWidth = '96vw';
     } else {
       if (newBuildLayout) newBuildLayout.style.display = 'none';
       if (nonNewBuildLayout) nonNewBuildLayout.style.display = 'grid';
-      modal.style.width = '1120px';
-      modal.style.maxWidth = '96vw';
     }
+    modal.style.width = 'min(1480px, 96vw)';
+    modal.style.maxWidth = '96vw';
   }
 
   // Populate respective District and Town from row (Master Site) and keep disabled
@@ -20076,8 +20076,7 @@ window.populatePmTaskOptions = async function(selectEl, projectRow) {
     allowMir = Boolean(feat && feat.tspMaterials);
   }
 
-  // 3. Build filtered options list (Survey -> siteSurvey toggle, MIR -> GBPA materials toggle, Project to be complete -> ptw toggle)
-  const allowProjectComplete = Boolean(feat && feat.ptw);
+  // 3. Build filtered options list (Survey -> siteSurvey toggle, MIR -> GBPA materials toggle, Project to be complete always shown)
   const opts = [];
   if (allowSurvey) {
     opts.push({ value: 'Survey to be complete', label: 'Survey to be complete' });
@@ -20085,20 +20084,14 @@ window.populatePmTaskOptions = async function(selectEl, projectRow) {
   if (allowMir) {
     opts.push({ value: 'MIR to be raise', label: 'MIR to be raise' });
   }
-  if (allowProjectComplete) {
-    opts.push({ value: 'Project to be complete', label: 'Project to be complete' });
-  }
+  opts.push({ value: 'Project to be complete', label: 'Project to be complete' });
 
   const prevVal = selectEl.value;
-  if (opts.length === 0) {
-    selectEl.innerHTML = `<option value="" disabled selected>No tasks enabled</option>`;
+  selectEl.innerHTML = opts.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
+  if (opts.some(o => o.value === prevVal)) {
+    selectEl.value = prevVal;
   } else {
-    selectEl.innerHTML = opts.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
-    if (opts.some(o => o.value === prevVal)) {
-      selectEl.value = prevVal;
-    } else {
-      selectEl.selectedIndex = 0;
-    }
+    selectEl.selectedIndex = 0;
   }
 
   if (selectEl.id === 'selPmTaskType' && typeof window.onPmTaskTypeChange === 'function') {
@@ -40080,17 +40073,22 @@ window.submitSrnShipToForm = async function() {
   }
 
   const savedLoc = isWarehouse ? whLoc : shipTo;
+  const savedReceivedBy = isWarehouse ? whLoc : memberName;
   for (const row of targetRows) {
     row.status = 'To Be Dispatch';
-    row.receivedBy = memberName;
+    row.receivedBy = savedReceivedBy;
+    row.received_by = savedReceivedBy;
     row.receivedLocation = savedLoc;
+    row.received_location = savedLoc;
     row.selected = false;
 
     const storeRow = (worklistSrnData || []).find(sr => String(sr.id) === String(row.id));
     if (storeRow) {
       storeRow.status = 'To Be Dispatch';
-      storeRow.receivedBy = memberName;
+      storeRow.receivedBy = savedReceivedBy;
+      storeRow.received_by = savedReceivedBy;
       storeRow.receivedLocation = savedLoc;
+      storeRow.received_location = savedLoc;
       storeRow.selected = false;
     }
 
@@ -40102,7 +40100,7 @@ window.submitSrnShipToForm = async function() {
           id: row.id,
           srnNo: row.srnNo,
           status: 'To Be Dispatch',
-          receivedBy: memberName,
+          receivedBy: savedReceivedBy,
           receivedLocation: savedLoc
         })
       });
@@ -40706,11 +40704,12 @@ window.submitAddStnDispatchForm = async function() {
     const isDispatchReqPending = String(row.status || '').trim().toLowerCase() === 'dispatch request pending';
     const nextStatus = row.status === 'Dispatch Planned' ? 'Dispatched' : row.status;
     const savedDispatchedLoc = isWarehouse ? 'Warehouse' : (row.siteName || 'Site');
+    const savedReceivedBy = isWarehouse ? warehouseLocation : receiptName;
     row.receivedLocation = savedDispatchedLoc;
     row.received_location = savedDispatchedLoc;
     row.warehouseLocation = warehouseLocation;
-    row.receivedBy = receiptName;
-    row.received_by = receiptName;
+    row.receivedBy = savedReceivedBy;
+    row.received_by = savedReceivedBy;
     row.status = nextStatus;
     if (isDispatchReqPending) {
       row.isPermanentHighlighted = true;
@@ -40723,8 +40722,8 @@ window.submitAddStnDispatchForm = async function() {
       storeRow.receivedLocation = savedDispatchedLoc;
       storeRow.received_location = savedDispatchedLoc;
       storeRow.warehouseLocation = warehouseLocation;
-      storeRow.receivedBy = receiptName;
-      storeRow.received_by = receiptName;
+      storeRow.receivedBy = savedReceivedBy;
+      storeRow.received_by = savedReceivedBy;
       storeRow.status = nextStatus;
       if (isDispatchReqPending) {
         storeRow.isPermanentHighlighted = true;
@@ -40743,7 +40742,9 @@ window.submitAddStnDispatchForm = async function() {
           stnNo: row.stnNo,
           projectId: row.projectId || '',
           dispatchLocation: savedDispatchedLoc,
-          receiptName: receiptName,
+          warehouseLocation: warehouseLocation,
+          receiptName: savedReceivedBy,
+          receivedBy: savedReceivedBy,
           status: nextStatus
         })
       });
@@ -42851,7 +42852,7 @@ window.resolveWhMinStatusForSite = function(row) {
     );
     if (match && match.status) return 'Dispatch Pending';
   }
-  return row.materials || '';
+  return row.materials || 'Not Required';
 };
 
 window.exportPmWorklistToCsv = async function() {
@@ -46749,7 +46750,14 @@ function renderWorklistTableHead() {
           <th style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Responsible</span>
-              <button type="button" class="filter-funnel-btn ${activeColumnFilters['receivedLocation'] ? 'has-active-filter' : ''}" data-filter-col="receivedLocation" title="Filter Responsible">&#9660;</button>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['responsible'] ? 'has-active-filter' : ''}" data-filter-col="responsible" title="Filter Responsible">&#9660;</button>
+            </div>
+          </th>
+          <!-- 10. Received By: 22ch, left content, center header, filterable -->
+          <th style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Received By</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['receivedBy'] ? 'has-active-filter' : ''}" data-filter-col="receivedBy" title="Filter Received By">&#9660;</button>
             </div>
           </th>
           <!-- 11. Ageing: 10ch, center, filterable -->
@@ -46835,7 +46843,14 @@ function renderWorklistTableHead() {
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['responsible'] ? 'has-active-filter' : ''}" data-filter-col="responsible" title="Filter Responsible">&#9660;</button>
             </div>
           </th>
-          <!-- 9. Ageing: 10ch, center, filterable -->
+          <!-- 9. Received By: 22ch, left content, center header, filterable -->
+          <th style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Received By</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['receivedBy'] ? 'has-active-filter' : ''}" data-filter-col="receivedBy" title="Filter Received By">&#9660;</button>
+            </div>
+          </th>
+          <!-- 10. Ageing: 10ch, center, filterable -->
           <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Ageing</span>
@@ -50246,7 +50261,7 @@ function applyFiltersAndRender() {
       if (filteredDataset.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="${isStn ? 12 : 11}" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No ${isStn ? 'STN' : 'SRN'} records match the filter criteria.</td>
+            <td colspan="12" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No ${isStn ? 'STN' : 'SRN'} records match the filter criteria.</td>
           </tr>
         `;
         updateWorklistSubmitVisibility();
@@ -50309,10 +50324,15 @@ function applyFiltersAndRender() {
             </td>
             ${(() => {
               const dispResp = isStn ? resolveStnResponsibleLabel(row) : resolveSrnResponsibleLabel(row);
+              const dispReceivedBy = String(row.receivedBy || row.received_by || '').trim();
               return `
             <!-- 9. Responsible: 22ch & left -->
             <td style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${dispResp.replace(/"/g, '&quot;')}">
               ${dispResp}
+            </td>
+            <!-- 10. Received By: 22ch & left -->
+            <td style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${dispReceivedBy.replace(/"/g, '&quot;')}">
+              ${dispReceivedBy}
             </td>
             `;
             })()}

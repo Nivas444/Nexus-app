@@ -741,7 +741,7 @@ class CommercialProjectService:
 
         def _derive_mat_status(rows_list: List[Any], has_tsp: bool) -> str:
             if not rows_list:
-                return "Pending" if has_tsp else ""
+                return "Not Required"
             # When any status is updated/present in Warehouse MIN for this site, show "Dispatch Pending"
             min_statuses = [str(m[9] or "").strip() for m in rows_list if len(m) > 9 and str(m[9] or "").strip()]
             if min_statuses:

@@ -11541,7 +11541,7 @@ let worklistSrnData = [];
 
 async function loadWorklistSrnFromApi() {
   try {
-    const res = await fetch('/api/v1/commercial/srn');
+    const res = await fetch('/api/v1/commercial/srn', { cache: 'no-store' });
     if (res.ok) {
       const json = await res.json();
       if (Array.isArray(json.data)) {
@@ -11710,7 +11710,7 @@ let worklistStnData = [];
 
 async function loadWorklistStnFromApi() {
   try {
-    const res = await fetch('/api/v1/commercial/stn');
+    const res = await fetch('/api/v1/commercial/stn', { cache: 'no-store' });
     if (res.ok) {
       const json = await res.json();
       if (Array.isArray(json.data)) {
@@ -39243,7 +39243,7 @@ function loadWorklistDataset() {
   }
 
   if (currentWorklistView === 'stn') {
-    if (typeof loadWorklistStnFromApi === 'function' && (!worklistStnData || worklistStnData.length === 0 || !window._stnLoadedFromApi)) {
+    if (typeof loadWorklistStnFromApi === 'function') {
       window._stnLoadedFromApi = true;
       loadWorklistStnFromApi();
     }
@@ -40093,7 +40093,7 @@ window.submitSrnShipToForm = async function() {
     }
 
     try {
-      await fetch('/api/v1/commercial/srn/status', {
+      const srnRes = await fetch('/api/v1/commercial/srn/status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -40104,18 +40104,35 @@ window.submitSrnShipToForm = async function() {
           receivedLocation: savedLoc
         })
       });
+      if (srnRes && srnRes.ok) {
+        const srnJson = await srnRes.json();
+        if (srnJson && srnJson.data) {
+          const dbRecBy = srnJson.data.receivedBy !== undefined ? srnJson.data.receivedBy : savedReceivedBy;
+          const dbRecLoc = srnJson.data.receivedLocation !== undefined ? srnJson.data.receivedLocation : savedLoc;
+          row.receivedBy = dbRecBy;
+          row.received_by = dbRecBy;
+          row.receivedLocation = dbRecLoc;
+          row.received_location = dbRecLoc;
+          if (storeRow) {
+            storeRow.receivedBy = dbRecBy;
+            storeRow.received_by = dbRecBy;
+            storeRow.receivedLocation = dbRecLoc;
+            storeRow.received_location = dbRecLoc;
+          }
+        }
+      }
     } catch (e) {
       console.warn('API error updating SRN status to To Be Dispatch:', e);
     }
   }
 
-  try {
-    localStorage.setItem('worklistSrnData', JSON.stringify(worklistSrnData));
-  } catch (e) {}
-
   closeSrnShipToModal();
   showToast(`SRN updated to To Be Dispatch for ${targetRows.length} row(s).`);
-  applyFiltersAndRender();
+  if (typeof loadWorklistSrnFromApi === 'function') {
+    await loadWorklistSrnFromApi();
+  } else {
+    applyFiltersAndRender();
+  }
   renderWorklistToolbar();
   updateWorklistSubmitVisibility();
 };
@@ -40758,6 +40775,22 @@ window.submitAddStnDispatchForm = async function() {
           const nextResp = resJson.data.responsible || resolveStnResponsibleLabel({ status: nextStatus, receivedLocation: savedDispatchedLoc, isPermanentHighlighted: isDispatchReqPending });
           row.responsible = nextResp;
           if (storeRow) storeRow.responsible = nextResp;
+          if (resJson.data.receivedBy !== undefined) {
+            row.receivedBy = resJson.data.receivedBy || '';
+            row.received_by = resJson.data.receivedBy || '';
+            if (storeRow) {
+              storeRow.receivedBy = resJson.data.receivedBy || '';
+              storeRow.received_by = resJson.data.receivedBy || '';
+            }
+          }
+          if (resJson.data.receivedLocation !== undefined) {
+            row.receivedLocation = resJson.data.receivedLocation || '';
+            row.received_location = resJson.data.receivedLocation || '';
+            if (storeRow) {
+              storeRow.receivedLocation = resJson.data.receivedLocation || '';
+              storeRow.received_location = resJson.data.receivedLocation || '';
+            }
+          }
         }
       }
     } catch(e) {
@@ -40767,13 +40800,13 @@ window.submitAddStnDispatchForm = async function() {
     }
   }
 
-  try {
-    localStorage.setItem('worklistStnData', JSON.stringify(worklistStnData));
-  } catch(e) {}
-
   closeAddStnDispatchModal();
   showToast('Ship To details saved successfully.');
-  applyFiltersAndRender();
+  if (typeof loadWorklistStnFromApi === 'function') {
+    await loadWorklistStnFromApi();
+  } else {
+    applyFiltersAndRender();
+  }
   renderWorklistToolbar();
   updateWorklistSubmitVisibility();
 };

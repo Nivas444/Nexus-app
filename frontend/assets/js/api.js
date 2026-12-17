@@ -2459,7 +2459,7 @@
         if (params.sort_by) query.set('sort_by', params.sort_by);
         if (params.sort_desc !== undefined) query.set('sort_desc', params.sort_desc);
         const qs = query.toString();
-        return await request(`/customer/indus/infra${qs ? '?' + qs : ''}`, { method: 'GET' });
+        return await request(`/customer/indus/infra${qs ? '?' + qs : ''}`, { method: 'GET', bypassCache: Boolean(params.bypassCache) });
       },
       async getById(infraId) {
         return await request(`/customer/indus/infra/${infraId}`, { method: 'GET' });

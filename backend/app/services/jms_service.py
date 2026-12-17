@@ -190,6 +190,61 @@ class JmsService:
                 isAddedItem=is_added_item
             ))
 
+        # Also surface any Transport Details item codes for this customer/project that are
+        # missing from the uploaded PO as red rows with qty=0 (isAddedItem=True).
+        if self.master_db is not None and proj and po_lines:
+            try:
+                from sqlalchemy import text as _sql_text
+                present_codes = {str(li.itemCode or "").strip().lower() for li in line_items if li.itemCode}
+                p_cust = str(proj.customer_name or "").strip()
+                p_type = str(proj.project_type or "").strip()
+                p_sub = str(proj.sub_project_type or "").strip()
+                if p_sub or p_type:
+                    tr_rows = self.master_db.execute(_sql_text("""
+                        SELECT t.item_code, t.item_description, g.uom, g.rate
+                        FROM indus_customer_projects_type_additional_transport t
+                        LEFT JOIN customer c ON c.customer_id = t.customer_id
+                        LEFT JOIN LATERAL (
+                            SELECT uom, rate FROM indus_customer_gbpa
+                            WHERE LOWER(TRIM(COALESCE(item_code, ''))) = LOWER(TRIM(COALESCE(t.item_code, '')))
+                            ORDER BY (customer_id = t.customer_id) DESC NULLS LAST
+                            LIMIT 1
+                        ) g ON TRUE
+                        WHERE COALESCE(TRIM(t.item_code), '') <> ''
+                          AND LOWER(COALESCE(t.status, 'active')) NOT LIKE '%in%'
+                          AND (:p_sub = '' OR LOWER(TRIM(COALESCE(t.sub_project_type, ''))) = LOWER(:p_sub))
+                          AND (:p_type = '' OR LOWER(TRIM(COALESCE(t.project_type, ''))) = LOWER(:p_type))
+                          AND (:p_cust = '' OR LOWER(TRIM(COALESCE(c.customer_name, t.customer_name, ''))) = LOWER(:p_cust))
+                    """), {"p_sub": p_sub, "p_type": p_type, "p_cust": p_cust}).fetchall()
+                    virtual_id = -1
+                    for tr_code, tr_desc, g_uom, g_rate in tr_rows:
+                        c_str = str(tr_code or "").strip()
+                        c_low = c_str.lower()
+                        if not c_low or c_low in present_codes:
+                            continue
+                        present_codes.add(c_low)
+                        line_items.append(JmsLineItem(
+                            id=virtual_id,
+                            lineNo="",
+                            itemCode=c_str,
+                            itemName=str(tr_desc or c_str).strip(),
+                            uom=str(g_uom or "Nos").strip(),
+                            rate=float(g_rate or 0),
+                            poQty=0.0,
+                            jmsQty=0.0,
+                            amount=0.0,
+                            netMaterialQty=0.0,
+                            poDifference=0.0,
+                            materialDifference=0.0,
+                            jmsStatus="Not Approved",
+                            highlighted=False,
+                            selected=False,
+                            isAddedItem=True,
+                        ))
+                        virtual_id -= 1
+            except Exception:
+                pass
+
         # Expense sum already fetched in _get_project_context_fast (single DB round-trip)
 
         # Check if submit is permitted

@@ -2297,6 +2297,94 @@ class CommercialProjectService:
                     new_pos.append(po_entry)
 
                 self.db.add_all(new_pos)
+                self.db.flush()
+
+                # Compare uploaded PO item codes against Master Project Transport Details
+                # (`indus_customer_projects_type_additional_transport`). Any transport item_code
+                # not present in the uploaded PO is inserted with qty=0 and po_amendment_type='Project Added'
+                # so it displays in red with qty=0 in the PO No tab.
+                try:
+                    uploaded_po_keys = {}
+                    for item in valid_records:
+                        po_k = str(item["po_no"] or "").strip()
+                        site_k = str(item["site_id"] or "").strip()
+                        if not po_k:
+                            continue
+                        pair = (po_k, site_k)
+                        uploaded_po_keys.setdefault(pair, set()).add(str(item["item_code"] or "").strip().lower())
+
+                    for (u_po, u_site), u_codes in uploaded_po_keys.items():
+                        # Also include any existing item codes already in telecom_indus_po for this PO/Site
+                        ex_q = self.db.query(TelecomIndusPo.item_code).filter(TelecomIndusPo.po_no == u_po)
+                        if u_site:
+                            ex_q = ex_q.filter(TelecomIndusPo.site_id == u_site)
+                        existing_codes = {str(r[0] or "").strip().lower() for r in ex_q.all() if r[0]}
+                        present_codes = u_codes | existing_codes
+
+                        # Resolve project_type, sub_project_type, customer_name from telecom_project
+                        pq = self.db.query(TelecomProject).filter(TelecomProject.po_no == u_po)
+                        if u_site:
+                            proj_row = pq.filter(TelecomProject.site_id == u_site).first() or pq.first()
+                        else:
+                            proj_row = pq.first()
+                        if not proj_row:
+                            continue
+
+                        p_cust = str(proj_row.customer_name or "").strip()
+                        p_type = str(proj_row.project_type or "").strip()
+                        p_sub = str(proj_row.sub_project_type or "").strip()
+                        if not p_sub and not p_type:
+                            continue
+
+                        tr_rows = self.db.execute(text("""
+                            SELECT t.item_code, t.item_description, t.customer_name,
+                                   g.uom AS gbpa_uom, g.rate AS gbpa_rate
+                            FROM indus_customer_projects_type_additional_transport t
+                            LEFT JOIN customer c ON c.customer_id = t.customer_id
+                            LEFT JOIN LATERAL (
+                                SELECT uom, rate FROM indus_customer_gbpa
+                                WHERE LOWER(TRIM(COALESCE(item_code, ''))) = LOWER(TRIM(COALESCE(t.item_code, '')))
+                                ORDER BY (customer_id = t.customer_id) DESC NULLS LAST
+                                LIMIT 1
+                            ) g ON TRUE
+                            WHERE COALESCE(TRIM(t.item_code), '') <> ''
+                              AND LOWER(COALESCE(t.status, 'active')) NOT LIKE '%in%'
+                              AND (:p_sub = '' OR LOWER(TRIM(COALESCE(t.sub_project_type, ''))) = LOWER(:p_sub))
+                              AND (:p_type = '' OR LOWER(TRIM(COALESCE(t.project_type, ''))) = LOWER(:p_type))
+                              AND (
+                                  :p_cust = ''
+                                  OR LOWER(TRIM(COALESCE(c.customer_name, t.customer_name, ''))) = LOWER(:p_cust)
+                              )
+                        """), {"p_sub": p_sub, "p_type": p_type, "p_cust": p_cust}).fetchall()
+
+                        seen_missing = set()
+                        for tr_code, tr_desc, tr_cust, g_uom, g_rate in tr_rows:
+                            code_str = str(tr_code or "").strip()
+                            code_low = code_str.lower()
+                            if not code_low or code_low in present_codes or code_low in seen_missing:
+                                continue
+                            seen_missing.add(code_low)
+                            present_codes.add(code_low)
+                            missing_entry = TelecomIndusPo(
+                                company_name="Nexus",
+                                customer_name=p_cust or str(tr_cust or "").strip() or None,
+                                po_no=u_po,
+                                site_id=u_site or proj_row.site_id,
+                                line_number=None,
+                                item_code=code_str,
+                                item_description=str(tr_desc or code_str).strip(),
+                                uom=str(g_uom or "Nos").strip(),
+                                po_qty=Decimal("0"),
+                                po_rate=Decimal(str(g_rate or 0)),
+                                po_amount=None,
+                                gst_amount=Decimal("0"),
+                                po_total_amount=Decimal("0"),
+                                po_amendment_type="Project Added",
+                            )
+                            self.db.add(missing_entry)
+                except Exception as tr_err:
+                    print(f"[PO Bulk Upload] Transport details check skipped: {tr_err}")
+
                 # Do NOT auto-move projects to JMS on PO bulk upload; a project enters JMS only when
                 # project_status == 'Completed' and jms_qty == 0 (starting with 'JMS To Be Validate').
                 self.db.commit()

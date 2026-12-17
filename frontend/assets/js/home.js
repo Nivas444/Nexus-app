@@ -70369,7 +70369,14 @@ window.handleBulkCsvFileSelected = async function(input) {
         clearApiCache();
         const loader = window.fetchIndusInfra || (typeof fetchIndusInfra === 'function' ? fetchIndusInfra : null);
         if (loader) {
-          await loader(true);
+          const freshInfra = await loader(true, true);
+          if (Array.isArray(freshInfra)) {
+            indusInfraData = freshInfra;
+            window.indusInfraData = freshInfra;
+          }
+        }
+        if (typeof currentModule !== 'undefined' && currentModule === 'indus_towers' && typeof currentIndusSubpage !== 'undefined' && currentIndusSubpage === 'infra') {
+          currentDataset = [...(window.indusInfraData || indusInfraData || [])];
         }
         ensurePageVisibleRefresh();
       } else if (pageKey.includes('po amend') || pageKey.includes('po amendment') || (isWorklistOrAccounts && typeof currentWorklistView !== 'undefined' && currentWorklistView === 'po_amend')) {

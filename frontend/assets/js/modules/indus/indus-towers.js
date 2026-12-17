@@ -334,14 +334,16 @@
   }
   window.fetchIndusGbpa = fetchIndusGbpa;
   
-  async function fetchIndusInfra(renderAfter = true) {
+  async function fetchIndusInfra(renderAfter = true, bypassCache = false) {
     const reqGen = _customerFetchGeneration;
     const { cid, params } = _buildCustomerQueryParams();
+    if (bypassCache) params.bypassCache = true;
     try {
       if (typeof NexusApi !== 'undefined' && NexusApi.indusInfra) {
         const resp = await NexusApi.indusInfra.getAll(params);
         if (reqGen !== _customerFetchGeneration || getActiveCustomerId() !== cid) return [];
         indusInfraData = (resp && resp.items) ? resp.items : [];
+        window.indusInfraData = indusInfraData;
       }
       if (currentIndusSubpage === 'infra') {
         currentDataset = [...indusInfraData];
@@ -486,7 +488,7 @@
       fetchIndusGbpa(true);
     } else if (currentIndusSubpage === 'infra') {
       currentDataset = [...indusInfraData];
-      fetchIndusInfra(true);
+      fetchIndusInfra(true, true);
     } else if (currentIndusSubpage === 'projects') {
       currentDataset = [...indusProjectsData];
       fetchIndusProjects(true, true);

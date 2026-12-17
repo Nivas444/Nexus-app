@@ -917,17 +917,38 @@ def get_project_infra_items(
     master_db: Session = Depends(get_db),
     _auth: AuthenticatedUser = Depends(get_current_user)
 ):
-    from app.models.commercial_project import IndusProjectInfra
+    from app.models.commercial_project import IndusProjectInfra, TelecomIndusPo
     from app.models.indus_gbpa_infra import IndusCustomerGbpaInfra
-
-    # Lookup real infra_description from Master DB indus_customer_gbpa_infra
-    # AND infra_type (Doc Type: STN/SRN) from Master DB indus_customer_gbpa
     from app.models.indus_gbpa import IndusCustomerGbpa
+    from app.models.indus_infra import IndusCustomerInfra
+
+    # Lookup real infra_description from Master DB indus_customer_gbpa_infra,
+    # infra_type (Doc Type: STN/SRN) and item_code from indus_customer_gbpa,
+    # and authoritative infra_category from indus_customer_infra mapped by item_code.
     gbpa_desc_by_name: Dict[str, str] = {}
     gbpa_desc_by_cat: Dict[str, str] = {}
     gbpa_valid_descs_by_key: Dict[str, set] = {}
     gbpa_doc_type_by_name: Dict[str, str] = {}
+    gbpa_code_by_name: Dict[str, str] = {}
+    infra_cat_by_code: Dict[str, str] = {}
+    infra_cat_by_desc: Dict[str, str] = {}
     try:
+        for inf_code, inf_cat, inf_desc, inf_status in master_db.query(
+            IndusCustomerInfra.item_code,
+            IndusCustomerInfra.infra_category,
+            IndusCustomerInfra.infra_description,
+            IndusCustomerInfra.status,
+        ).all():
+            if inf_status and str(inf_status).strip().lower() == "inactive":
+                continue
+            cat_val = str(inf_cat or "").strip()
+            if not cat_val:
+                continue
+            if inf_code and str(inf_code).strip():
+                infra_cat_by_code.setdefault(str(inf_code).strip().lower(), cat_val)
+            if inf_desc and str(inf_desc).strip():
+                infra_cat_by_desc.setdefault(str(inf_desc).strip().lower(), cat_val)
+
         gbpa_rows = master_db.query(
             IndusCustomerGbpaInfra.item_name,
             IndusCustomerGbpaInfra.infra_category,
@@ -948,21 +969,39 @@ def get_project_infra_items(
                 ck = str(g.infra_category).strip().lower()
                 gbpa_desc_by_cat.setdefault(ck, desc)
                 gbpa_valid_descs_by_key.setdefault(ck, set()).add(desc.lower())
-        for g_item_name, g_infra_type, g_status in master_db.query(
+
+        for g_item_code, g_item_name, g_infra_type, g_status in master_db.query(
+            IndusCustomerGbpa.item_code,
             IndusCustomerGbpa.item_name,
             IndusCustomerGbpa.infra_type,
             IndusCustomerGbpa.status,
-        ).filter(
-            IndusCustomerGbpa.infra_type.isnot(None)
         ).all():
             if g_status and str(g_status).strip().lower() == "inactive":
                 continue
-            dt_val = str(g_infra_type or "").strip()
             nm_low = str(g_item_name or "").strip().lower()
+            code_val = str(g_item_code or "").strip()
+            dt_val = str(g_infra_type or "").strip()
+            if nm_low and code_val:
+                gbpa_code_by_name.setdefault(nm_low, code_val)
             if nm_low and dt_val:
                 gbpa_doc_type_by_name.setdefault(nm_low, dt_val)
     except Exception:
         pass
+
+    # Also build item_code lookup from telecom_indus_po for this PO/Site
+    po_code_by_desc: Dict[str, str] = {}
+    if po_no and str(po_no).strip():
+        try:
+            po_q = project_db.query(TelecomIndusPo.item_code, TelecomIndusPo.item_description).filter(
+                TelecomIndusPo.po_no == str(po_no).strip()
+            )
+            if site_id and str(site_id).strip():
+                po_q = po_q.filter(TelecomIndusPo.site_id == str(site_id).strip())
+            for p_code, p_desc in po_q.all():
+                if p_code and p_desc:
+                    po_code_by_desc.setdefault(str(p_desc).strip().lower(), str(p_code).strip())
+        except Exception:
+            pass
 
     q = project_db.query(IndusProjectInfra)
     if po_no and str(po_no).strip():
@@ -982,6 +1021,20 @@ def get_project_infra_items(
             resolved_desc = gbpa_desc
         else:
             resolved_desc = saved_desc or gbpa_desc
+
+        # Map Infra Category from Master Customer -> Infra (`indus_customer_infra`) by item_code
+        resolved_code = (
+            (cat_str if cat_low in infra_cat_by_code else "")
+            or gbpa_code_by_name.get(cat_low, "")
+            or po_code_by_desc.get(cat_low, "")
+            or po_code_by_desc.get(resolved_desc.lower(), "")
+        )
+        resolved_category = (
+            (infra_cat_by_code.get(resolved_code.lower()) if resolved_code else "")
+            or infra_cat_by_desc.get(resolved_desc.lower(), "")
+            or cat_str
+        )
+
         raw_status = str(r.status or "").strip()
         if raw_status.lower() == "active":
             dt_up = str(r.document_type or "").strip().upper()
@@ -993,7 +1046,8 @@ def get_project_infra_items(
             "id": r.infrastructure_management_id,
             "po_no": r.po_no or "",
             "site_id": r.site_id or "",
-            "category": cat_str,
+            "itemCode": resolved_code,
+            "category": resolved_category,
             "docType": str(r.document_type or "").strip() or gbpa_doc_type_by_name.get(cat_low, ""),
             "boqNo": r.boq_number or "",
             "boqDate": r.boq_date.isoformat() if r.boq_date else "",

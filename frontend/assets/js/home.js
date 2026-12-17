@@ -279,18 +279,17 @@ async function loadCommercialProjectsFromApi() {
   if (currentModule === 'worklist' && typeof currentWorklistView !== 'undefined') {
     if (currentWorklistView === 'new_project') {
       const role = getAuthenticatedUserRole();
+      const pendingProjects = (commercialWorklistData || []).filter(item => {
+        const s = (item.projectStatus || item.status || '').trim();
+        return !s || s === 'New' || s === 'Pending';
+      });
       if (role === 'Project Manager') {
-        const pendingProjects = (commercialWorklistData || []).filter(item => {
-          const s = (item.projectStatus || item.status || '').trim();
-          return !s || s === 'New' || s === 'Pending';
-        });
         currentDataset = pendingProjects.map(item => ({
           ...item,
           submitDate: item.submitDate || item.date || ''
         }));
       } else {
-        // Commercial Manager -> New Project stores uploaded data in DB only and keeps this table empty
-        currentDataset = [];
+        currentDataset = pendingProjects.map(item => ({ ...item }));
       }
       filteredDataset = [...currentDataset];
     } else if (['active_projects', 'yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView)) {
@@ -39406,10 +39405,12 @@ function loadWorklistDataset() {
       });
     }
     if (currentWorklistView === 'new_project') {
-      // Uploaded project data in Commercial Manager -> New Project is stored in DB only
-      // and shown in Projects landing page & Project Manager -> New Project instead.
-      currentDataset = [];
-      filteredDataset = [];
+      const pendingProjects = (commercialWorklistData || []).filter(item => {
+        const s = (item.projectStatus || item.status || '').trim();
+        return !s || s === 'New' || s === 'Pending';
+      });
+      currentDataset = pendingProjects.map(item => ({ ...item }));
+      filteredDataset = [...currentDataset];
     } else if (currentWorklistView === 'jms') {
       if (typeof loadCommercialJmsFromApi === 'function') {
         loadCommercialJmsFromApi();
@@ -44901,7 +44902,13 @@ function renderWorklistFooter() {
       return (typeof fallbackArray !== 'undefined' && Array.isArray(fallbackArray)) ? fallbackArray.length : 0;
     };
 
-    const newProjectCount = 0;
+    const newProjectVisibleItems = (commercialWorklistData || []).filter(item => {
+      const s = (item.projectStatus || item.status || '').trim();
+      return !s || s === 'New' || s === 'Pending';
+    });
+    const newProjectCount = (currentWorklistView === 'new_project' && typeof filteredDataset !== 'undefined' && Array.isArray(filteredDataset))
+      ? filteredDataset.length
+      : newProjectVisibleItems.length;
 
     const jmsVisibleItems = (typeof window.filterJmsRowsForRole === 'function')
       ? window.filterJmsRowsForRole(commercialJmsData || [], 'Commercial Manager')
@@ -45079,7 +45086,13 @@ function updateCommercialWorklistFooterCount() {
 
   const getTabCount = (viewKey, arrayData) => {
     if (viewKey === 'new_project') {
-      return 0;
+      if (currentWorklistView === 'new_project') {
+        return currentCount;
+      }
+      return (commercialWorklistData || []).filter(item => {
+        const s = (item.projectStatus || item.status || '').trim();
+        return !s || s === 'New' || s === 'Pending';
+      }).length;
     }
     if (currentWorklistView === viewKey) {
       return currentCount;
@@ -50427,10 +50440,21 @@ function applyFiltersAndRender() {
 
   if (currentModule === 'worklist' && isCommercialWorklistView) {
     if (currentWorklistView === 'new_project') {
-      // Commercial Manager -> New Project stores uploaded data in DB only
-      // and displays it in Projects landing page & Project Manager -> New Project instead.
-      currentDataset = [];
-      filteredDataset = [];
+      const pendingProjects = (commercialWorklistData || []).filter(item => {
+        const s = (item.projectStatus || item.status || '').trim();
+        return !s || s === 'New' || s === 'Pending';
+      });
+      currentDataset = pendingProjects.map(item => ({ ...item }));
+      filteredDataset = currentDataset.filter(row => {
+        for (const [colKey, allowedSet] of Object.entries(activeColumnFilters)) {
+          if (!allowedSet || allowedSet.size === 0) continue;
+          const cellVal = String(row[colKey] !== undefined ? row[colKey] : '');
+          if (!allowedSet.has(cellVal)) {
+            return false;
+          }
+        }
+        return true;
+      });
       updateCommercialWorklistFooterCount();
 
       if (filteredDataset.length === 0) {

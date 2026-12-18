@@ -761,11 +761,15 @@ class CommercialProjectService:
         def _norm_cust(val: str) -> str:
             return re.sub(r"[^a-z0-9]", "", str(val or "").lower())
 
-        # Check GBPA `materials_enabled` toggle for all PO items per site/PO
+        # Check GBPA `materials_enabled` & `infra_enabled` (STN/SRN) toggles for all PO items per site/PO
         gbpa_mat_codes_by_cust: Dict[str, set] = {}
         gbpa_mat_codes_any: set = set()
         gbpa_mat_descs_by_cust: Dict[str, set] = {}
         gbpa_mat_descs_any: set = set()
+        gbpa_infra_codes_by_cust: Dict[str, set] = {}
+        gbpa_infra_codes_any: set = set()
+        gbpa_infra_descs_by_cust: Dict[str, set] = {}
+        gbpa_infra_descs_any: set = set()
         po_items_by_po_site: Dict[Tuple[str, str], List[Tuple[str, str]]] = {}
         po_items_by_po: Dict[str, List[Tuple[str, str]]] = {}
         po_items_by_site: Dict[str, List[Tuple[str, str]]] = {}
@@ -776,23 +780,37 @@ class CommercialProjectService:
                 SELECT COALESCE(NULLIF(TRIM(c.customer_name), ''), TRIM(g.customer_name)) AS cname,
                        LOWER(TRIM(COALESCE(g.item_code, ''))) AS ic,
                        LOWER(TRIM(COALESCE(g.item_name, ''))) AS iname,
-                       LOWER(TRIM(COALESCE(g.item_description, ''))) AS idesc
+                       LOWER(TRIM(COALESCE(g.item_description, ''))) AS idesc,
+                       COALESCE(g.materials_enabled, FALSE) AS mat_on,
+                       COALESCE(g.infra_enabled, FALSE) AS inf_on,
+                       UPPER(TRIM(COALESCE(g.infra_type, ''))) AS inf_type
                 FROM indus_customer_gbpa g
                 LEFT JOIN customer c ON c.customer_id = g.customer_id
-                WHERE g.materials_enabled IS TRUE
+                WHERE g.materials_enabled IS TRUE OR g.infra_enabled IS TRUE
                 """
             )).fetchall()
-            for g_cname, g_ic, g_iname, g_idesc in gbpa_rows:
+            for g_cname, g_ic, g_iname, g_idesc, g_mat_on, g_inf_on, g_inf_type in gbpa_rows:
                 ck = _norm_cust(g_cname)
-                if g_ic:
-                    gbpa_mat_codes_any.add(g_ic)
-                    if ck:
-                        gbpa_mat_codes_by_cust.setdefault(ck, set()).add(g_ic)
-                for dval in (g_iname, g_idesc):
-                    if dval:
-                        gbpa_mat_descs_any.add(dval)
+                if g_mat_on:
+                    if g_ic:
+                        gbpa_mat_codes_any.add(g_ic)
                         if ck:
-                            gbpa_mat_descs_by_cust.setdefault(ck, set()).add(dval)
+                            gbpa_mat_codes_by_cust.setdefault(ck, set()).add(g_ic)
+                    for dval in (g_iname, g_idesc):
+                        if dval:
+                            gbpa_mat_descs_any.add(dval)
+                            if ck:
+                                gbpa_mat_descs_by_cust.setdefault(ck, set()).add(dval)
+                if g_inf_on and g_inf_type in ("STN", "SRN"):
+                    if g_ic:
+                        gbpa_infra_codes_any.add(g_ic)
+                        if ck:
+                            gbpa_infra_codes_by_cust.setdefault(ck, set()).add(g_ic)
+                    for dval in (g_iname, g_idesc):
+                        if dval:
+                            gbpa_infra_descs_any.add(dval)
+                            if ck:
+                                gbpa_infra_descs_by_cust.setdefault(ck, set()).add(dval)
 
             po_rows_for_mat = self.db.execute(text(
                 """
@@ -830,6 +848,27 @@ class CommercialProjectService:
             # Prefer customer-isolated GBPA set when available for this customer
             codes_to_check = cust_codes if cust_codes is not None else gbpa_mat_codes_any
             descs_to_check = cust_descs if cust_descs is not None else gbpa_mat_descs_any
+            for ic, idesc in po_list:
+                if ic and ic in codes_to_check:
+                    return True
+                if not ic and idesc and idesc in descs_to_check:
+                    return True
+            return False
+
+        def _site_has_gbpa_stn_srn(pk: str, sk: str, cust_name: str) -> bool:
+            po_list = (
+                po_items_by_po_site.get((pk, sk))
+                or (po_items_by_site.get(sk) if sk else None)
+                or (po_items_by_po.get(pk) if pk else None)
+                or []
+            )
+            if not po_list:
+                return False
+            ck = _norm_cust(cust_name)
+            cust_codes = gbpa_infra_codes_by_cust.get(ck) if ck else None
+            cust_descs = gbpa_infra_descs_by_cust.get(ck) if ck else None
+            codes_to_check = cust_codes if cust_codes is not None else gbpa_infra_codes_any
+            descs_to_check = cust_descs if cust_descs is not None else gbpa_infra_descs_any
             for ic, idesc in po_list:
                 if ic and ic in codes_to_check:
                     return True
@@ -944,6 +983,40 @@ class CommercialProjectService:
             srn_list = srn_by_po_site.get((pk, sk)) or (srn_by_po.get(pk) if pk else None) or []
             item.stn = ", ".join(dict.fromkeys(stn_list)) if stn_list else "Not Required"
             item.srn = ", ".join(dict.fromkeys(srn_list)) if srn_list else "Not Required"
+
+            # Active Projects status rule (YTS vs WIP) — preserve Hold, NR, Completed, New/Pending:
+            # - If project has NO STN and NO SRN items -> WIP
+            # - If project HAS STN and/or SRN items -> YTS until STN is Taken (if STN exists)
+            #   AND SRN is Document To Be Process (if SRN exists), then turns to WIP.
+            curr_st_upper = str(p.project_status or "").strip().upper()
+            if curr_st_upper in ("YTS", "WIP"):
+                has_stn_or_srn = bool(
+                    stn_list or srn_list or _site_has_gbpa_stn_srn(pk, sk, item.customerName or "")
+                )
+                if not has_stn_or_srn:
+                    derived_status = "WIP"
+                else:
+                    stn_ready = (not stn_list) or any(
+                        str(s or "").strip().lower() in (
+                            "taken", "i-map pending", "imap pending", "i map pending", "completed", "received"
+                        )
+                        for s in stn_list
+                    )
+                    srn_ready = (not srn_list) or any(
+                        str(s or "").strip().lower() in (
+                            "document to be process", "document to be processed",
+                            "to be complete", "to be completed",
+                            "e-way bill to be process", "eway bill to be process",
+                            "to be return", "to be returned", "completed"
+                        )
+                        for s in srn_list
+                    )
+                    derived_status = "WIP" if ((stn_list or srn_list) and stn_ready and srn_ready) else "YTS"
+                item.status = derived_status
+                item.projectStatus = derived_status
+                if curr_st_upper != derived_status:
+                    p.project_status = derived_status
+                    upgradation_dirty = True
 
             m_rows = (
                 mat_by_po_site.get((pk, sk))

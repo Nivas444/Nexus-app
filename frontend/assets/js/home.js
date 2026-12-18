@@ -19929,9 +19929,11 @@ window.closePmMembersModal = function() {
 window.handleMemberDesignationChange = function(selectedDesig) {
   const selEmp = document.getElementById('selMemberEmployeeName');
   if (!selEmp) return;
-  const employees = (typeof masterEmployeeData !== 'undefined' && Array.isArray(masterEmployeeData))
-    ? masterEmployeeData
-    : (window.masterEmployeeData || []);
+  const rawEmployees = (Array.isArray(window._pmActiveTaskEmployees) && window._pmActiveTaskEmployees.length > 0)
+    ? window._pmActiveTaskEmployees
+    : ((typeof masterEmployeeData !== 'undefined' && Array.isArray(masterEmployeeData))
+      ? masterEmployeeData
+      : (window.masterEmployeeData || []));
   const normDesig = String(selectedDesig || '').trim().toLowerCase();
 
   if (!normDesig) {
@@ -19939,7 +19941,15 @@ window.handleMemberDesignationChange = function(selectedDesig) {
     return;
   }
 
-  const matching = employees.filter(e => String(e.designation || '').trim().toLowerCase() === normDesig);
+  const isActiveEmployee = (e) => {
+    const st = String((e && (e.status ?? e.employee_status ?? e.employeeStatus)) || '').trim().toLowerCase();
+    if (!st) return true;
+    return st.includes('active') && !st.includes('in');
+  };
+
+  const matching = rawEmployees.filter(e =>
+    isActiveEmployee(e) && String(e.designation || '').trim().toLowerCase() === normDesig
+  );
 
   const esc = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const names = Array.from(new Set(
@@ -19951,7 +19961,7 @@ window.handleMemberDesignationChange = function(selectedDesig) {
   if (names.length > 0) {
     selEmp.innerHTML = names.map((name, i) => `<option value="${esc(name)}" ${i === 0 ? 'selected' : ''}>${esc(name)}</option>`).join('');
   } else {
-    selEmp.innerHTML = `<option value="">No employees found for this designation</option>`;
+    selEmp.innerHTML = `<option value="">No active employees found for this designation</option>`;
   }
 };
 
@@ -19978,20 +19988,19 @@ window.openAddMemberModal = async function() {
   }
   if (selEmp) selEmp.innerHTML = '<option value="">Loading employees...</option>';
 
-  // Always load live Employee records from Master DB Employee table
+  // Always load live Active Employee records from Master DB Employee table
   let employees = [];
   if (typeof NexusApi !== 'undefined' && NexusApi.employees && typeof NexusApi.employees.getAll === 'function') {
     try {
-      const resp = await NexusApi.employees.getAll({ page: 1, page_size: 500 });
+      const resp = await NexusApi.employees.getAll({ page: 1, page_size: 500, status: 'Active' });
       employees = Array.isArray(resp) ? resp : (resp?.items || []);
-      if (typeof masterEmployeeData !== 'undefined') masterEmployeeData = employees;
-      window.masterEmployeeData = employees;
+      window._pmActiveTaskEmployees = employees;
     } catch (err) {
-      console.warn('Failed to fetch employees for Add Member modal:', err);
+      console.warn('Failed to fetch active employees for Add Member modal:', err);
     }
   }
   if (employees.length === 0 && typeof masterEmployeeData !== 'undefined' && Array.isArray(masterEmployeeData)) {
-    employees = masterEmployeeData;
+    window._pmActiveTaskEmployees = masterEmployeeData;
   }
 
   window.handleMemberDesignationChange(selDesig ? selDesig.value : '');

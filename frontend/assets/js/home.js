@@ -188,7 +188,8 @@ async function loadCommercialProjectsFromApi() {
             towerHeight: p.towerHeight || '',
             sbc: p.sbc || '',
             windSpeed: p.windSpeed || '',
-            planningBoq: p.planningBoq || ''
+            planningBoq: p.planningBoq || '',
+            upgradationType: p.upgradationType || ''
           };
 
           if (sName) siteFeatureSettingsMap[sName] = Object.assign({}, feat);
@@ -999,17 +1000,29 @@ window.loadProjectInfraFromApi = async function() {
     const itemCodeByCat = {};
     const infraTypeByCat = {};
     const infraTypeByCode = {};
+    const poInfraCatByName = {};
+    const poInfraCatByCode = {};
+    const poInfraDescByName = {};
     const gbpaNames = [];
     poGbpaItems.forEach(it => {
       const nm = String(it.item_name || it.itemName || '').trim();
       const cd = String(it.item_code || it.itemCode || '').trim();
       const iType = String(it.infra_type || it.infraType || '').trim();
+      const iCat = String(it.infra_category || it.infraCategory || '').trim();
+      const iDesc = String(it.infra_description || it.infraDescription || '').trim();
       if (nm) {
         gbpaNames.push(nm);
         if (cd) itemCodeByCat[nm.toLowerCase()] = cd;
         if (iType) {
           infraTypeByCat[nm.toLowerCase()] = iType;
           if (cd) infraTypeByCode[cd.toLowerCase()] = iType;
+        }
+        if (iCat) {
+          poInfraCatByName[nm.toLowerCase()] = iCat;
+          if (cd) poInfraCatByCode[cd.toLowerCase()] = iCat;
+        }
+        if (iDesc) {
+          poInfraDescByName[nm.toLowerCase()] = iDesc;
         }
       }
     });
@@ -1019,15 +1032,28 @@ window.loadProjectInfraFromApi = async function() {
       : [];
 
     const dbFilledByCat = {};
+    const dbFilledByCode = {};
+    const dbFilledByItemName = {};
+    const dbFilledByDesc = {};
     const dbItems = (dbRes && Array.isArray(dbRes.data)) ? dbRes.data : [];
     dbItems.forEach(d => {
-      const k = String(d.category || '').trim().toLowerCase();
-      if (k) dbFilledByCat[k] = d;
+      const kCat = String(d.category || '').trim().toLowerCase();
+      const kCode = String(d.itemCode || '').trim().toLowerCase();
+      const kName = String(d.itemName || '').trim().toLowerCase();
+      const kDesc = String(d.infraDescription || '').trim().toLowerCase();
+      if (kCat && !dbFilledByCat[kCat]) dbFilledByCat[kCat] = d;
+      if (kCode && !dbFilledByCode[kCode]) dbFilledByCode[kCode] = d;
+      if (kName && !dbFilledByItemName[kName]) dbFilledByItemName[kName] = d;
+      if (kDesc && !dbFilledByDesc[kDesc]) dbFilledByDesc[kDesc] = d;
     });
 
-    // Also resolve GBPA Infra table descriptions so Infra Description shows actual GBPA Infra description (not Item Description)
+    // Resolve GBPA Infra table categories & descriptions so Infra Category shows GBPA Infra Category (not Item Description/Name)
+    // and Infra Description shows actual GBPA Infra description.
     const gbpaInfraDescByCat = {};
     const gbpaInfraDescByCode = {};
+    const gbpaInfraCatByName = {};
+    const gbpaInfraCatByCode = {};
+    const gbpaInfraCatByDesc = {};
     const gbpaValidDescsByKey = {};
     const _addValidDesc = (key, desc) => {
       if (!key || !desc) return;
@@ -1038,10 +1064,16 @@ window.loadProjectInfraFromApi = async function() {
     gInfraItems.forEach(it => {
       if (String(it.status || 'Active').trim().toLowerCase() === 'inactive') return;
       const desc = String(it.infra_description || it.infraDescription || '').trim();
-      if (!desc) return;
+      const rawCat = String(it.infra_category || it.infraCategory || '').trim();
       const iName = String(it.item_name || it.itemName || '').trim().toLowerCase();
-      const iCat = String(it.infra_category || it.infraCategory || '').trim().toLowerCase();
+      const iCat = rawCat.toLowerCase();
       const iCode = String(it.item_code || it.itemCode || '').trim().toLowerCase();
+      if (rawCat) {
+        if (iName && !gbpaInfraCatByName[iName]) gbpaInfraCatByName[iName] = rawCat;
+        if (iCode && !gbpaInfraCatByCode[iCode]) gbpaInfraCatByCode[iCode] = rawCat;
+        if (desc && !gbpaInfraCatByDesc[desc.toLowerCase()]) gbpaInfraCatByDesc[desc.toLowerCase()] = rawCat;
+      }
+      if (!desc) return;
       if (iName) {
         if (!gbpaInfraDescByCat[iName]) gbpaInfraDescByCat[iName] = desc;
         _addValidDesc(iName, desc);
@@ -1062,10 +1094,25 @@ window.loadProjectInfraFromApi = async function() {
     projectInfraData.length = 0;
     uniqueCategories.forEach((catName, idx) => {
       const catKey = catName.toLowerCase();
-      const dbSaved = dbFilledByCat[catKey] || {};
-      const memSaved = filledMap[catKey] || {};
-      const saved = { ...dbSaved, ...memSaved };
-      const resolvedCode = itemCodeByCat[catKey] || saved.itemCode || '';
+      const prelimCode = itemCodeByCat[catKey] || '';
+      const prelimCodeKey = prelimCode.toLowerCase();
+      const prelimGbpaCat = (prelimCodeKey && (gbpaInfraCatByCode[prelimCodeKey] || poInfraCatByCode[prelimCodeKey]))
+        || gbpaInfraCatByName[catKey]
+        || poInfraCatByName[catKey]
+        || '';
+      const prelimGbpaDesc = (prelimCodeKey && gbpaInfraDescByCode[prelimCodeKey])
+        || gbpaInfraDescByCat[catKey]
+        || poInfraDescByName[catKey]
+        || '';
+      const dbSaved = (prelimCodeKey && dbFilledByCode[prelimCodeKey])
+        || dbFilledByItemName[catKey]
+        || (prelimGbpaCat ? dbFilledByCat[prelimGbpaCat.toLowerCase()] : null)
+        || dbFilledByCat[catKey]
+        || (prelimGbpaDesc ? dbFilledByDesc[prelimGbpaDesc.toLowerCase()] : null)
+        || {};
+      const memSaved = filledMap[catKey] || (prelimGbpaCat ? filledMap[prelimGbpaCat.toLowerCase()] : null) || {};
+      const saved = { ...memSaved, ...dbSaved };
+      const resolvedCode = prelimCode || saved.itemCode || '';
       const codeKey = resolvedCode ? resolvedCode.toLowerCase() : '';
       const resolvedDocType = (codeKey && infraTypeByCode[codeKey]) || infraTypeByCat[catKey] || saved.docType || '';
       const gbpaDesc = (codeKey && gbpaInfraDescByCode[codeKey]) || gbpaInfraDescByCat[catKey] || '';
@@ -1075,9 +1122,19 @@ window.loadProjectInfraFromApi = async function() {
       const resolvedInfraDesc = (gbpaDesc && (!rawSavedDesc || rawSavedDesc.toLowerCase() === catKey || (validSet && !isSavedValidGbpa)))
         ? gbpaDesc
         : (rawSavedDesc || gbpaDesc);
+      const resolvedCategory = (codeKey && (gbpaInfraCatByCode[codeKey] || poInfraCatByCode[codeKey]))
+        || gbpaInfraCatByName[catKey]
+        || poInfraCatByName[catKey]
+        || (resolvedInfraDesc && gbpaInfraCatByDesc[resolvedInfraDesc.toLowerCase()])
+        || (dbSaved.category && dbSaved.category.toLowerCase() !== catKey ? dbSaved.category : '')
+        || dbSaved.category
+        || catName;
+      // Live STN/SRN status from DB (`dbSaved.status`) always takes priority over stale in-memory status
+      const resolvedStatus = dbSaved.status || memSaved.status || '';
       projectInfraData.push({
         id: `pm-infra-${idx + 1}`,
-        category: catName,
+        category: resolvedCategory,
+        itemName: catName,
         itemCode: resolvedCode,
         docType: resolvedDocType,
         boqNo: saved.boqNo || '',
@@ -1085,7 +1142,7 @@ window.loadProjectInfraFromApi = async function() {
         infraDescription: resolvedInfraDesc,
         installationType: saved.installationType || '',
         qy: saved.qy || '',
-        status: saved.status || ''
+        status: resolvedStatus
       });
     });
 
@@ -16254,15 +16311,20 @@ window.savePmProjectDetails = async function(options) {
       project_id: activePmModalRow.project_id || activePmModalRow.projectId || activePmModalRow.id,
       projectId: activePmModalRow.projectId,
       poNo: activePmModalRow.poNo,
+      po_no: activePmModalRow.poNo,
       site_id: activePmModalRow.site_id || activePmModalRow.siteId,
       projectCode: activePmModalRow.projectCode || activePmModalRow.id,
       projectStatus: targetStatus,
       project_status: targetStatus,
       towerType: towerTypeVal,
+      tower_type: towerTypeVal,
       towerHeight: towerHeightVal,
+      tower_height: towerHeightVal,
       sbc: sbcVal,
       windSpeed: windSpeedVal,
+      wind_speed: windSpeedVal,
       planningBoq: planningBoqVal,
+      planning_boq: planningBoqVal,
       siteSurvey: !!isSiteSurvey,
       site_survey: !!isSiteSurvey,
       tspMaterials: !!isTsp,
@@ -16304,6 +16366,7 @@ window.savePmProjectDetails = async function(options) {
     activePmModalRow.stn = savedStn;
     activePmModalRow.srn = savedSrn;
     activePmModalRow.cam = savedCam;
+    activePmModalRow.planningBoq = planningBoqVal;
     activePmModalRow.materials = isTsp ? 'Dispatched' : (activePmModalRow.materials || 'Pending');
 
     const siteKey = String(activePmModalRow.siteName || activePmModalRow.siteId || activePmModalRow.projectId || 'default').trim().toLowerCase();

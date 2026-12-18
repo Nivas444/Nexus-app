@@ -511,6 +511,7 @@ class CommercialProjectService:
 
 
             planningBoq=p.planning_boq or "",
+            upgradationType=p.upgradation_type or "",
 
 
 
@@ -757,28 +758,138 @@ class CommercialProjectService:
         except Exception:
             pass
 
-        def _derive_mat_status(rows_list: List[Any], has_tsp: bool) -> str:
-            if not rows_list:
-                return "Not Required"
-            # When any status is updated/present in Warehouse MIN for this site, show "Dispatch Pending"
-            min_statuses = [str(m[9] or "").strip() for m in rows_list if len(m) > 9 and str(m[9] or "").strip()]
-            if min_statuses:
-                return "Dispatch Pending"
-            if any((float(m[5] or 0) > 0) or (m[8] and str(m[8]).strip()) for m in rows_list):
-                return "Received"
-            if any((float(m[4] or 0) > 0) or (m[6] and str(m[6]).strip()) for m in rows_list):
-                return "Dispatched"
-            if any(float(m[3] or 0) > 0 for m in rows_list):
-                return "Approved"
-            if any((float(m[2] or 0) > 0) or (m[7] and str(m[7]).strip()) for m in rows_list):
-                return "MIR Raised"
-            return "Pending"
-
-        today = date.today()
         def _norm_cust(val: str) -> str:
             return re.sub(r"[^a-z0-9]", "", str(val or "").lower())
 
+        # Check GBPA `materials_enabled` toggle for all PO items per site/PO
+        gbpa_mat_codes_by_cust: Dict[str, set] = {}
+        gbpa_mat_codes_any: set = set()
+        gbpa_mat_descs_by_cust: Dict[str, set] = {}
+        gbpa_mat_descs_any: set = set()
+        po_items_by_po_site: Dict[Tuple[str, str], List[Tuple[str, str]]] = {}
+        po_items_by_po: Dict[str, List[Tuple[str, str]]] = {}
+        po_items_by_site: Dict[str, List[Tuple[str, str]]] = {}
+        try:
+            from sqlalchemy import text
+            gbpa_rows = self.db.execute(text(
+                """
+                SELECT COALESCE(NULLIF(TRIM(c.customer_name), ''), TRIM(g.customer_name)) AS cname,
+                       LOWER(TRIM(COALESCE(g.item_code, ''))) AS ic,
+                       LOWER(TRIM(COALESCE(g.item_name, ''))) AS iname,
+                       LOWER(TRIM(COALESCE(g.item_description, ''))) AS idesc
+                FROM indus_customer_gbpa g
+                LEFT JOIN customer c ON c.customer_id = g.customer_id
+                WHERE g.materials_enabled IS TRUE
+                """
+            )).fetchall()
+            for g_cname, g_ic, g_iname, g_idesc in gbpa_rows:
+                ck = _norm_cust(g_cname)
+                if g_ic:
+                    gbpa_mat_codes_any.add(g_ic)
+                    if ck:
+                        gbpa_mat_codes_by_cust.setdefault(ck, set()).add(g_ic)
+                for dval in (g_iname, g_idesc):
+                    if dval:
+                        gbpa_mat_descs_any.add(dval)
+                        if ck:
+                            gbpa_mat_descs_by_cust.setdefault(ck, set()).add(dval)
+
+            po_rows_for_mat = self.db.execute(text(
+                """
+                SELECT LOWER(TRIM(COALESCE(po_no, ''))) AS pk,
+                       LOWER(TRIM(COALESCE(site_id, ''))) AS sk,
+                       LOWER(TRIM(COALESCE(item_code, ''))) AS ic,
+                       LOWER(TRIM(COALESCE(item_description, ''))) AS idesc
+                FROM telecom_indus_po
+                WHERE COALESCE(TRIM(po_no), '') <> ''
+                """
+            )).fetchall()
+            for r_pk, r_sk, r_ic, r_idesc in po_rows_for_mat:
+                pair_val = (r_ic or "", r_idesc or "")
+                if r_pk and r_sk:
+                    po_items_by_po_site.setdefault((r_pk, r_sk), []).append(pair_val)
+                if r_pk:
+                    po_items_by_po.setdefault(r_pk, []).append(pair_val)
+                if r_sk:
+                    po_items_by_site.setdefault(r_sk, []).append(pair_val)
+        except Exception:
+            pass
+
+        def _site_has_gbpa_materials_enabled(pk: str, sk: str, cust_name: str) -> bool:
+            po_list = (
+                po_items_by_po_site.get((pk, sk))
+                or (po_items_by_site.get(sk) if sk else None)
+                or (po_items_by_po.get(pk) if pk else None)
+                or []
+            )
+            if not po_list:
+                return False
+            ck = _norm_cust(cust_name)
+            cust_codes = gbpa_mat_codes_by_cust.get(ck) if ck else None
+            cust_descs = gbpa_mat_descs_by_cust.get(ck) if ck else None
+            # Prefer customer-isolated GBPA set when available for this customer
+            codes_to_check = cust_codes if cust_codes is not None else gbpa_mat_codes_any
+            descs_to_check = cust_descs if cust_descs is not None else gbpa_mat_descs_any
+            for ic, idesc in po_list:
+                if ic and ic in codes_to_check:
+                    return True
+                if not ic and idesc and idesc in descs_to_check:
+                    return True
+            return False
+
+        def _derive_mat_status(rows_list: List[Any], has_gbpa_mat: bool) -> str:
+            if rows_list:
+                # When any status is updated/present in Warehouse MIN for this site, show "Dispatch Pending"
+                min_statuses = [str(m[9] or "").strip() for m in rows_list if len(m) > 9 and str(m[9] or "").strip()]
+                if min_statuses:
+                    return "Dispatch Pending"
+                if any((float(m[5] or 0) > 0) or (m[8] and str(m[8]).strip()) for m in rows_list):
+                    return "Received"
+                if any((float(m[4] or 0) > 0) or (m[6] and str(m[6]).strip()) for m in rows_list):
+                    return "Dispatched"
+                if any(float(m[3] or 0) > 0 for m in rows_list):
+                    return "Approved"
+                if any((float(m[2] or 0) > 0) or (m[7] and str(m[7]).strip()) for m in rows_list):
+                    return "MIR Raised"
+            return "MIR to be raise" if has_gbpa_mat else "Not Required"
+
+        today = date.today()
+
+        # Bulk-load Master Upgradation Type from `indus_customer_project_type`
+        upg_by_cust_pt_sub: Dict[Tuple[str, str, str], str] = {}
+        upg_by_cust_sub: Dict[Tuple[str, str], str] = {}
+        upg_by_pt_sub: Dict[Tuple[str, str], str] = {}
+        upg_by_sub: Dict[str, str] = {}
+        try:
+            from sqlalchemy import text
+            upg_rows = self.db.execute(text(
+                """
+                SELECT COALESCE(NULLIF(TRIM(c.customer_name), ''), TRIM(pt.customer_name)) AS cname,
+                       TRIM(COALESCE(pt.project_type, '')) AS ptype,
+                       TRIM(COALESCE(pt.sub_project_type, '')) AS sptype,
+                       TRIM(COALESCE(pt.upgradation_type, '')) AS utype
+                FROM indus_customer_project_type pt
+                LEFT JOIN customer c ON c.customer_id = pt.customer_id
+                WHERE COALESCE(TRIM(pt.upgradation_type), '') <> ''
+                """
+            )).fetchall()
+            for u_cname, u_pt, u_spt, u_val in upg_rows:
+                ck = _norm_cust(u_cname)
+                ptk = _norm_cust(u_pt)
+                sptk = _norm_cust(u_spt)
+                if ck and ptk and sptk:
+                    upg_by_cust_pt_sub.setdefault((ck, ptk, sptk), u_val)
+                if ck and sptk:
+                    upg_by_cust_sub.setdefault((ck, sptk), u_val)
+                if ptk and sptk:
+                    upg_by_pt_sub.setdefault((ptk, sptk), u_val)
+                if sptk:
+                    upg_by_sub.setdefault(sptk, u_val)
+        except Exception:
+            pass
+
         items = []
+        upgradation_dirty = False
         for p in projects:
             item = self._map_project_to_item(p, today)
             pk = (p.po_no or "").strip().lower()
@@ -812,6 +923,23 @@ class CommercialProjectService:
                 if cust_candidates:
                     item.customerName = cust_candidates[0]
 
+            # Auto-update Upgradation Type from Master (`indus_customer_project_type`)
+            ck_upg = _norm_cust(item.customerName or p.customer_name or "")
+            ptk_upg = _norm_cust(p.project_type or "")
+            sptk_upg = _norm_cust(p.sub_project_type or "")
+            master_upg = (
+                upg_by_cust_pt_sub.get((ck_upg, ptk_upg, sptk_upg))
+                or upg_by_cust_sub.get((ck_upg, sptk_upg))
+                or upg_by_pt_sub.get((ptk_upg, sptk_upg))
+                or upg_by_sub.get(sptk_upg)
+                or ""
+            )
+            if master_upg:
+                item.upgradationType = master_upg
+                if str(p.upgradation_type or "").strip() != master_upg:
+                    p.upgradation_type = master_upg
+                    upgradation_dirty = True
+
             stn_list = stn_by_po_site.get((pk, sk)) or (stn_by_po.get(pk) if pk else None) or []
             srn_list = srn_by_po_site.get((pk, sk)) or (srn_by_po.get(pk) if pk else None) or []
             item.stn = ", ".join(dict.fromkeys(stn_list)) if stn_list else "Not Required"
@@ -824,8 +952,15 @@ class CommercialProjectService:
                 or mat_by_po.get(pk)
                 or []
             )
-            item.materials = _derive_mat_status(m_rows, bool(p.tsp_materials))
+            has_gbpa_mat = _site_has_gbpa_materials_enabled(pk, sk, item.customerName or "")
+            item.materials = _derive_mat_status(m_rows, has_gbpa_mat)
             items.append(item)
+
+        if upgradation_dirty:
+            try:
+                self.db.commit()
+            except Exception:
+                self.db.rollback()
 
         return CommercialProjectListResponse(items=items, total=len(items))
 
@@ -1015,27 +1150,58 @@ class CommercialProjectService:
 
 
 
+        eff_tower_type = payload.tower_type if payload.tower_type is not None else payload.towerType
+        eff_tower_height = payload.tower_height if payload.tower_height is not None else payload.towerHeight
+        eff_wind_speed = payload.wind_speed if payload.wind_speed is not None else payload.windSpeed
+        eff_planning_boq = payload.planning_boq if payload.planning_boq is not None else payload.planningBoq
+
+        if eff_tower_type is not None:
+            proj.tower_type = eff_tower_type
+        if eff_tower_height is not None:
+            proj.tower_height = parse_numeric(eff_tower_height)
         if payload.sbc is not None:
-
-
-
             proj.sbc = parse_numeric(payload.sbc)
+        if eff_wind_speed is not None:
+            proj.wind_speed = parse_numeric(eff_wind_speed)
+        if eff_planning_boq is not None:
+            proj.planning_boq = eff_planning_boq
 
-
-
-        if payload.wind_speed is not None:
-
-
-
-            proj.wind_speed = parse_numeric(payload.wind_speed)
-
-
-
-        if payload.planning_boq is not None:
-
-
-
-            proj.planning_boq = payload.planning_boq
+        # Auto-sync upgradation_type from Master (`indus_customer_project_type`)
+        try:
+            from sqlalchemy import text
+            if proj.sub_project_type:
+                norm_pt = re.sub(r"[^a-z0-9]", "", str(proj.project_type or "").lower())
+                norm_spt = re.sub(r"[^a-z0-9]", "", str(proj.sub_project_type or "").lower())
+                norm_cust = re.sub(r"[^a-z0-9]", "", str(proj.customer_name or "").lower())
+                upg_candidates = self.db.execute(text(
+                    """
+                    SELECT COALESCE(NULLIF(TRIM(c.customer_name), ''), TRIM(pt.customer_name)) AS cname,
+                           TRIM(COALESCE(pt.project_type, '')) AS ptype,
+                           TRIM(COALESCE(pt.sub_project_type, '')) AS sptype,
+                           TRIM(COALESCE(pt.upgradation_type, '')) AS utype
+                    FROM indus_customer_project_type pt
+                    LEFT JOIN customer c ON c.customer_id = pt.customer_id
+                    WHERE COALESCE(TRIM(pt.upgradation_type), '') <> ''
+                    """
+                )).fetchall()
+                matched_upg = ""
+                for u_c, u_p, u_s, u_v in upg_candidates:
+                    uc = re.sub(r"[^a-z0-9]", "", str(u_c or "").lower())
+                    up = re.sub(r"[^a-z0-9]", "", str(u_p or "").lower())
+                    us = re.sub(r"[^a-z0-9]", "", str(u_s or "").lower())
+                    if us == norm_spt and (not norm_cust or uc == norm_cust) and (not norm_pt or up == norm_pt):
+                        matched_upg = u_v
+                        break
+                if not matched_upg:
+                    for u_c, u_p, u_s, u_v in upg_candidates:
+                        us = re.sub(r"[^a-z0-9]", "", str(u_s or "").lower())
+                        if us == norm_spt:
+                            matched_upg = u_v
+                            break
+                if matched_upg:
+                    proj.upgradation_type = matched_upg
+        except Exception:
+            pass
 
 
 

@@ -570,6 +570,10 @@ class IndusProjectRepository:
     # ==========================================
     # 4. APPROVAL HISTORY / SUPPLY ISOLATION & CRUD
     # ==========================================
+    @staticmethod
+    def _norm_sub_pt_key(val: Optional[str]) -> str:
+        return re.sub(r"[^a-z0-9]", "", str(val or "").strip().lower())
+
     def get_approvals(
         self,
         sub_project_type: Optional[str] = None,
@@ -577,7 +581,13 @@ class IndusProjectRepository:
         customer_name: Optional[str] = None,
         search: Optional[str] = None
     ) -> List[IndusCustomerProjectTypeSupply]:
-        query = self.db.query(IndusCustomerProjectTypeSupply)
+        # Template rows in Master -> Customer -> Projects -> Survey Report
+        # have project_id/po_no/site_id IS NULL (site-scoped rows live in the same table).
+        query = self.db.query(IndusCustomerProjectTypeSupply).filter(
+            IndusCustomerProjectTypeSupply.project_id.is_(None),
+            IndusCustomerProjectTypeSupply.po_no.is_(None),
+            IndusCustomerProjectTypeSupply.site_id.is_(None),
+        )
 
         if customer_id is not None or (customer_name and customer_name.strip()):
             query = apply_customer_filter(
@@ -589,11 +599,16 @@ class IndusProjectRepository:
             )
 
         if sub_project_type is not None:
-            clean_sub = sub_project_type.strip()
+            clean_sub = self._norm_sub_pt_key(sub_project_type)
             if not clean_sub:
                 return []
             query = query.filter(
-                func.lower(func.trim(func.coalesce(IndusCustomerProjectTypeSupply.sub_project_type, ""))) == clean_sub.lower()
+                func.regexp_replace(
+                    func.lower(func.coalesce(IndusCustomerProjectTypeSupply.sub_project_type, "")),
+                    "[^a-z0-9]",
+                    "",
+                    "g",
+                ) == clean_sub
             )
 
         if search:
@@ -635,6 +650,10 @@ class IndusProjectRepository:
                 company_name=comp_name,
                 customer_name=cust_name,
                 sub_project_type=sub_type,
+                project_id=None,
+                po_no=None,
+                site_id=None,
+                site_name=None,
                 description=desc_val,
                 observation=obs_val,
                 remarks=rem_val
@@ -649,6 +668,9 @@ class IndusProjectRepository:
 
     def update_approval(self, db_obj: IndusCustomerProjectTypeSupply, obj_in: IndusProjectApprovalUpdate) -> IndusCustomerProjectTypeSupply:
         try:
+            old_desc = (db_obj.description or "").strip()
+            old_sub_norm = self._norm_sub_pt_key(db_obj.sub_project_type)
+
             if obj_in.customer_name is not None or obj_in.customerName is not None:
                 raw_cust = obj_in.customer_name or obj_in.customerName
                 db_obj.customer_name = resolve_customer_name(self.db, raw_cust)
@@ -660,7 +682,27 @@ class IndusProjectRepository:
                 db_obj.sub_project_type = (obj_in.sub_project_type or obj_in.subProjectType or "").strip()
 
             if obj_in.description is not None:
-                db_obj.description = obj_in.description.strip()
+                new_desc = obj_in.description.strip()
+                db_obj.description = new_desc
+                # Propagate description rename to site-scoped rows of the same customer & sub_project_type
+                if old_desc and new_desc and old_desc.lower() != new_desc.lower() and db_obj.site_id is None:
+                    site_q = self.db.query(IndusCustomerProjectTypeSupply).filter(
+                        IndusCustomerProjectTypeSupply.site_id.isnot(None),
+                        func.lower(func.trim(func.coalesce(IndusCustomerProjectTypeSupply.description, ""))) == old_desc.lower(),
+                    )
+                    if db_obj.customer_id is not None:
+                        site_q = site_q.filter(IndusCustomerProjectTypeSupply.customer_id == db_obj.customer_id)
+                    if old_sub_norm:
+                        site_q = site_q.filter(
+                            func.regexp_replace(
+                                func.lower(func.coalesce(IndusCustomerProjectTypeSupply.sub_project_type, "")),
+                                "[^a-z0-9]",
+                                "",
+                                "g",
+                            ) == old_sub_norm
+                        )
+                    for sr in site_q.all():
+                        sr.description = new_desc
 
             if obj_in.observation is not None:
                 db_obj.observation = obj_in.observation.strip()

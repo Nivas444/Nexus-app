@@ -682,6 +682,47 @@ def get_current_po_gbpa_items(
         if c_low not in gbpa_by_code or (not gbpa_by_code[c_low].infra_type and g.infra_type):
             gbpa_by_code[c_low] = g
 
+    # When toggle == "infra", also resolve infra_category & infra_description from
+    # GBPA -> Item Name -> Infra (`indus_customer_gbpa_infra`) first, then Customer -> Infra (`indus_customer_infra`) by item_code.
+    gbpa_infra_cat_by_name = {}
+    gbpa_infra_desc_by_name = {}
+    cust_infra_cat_by_code = {}
+    cust_infra_desc_by_code = {}
+    if toggle and toggle.strip().lower() == "infra":
+        try:
+            from app.models.indus_gbpa_infra import IndusCustomerGbpaInfra
+            from app.models.indus_infra import IndusCustomerInfra
+            for gi_name, gi_cat, gi_desc, gi_st in master_db.query(
+                IndusCustomerGbpaInfra.item_name,
+                IndusCustomerGbpaInfra.infra_category,
+                IndusCustomerGbpaInfra.infra_description,
+                IndusCustomerGbpaInfra.status,
+            ).all():
+                if gi_st and str(gi_st).strip().lower() == "inactive":
+                    continue
+                nk = str(gi_name or "").strip().lower()
+                if nk:
+                    if gi_cat and str(gi_cat).strip():
+                        gbpa_infra_cat_by_name.setdefault(nk, str(gi_cat).strip())
+                    if gi_desc and str(gi_desc).strip():
+                        gbpa_infra_desc_by_name.setdefault(nk, str(gi_desc).strip())
+            for ci_code, ci_cat, ci_desc, ci_st in master_db.query(
+                IndusCustomerInfra.item_code,
+                IndusCustomerInfra.infra_category,
+                IndusCustomerInfra.infra_description,
+                IndusCustomerInfra.status,
+            ).all():
+                if ci_st and str(ci_st).strip().lower() == "inactive":
+                    continue
+                ck = str(ci_code or "").strip().lower()
+                if ck:
+                    if ci_cat and str(ci_cat).strip():
+                        cust_infra_cat_by_code.setdefault(ck, str(ci_cat).strip())
+                    if ci_desc and str(ci_desc).strip():
+                        cust_infra_desc_by_code.setdefault(ck, str(ci_desc).strip())
+        except Exception:
+            pass
+
     seen_names = set()
     data = []
     for c_low in ordered_codes:
@@ -698,12 +739,24 @@ def get_current_po_gbpa_items(
             or infra_type_by_name.get(name.lower())
             or ""
         )
+        resolved_infra_cat = (
+            gbpa_infra_cat_by_name.get(name.lower())
+            or cust_infra_cat_by_code.get(c_low)
+            or ""
+        )
+        resolved_infra_desc = (
+            gbpa_infra_desc_by_name.get(name.lower())
+            or cust_infra_desc_by_code.get(c_low)
+            or ""
+        )
         data.append({
             "item_id": g.item_id,
             "item_code": g.item_code or "",
             "item_name": name,
             "item_type": g.item_type or "",
             "infra_type": resolved_infra_type,
+            "infra_category": resolved_infra_cat,
+            "infra_description": resolved_infra_desc,
             "uom": g.uom or "",
             "rate": float(g.rate) if g.rate is not None else 0.0
         })
@@ -927,6 +980,8 @@ def get_project_infra_items(
     # and authoritative infra_category from indus_customer_infra mapped by item_code.
     gbpa_desc_by_name: Dict[str, str] = {}
     gbpa_desc_by_cat: Dict[str, str] = {}
+    gbpa_cat_by_name: Dict[str, str] = {}
+    gbpa_cat_by_desc: Dict[str, str] = {}
     gbpa_valid_descs_by_key: Dict[str, set] = {}
     gbpa_doc_type_by_name: Dict[str, str] = {}
     gbpa_code_by_name: Dict[str, str] = {}
@@ -959,16 +1014,20 @@ def get_project_infra_items(
             if g.status and str(g.status).strip().lower() == "inactive":
                 continue
             desc = str(g.infra_description or "").strip()
-            if not desc:
-                continue
+            gcat = str(g.infra_category or "").strip()
             if g.item_name:
                 nk = str(g.item_name).strip().lower()
-                gbpa_desc_by_name.setdefault(nk, desc)
-                gbpa_valid_descs_by_key.setdefault(nk, set()).add(desc.lower())
-            if g.infra_category:
-                ck = str(g.infra_category).strip().lower()
-                gbpa_desc_by_cat.setdefault(ck, desc)
-                gbpa_valid_descs_by_key.setdefault(ck, set()).add(desc.lower())
+                if gcat:
+                    gbpa_cat_by_name.setdefault(nk, gcat)
+                if desc:
+                    gbpa_desc_by_name.setdefault(nk, desc)
+                    gbpa_valid_descs_by_key.setdefault(nk, set()).add(desc.lower())
+            if gcat:
+                ck = gcat.lower()
+                if desc:
+                    gbpa_desc_by_cat.setdefault(ck, desc)
+                    gbpa_valid_descs_by_key.setdefault(ck, set()).add(desc.lower())
+                    gbpa_cat_by_desc.setdefault(desc.lower(), gcat)
 
         for g_item_code, g_item_name, g_infra_type, g_status in master_db.query(
             IndusCustomerGbpa.item_code,
@@ -1022,7 +1081,7 @@ def get_project_infra_items(
         else:
             resolved_desc = saved_desc or gbpa_desc
 
-        # Map Infra Category from Master Customer -> Infra (`indus_customer_infra`) by item_code
+        # Map Infra Category from GBPA -> Item Name -> Infra subpage first, then Master Customer -> Infra by item_code
         resolved_code = (
             (cat_str if cat_low in infra_cat_by_code else "")
             or gbpa_code_by_name.get(cat_low, "")
@@ -1030,23 +1089,28 @@ def get_project_infra_items(
             or po_code_by_desc.get(resolved_desc.lower(), "")
         )
         resolved_category = (
-            (infra_cat_by_code.get(resolved_code.lower()) if resolved_code else "")
-            or infra_cat_by_desc.get(resolved_desc.lower(), "")
+            gbpa_cat_by_name.get(cat_low, "")
+            or (gbpa_cat_by_desc.get(resolved_desc.lower(), "") if resolved_desc else "")
+            or (infra_cat_by_code.get(resolved_code.lower()) if resolved_code else "")
+            or (infra_cat_by_desc.get(resolved_desc.lower(), "") if resolved_desc else "")
             or cat_str
         )
 
         raw_status = str(r.status or "").strip()
-        if raw_status.lower() == "active":
+        if raw_status.lower() in ("", "active"):
             dt_up = str(r.document_type or "").strip().upper()
             if r.boq_number and str(r.boq_number).strip():
                 raw_status = "Document Request Pending" if dt_up == "SRN" else "Dispatch Request Pending"
             else:
                 raw_status = "BOQ Request Pending"
+        elif raw_status == "Dispatch Pending":
+            raw_status = "Dispatch Planned"
         data.append({
             "id": r.infrastructure_management_id,
             "po_no": r.po_no or "",
             "site_id": r.site_id or "",
             "itemCode": resolved_code,
+            "itemName": cat_str,
             "category": resolved_category,
             "docType": str(r.document_type or "").strip() or gbpa_doc_type_by_name.get(cat_low, ""),
             "boqNo": r.boq_number or "",
@@ -2747,44 +2811,21 @@ def _ensure_project_survey_reports_table(db: Session):
     db.commit()
 
 
-@router.get("/dpr/survey", summary="List Survey Details strictly isolated per customer, sub-project type, and site")
-def list_dpr_survey(
-    project_id: Optional[str] = Query(None),
-    po_no: Optional[str] = Query(None),
-    site_id: Optional[str] = Query(None),
-    sub_project_type: Optional[str] = Query(None),
-    db: Session = Depends(get_project_db),
-    master_db: Session = Depends(get_db),
-):
-    from sqlalchemy import text, func
-    from app.core.customer_scope import resolve_customer_scope, apply_customer_filter
-    from app.models.indus_project import IndusCustomerProjectTypeSupply
+def _resolve_survey_customer_scope(master_db: Session, raw_cust: str, pno: str):
+    """Resolve authoritative (customer_id, customer_name) using Master Customer + PO prefix fallback."""
+    from sqlalchemy import text
+    from app.core.customer_scope import resolve_customer_scope
 
-    _ensure_project_survey_reports_table(db)
-    proj = _find_telecom_project(db, project_id=project_id, po_no=po_no, site_id=site_id)
-
-    pid = proj.project_id if proj else None
-    pno = (proj.po_no if proj else (po_no or "")).strip()
-    sid = (proj.site_id if proj else (site_id or "")).strip()
-    resolved_sub_pt = (
-        (proj.sub_project_type if proj and proj.sub_project_type else "")
-        or (sub_project_type or "")
-    ).strip()
-
-    if pid is None and not (pno and sid):
-        return {"success": True, "count": 0, "data": []}
-
-    # Resolve authoritative customer for this project (strictly isolated)
-    resolved_cid = None
-    resolved_cname = None
-    raw_cust = (proj.customer_name if proj and proj.customer_name else "").strip()
-    if raw_cust:
+    resolved_cid, resolved_cname = (None, None)
+    clean_cust = (raw_cust or "").strip()
+    if clean_cust:
         try:
             resolved_cid, resolved_cname = resolve_customer_scope(
-                master_db, customer_name=raw_cust, require_customer=False
+                master_db, customer_name=clean_cust, require_customer=False
             )
         except Exception:
-            resolved_cid, resolved_cname = None, raw_cust
+            resolved_cid, resolved_cname = None, clean_cust
+
     if resolved_cid is None and pno:
         try:
             pref_rows = master_db.execute(text("""
@@ -2799,49 +2840,85 @@ def list_dpr_survey(
                     break
         except Exception:
             pass
+    return resolved_cid, (resolved_cname or clean_cust or None)
 
-    def _fetch_site_survey_rows():
+
+def _norm_survey_sub_pt(val: Optional[str]) -> str:
+    import re
+    return re.sub(r"[^a-z0-9]", "", str(val or "").strip().lower())
+
+
+@router.get("/dpr/survey", summary="List Survey Details from unified Master table strictly isolated per customer, sub-project type, and site")
+def list_dpr_survey(
+    project_id: Optional[str] = Query(None),
+    po_no: Optional[str] = Query(None),
+    site_id: Optional[str] = Query(None),
+    sub_project_type: Optional[str] = Query(None),
+    db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
+):
+    from sqlalchemy import func, or_, and_
+    from app.core.customer_scope import apply_customer_filter
+    from app.models.indus_project import IndusCustomerProjectTypeSupply
+
+    proj = _find_telecom_project(db, project_id=project_id, po_no=po_no, site_id=site_id)
+
+    pid = proj.project_id if proj else None
+    pno = (proj.po_no if proj else (po_no or "")).strip()
+    sid = (proj.site_id if proj else (site_id or "")).strip()
+    sname = (proj.site_name if proj and proj.site_name else "").strip()
+    resolved_sub_pt = (
+        (proj.sub_project_type if proj and proj.sub_project_type else "")
+        or (sub_project_type or "")
+    ).strip()
+
+    if pid is None and not (pno and sid):
+        return {"success": True, "count": 0, "data": []}
+
+    raw_cust = (proj.customer_name if proj and proj.customer_name else "").strip()
+    resolved_cid, resolved_cname = _resolve_survey_customer_scope(master_db, raw_cust, pno)
+
+    def _fetch_site_rows():
+        q = master_db.query(IndusCustomerProjectTypeSupply)
         if pid is not None and pno and sid:
-            return db.execute(
-                text("""
-                    SELECT id, sub_project_type, description, observation, remarks,
-                           (photo_data IS NOT NULL AND photo_data <> '') AS has_photo, photo_name
-                    FROM project_survey_reports
-                    WHERE project_id = :pid OR (po_no = :pno AND site_id = :sid)
-                    ORDER BY id ASC
-                """),
-                {"pid": pid, "pno": pno, "sid": sid},
-            ).fetchall()
+            q = q.filter(
+                or_(
+                    IndusCustomerProjectTypeSupply.project_id == pid,
+                    and_(
+                        IndusCustomerProjectTypeSupply.po_no == pno,
+                        IndusCustomerProjectTypeSupply.site_id == sid,
+                    ),
+                )
+            )
         elif pid is not None:
-            return db.execute(
-                text("""
-                    SELECT id, sub_project_type, description, observation, remarks,
-                           (photo_data IS NOT NULL AND photo_data <> '') AS has_photo, photo_name
-                    FROM project_survey_reports
-                    WHERE project_id = :pid
-                    ORDER BY id ASC
-                """),
-                {"pid": pid},
-            ).fetchall()
+            q = q.filter(IndusCustomerProjectTypeSupply.project_id == pid)
         else:
-            return db.execute(
-                text("""
-                    SELECT id, sub_project_type, description, observation, remarks,
-                           (photo_data IS NOT NULL AND photo_data <> '') AS has_photo, photo_name
-                    FROM project_survey_reports
-                    WHERE po_no = :pno AND site_id = :sid
-                    ORDER BY id ASC
-                """),
-                {"pno": pno, "sid": sid},
-            ).fetchall()
+            q = q.filter(
+                IndusCustomerProjectTypeSupply.po_no == pno,
+                IndusCustomerProjectTypeSupply.site_id == sid,
+            )
+        if resolved_cid is not None:
+            q = q.filter(
+                or_(
+                    IndusCustomerProjectTypeSupply.customer_id == resolved_cid,
+                    IndusCustomerProjectTypeSupply.customer_id.is_(None),
+                )
+            )
+        return q.order_by(IndusCustomerProjectTypeSupply.sub_project_type_detail_id.asc()).all()
 
-    rows = _fetch_site_survey_rows()
+    site_rows = _fetch_site_rows()
 
-    # Sync master Survey Report descriptions from Master -> Customer -> Projects -> Survey Report
-    # strictly isolated by (customer_id/customer_name AND sub_project_type).
-    if (resolved_cid is not None or resolved_cname) and resolved_sub_pt:
+    # Sync master template descriptions (site_id IS NULL) from Customer -> Projects -> Survey Report
+    # into site-scoped rows in the SAME table (`indus_customer_project_type_supply`),
+    # strictly isolated by (customer_id/customer_name AND normalized sub_project_type).
+    sub_norm = _norm_survey_sub_pt(resolved_sub_pt)
+    if (resolved_cid is not None or resolved_cname) and sub_norm:
         try:
-            mq = master_db.query(IndusCustomerProjectTypeSupply)
+            mq = master_db.query(IndusCustomerProjectTypeSupply).filter(
+                IndusCustomerProjectTypeSupply.project_id.is_(None),
+                IndusCustomerProjectTypeSupply.po_no.is_(None),
+                IndusCustomerProjectTypeSupply.site_id.is_(None),
+            )
             mq = apply_customer_filter(
                 mq,
                 IndusCustomerProjectTypeSupply,
@@ -2850,59 +2927,59 @@ def list_dpr_survey(
                 customer_name=resolved_cname,
             )
             mq = mq.filter(
-                func.lower(func.trim(func.coalesce(IndusCustomerProjectTypeSupply.sub_project_type, "")))
-                == resolved_sub_pt.lower()
+                func.regexp_replace(
+                    func.lower(func.coalesce(IndusCustomerProjectTypeSupply.sub_project_type, "")),
+                    "[^a-z0-9]",
+                    "",
+                    "g",
+                ) == sub_norm
             ).order_by(IndusCustomerProjectTypeSupply.sub_project_type_detail_id.asc())
-            master_items = mq.all()
+            template_items = mq.all()
 
-            existing_descs = {str(r[2] or "").strip().lower() for r in rows if r[2]}
+            existing_descs = {str(r.description or "").strip().lower() for r in site_rows if r.description}
             inserted_any = False
-            for mi in master_items:
+            for mi in template_items:
                 m_desc = str(mi.description or "").strip()
                 if not m_desc or m_desc.lower() in existing_descs:
                     continue
-                db.execute(
-                    text("""
-                        INSERT INTO project_survey_reports
-                            (project_id, po_no, site_id, sub_project_type, description, observation, remarks)
-                        VALUES
-                            (:pid, :pno, :sid, :sub_pt, :desc, :obs, :rem)
-                    """),
-                    {
-                        "pid": pid,
-                        "pno": pno,
-                        "sid": sid,
-                        "sub_pt": resolved_sub_pt,
-                        "desc": m_desc,
-                        "obs": str(mi.observation or "").strip(),
-                        "rem": str(mi.remarks or "").strip(),
-                    },
-                )
+                master_db.add(IndusCustomerProjectTypeSupply(
+                    customer_id=resolved_cid,
+                    company_name="Nexus",
+                    customer_name=resolved_cname,
+                    sub_project_type=resolved_sub_pt,
+                    project_id=pid,
+                    po_no=pno or None,
+                    site_id=sid or None,
+                    site_name=sname or None,
+                    description=m_desc,
+                    observation=str(mi.observation or "").strip(),
+                    remarks=str(mi.remarks or "").strip(),
+                ))
                 existing_descs.add(m_desc.lower())
                 inserted_any = True
             if inserted_any:
-                db.commit()
-                rows = _fetch_site_survey_rows()
+                master_db.commit()
+                site_rows = _fetch_site_rows()
         except Exception as sync_err:
-            db.rollback()
-            print(f"[DPR Survey] Master sync skipped: {sync_err}")
+            master_db.rollback()
+            print(f"[DPR Survey] Master template sync skipped: {sync_err}")
 
     data = [
         {
-            "id": r[0],
-            "subProjectType": r[1] or "",
-            "description": r[2] or "",
-            "observation": r[3] or "",
-            "remarks": r[4] or "",
-            "hasPhoto": bool(r[5]),
-            "photoName": r[6] or ""
+            "id": r.sub_project_type_detail_id,
+            "subProjectType": r.sub_project_type or "",
+            "description": r.description or "",
+            "observation": r.observation or "",
+            "remarks": r.remarks or "",
+            "hasPhoto": bool(r.photo_data and str(r.photo_data).strip()),
+            "photoName": r.photo_name or ""
         }
-        for r in rows
+        for r in site_rows
     ]
     return {"success": True, "count": len(data), "data": data}
 
 
-@router.get("/dpr/survey/{item_id}/photo", summary="Get Survey Photo from Master DB")
+@router.get("/dpr/survey/{item_id}/photo", summary="Get Survey Photo from unified Master DB table")
 def get_dpr_survey_photo(
     item_id: int,
     po_no: Optional[str] = Query(None),
@@ -2911,15 +2988,13 @@ def get_dpr_survey_photo(
     project_db: Session = Depends(get_project_db)
 ):
     import base64
-    from sqlalchemy import text
     from app.models.indus_project import IndusCustomerProjectTypeSupply
 
     def _normalize_image_src(raw_val) -> str:
         if raw_val is None:
             return ""
         if isinstance(raw_val, (bytes, bytearray, memoryview)):
-            b64 = base64.b64encode(bytes(raw_val)).decode("ascii")
-            raw_str = b64
+            raw_str = base64.b64encode(bytes(raw_val)).decode("ascii")
         else:
             raw_str = str(raw_val).strip()
         if not raw_str:
@@ -2928,7 +3003,6 @@ def get_dpr_survey_photo(
             return raw_str
         if raw_str.startswith(("http://", "https://", "/")):
             return raw_str
-        # Detect common image base64 headers
         if raw_str.startswith("/9j/"):
             return f"data:image/jpeg;base64,{raw_str}"
         if raw_str.startswith("iVBOR"):
@@ -2943,43 +3017,16 @@ def get_dpr_survey_photo(
 
     photo_src = ""
     photo_name = f"survey_photo_{item_id}.png"
-    try:
-        _ensure_project_survey_reports_table(project_db)
-        ps_row = project_db.execute(
-            text("SELECT photo_data, photo_name FROM project_survey_reports WHERE id = :id LIMIT 1"),
-            {"id": item_id}
-        ).fetchone()
-        if ps_row and ps_row[0]:
-            photo_src = _normalize_image_src(ps_row[0])
-            if ps_row[1]:
-                photo_name = ps_row[1]
-    except Exception:
-        pass
 
-    if not photo_src:
-        rec = master_db.query(IndusCustomerProjectTypeSupply).filter(
-            IndusCustomerProjectTypeSupply.sub_project_type_detail_id == item_id
-        ).first()
-        raw_photo = rec.photo_data if rec else None
-        if rec and rec.photo_name:
+    rec = master_db.query(IndusCustomerProjectTypeSupply).filter(
+        IndusCustomerProjectTypeSupply.sub_project_type_detail_id == item_id
+    ).first()
+    if rec:
+        if rec.photo_name:
             photo_name = rec.photo_name
-        photo_src = _normalize_image_src(raw_photo)
+        photo_src = _normalize_image_src(rec.photo_data)
 
-    # Fallback 1: check project_db indus_customer_project_type_supply
-    if not photo_src:
-        try:
-            row = project_db.execute(
-                text("SELECT photo_data, photo_name FROM indus_customer_project_type_supply WHERE sub_project_type_detail_id = :id LIMIT 1"),
-                {"id": item_id}
-            ).fetchone()
-            if row and row[0]:
-                photo_src = _normalize_image_src(row[0])
-                if row[1]:
-                    photo_name = row[1]
-        except Exception:
-            pass
-
-    # Fallback 2: check project_db dpr start_photo / end_photo for this PO/Site
+    # Fallback: check project_db dpr start_photo / end_photo for this PO/Site
     if not photo_src and (po_no or site_id):
         try:
             from app.models.commercial_project import DprRecord
@@ -3008,17 +3055,16 @@ def get_dpr_survey_photo(
     }
 
 
-@router.post("/dpr/survey", summary="Create Survey Detail strictly scoped to a project in Project DB and synced to Customer Projects Survey Report")
+@router.post("/dpr/survey", summary="Create Survey Detail in unified Master table (site-scoped + customer template)")
 def create_dpr_survey(
     payload: dict,
     db: Session = Depends(get_project_db),
     master_db: Session = Depends(get_db),
 ):
-    from sqlalchemy import text, func
-    from app.core.customer_scope import resolve_customer_scope, apply_customer_filter
+    from sqlalchemy import func
+    from app.core.customer_scope import apply_customer_filter
     from app.models.indus_project import IndusCustomerProjectTypeSupply
 
-    _ensure_project_survey_reports_table(db)
     proj = _find_telecom_project(
         db,
         project_id=payload.get("projectId") or payload.get("project_id"),
@@ -3028,6 +3074,7 @@ def create_dpr_survey(
     pid = proj.project_id if proj else None
     pno = (proj.po_no if proj else (payload.get("poNo") or payload.get("po_no") or "")).strip()
     sid = (proj.site_id if proj else (payload.get("siteId") or payload.get("site_id") or "")).strip()
+    sname = (proj.site_name if proj and proj.site_name else (payload.get("siteName") or payload.get("site_name") or "")).strip()
     sub_pt = (
         (proj.sub_project_type if proj and proj.sub_project_type else "")
         or (payload.get("subProjectType") or payload.get("sub_project_type") or "")
@@ -3038,146 +3085,141 @@ def create_dpr_survey(
     photo_data = payload.get("photoData") or payload.get("photo_data") or None
     photo_name = (payload.get("photoName") or payload.get("photo_name") or "").strip() or None
 
-    res = db.execute(
-        text("""
-            INSERT INTO project_survey_reports
-                (project_id, po_no, site_id, sub_project_type, description, observation, remarks, photo_data, photo_name)
-            VALUES
-                (:pid, :pno, :sid, :sub_pt, :desc, :obs, :rem, :pdata, :pname)
-            RETURNING id
-        """),
-        {
-            "pid": pid,
-            "pno": pno,
-            "sid": sid,
-            "sub_pt": sub_pt,
-            "desc": desc,
-            "obs": obs,
-            "rem": rem,
-            "pdata": photo_data,
-            "pname": photo_name,
-        },
-    ).fetchone()
-    db.commit()
-    new_id = res[0] if res else None
+    raw_cust = (proj.customer_name if proj and proj.customer_name else (payload.get("customerName") or payload.get("customer_name") or "")).strip()
+    resolved_cid, resolved_cname = _resolve_survey_customer_scope(master_db, raw_cust, pno)
 
-    # Vice-versa sync: also persist into Master -> Customer -> Projects -> Survey Report
-    # (`indus_customer_project_type_supply`) strictly scoped to this customer & sub_project_type.
-    if desc and sub_pt:
+    site_rec = IndusCustomerProjectTypeSupply(
+        customer_id=resolved_cid,
+        company_name="Nexus",
+        customer_name=resolved_cname,
+        sub_project_type=sub_pt,
+        project_id=pid,
+        po_no=pno or None,
+        site_id=sid or None,
+        site_name=sname or None,
+        description=desc,
+        observation=obs,
+        remarks=rem,
+        photo_data=photo_data,
+        photo_name=photo_name,
+    )
+    master_db.add(site_rec)
+
+    # Also ensure a template row (project_id/po_no/site_id IS NULL) exists in the SAME table
+    # so Customer -> Projects -> Survey Report displays it for this (customer, sub_project_type).
+    sub_norm = _norm_survey_sub_pt(sub_pt)
+    if desc and sub_norm and (resolved_cid is not None or resolved_cname):
         try:
-            raw_cust = (proj.customer_name if proj and proj.customer_name else (payload.get("customerName") or payload.get("customer_name") or "")).strip()
-            resolved_cid, resolved_cname = (None, None)
-            if raw_cust:
-                resolved_cid, resolved_cname = resolve_customer_scope(
-                    master_db, customer_name=raw_cust, require_customer=False
-                )
-            if resolved_cid is None and pno:
-                pref_rows = master_db.execute(text("""
-                    SELECT customer_id, TRIM(customer_name), TRIM(po_stating_3_digits)
-                    FROM customer
-                    WHERE COALESCE(TRIM(po_stating_3_digits), '') <> ''
-                """)).fetchall()
-                po_clean = pno.replace(" ", "")
-                for cid_r, cname_r, pref_r in sorted(pref_rows, key=lambda x: len(str(x[2] or "")), reverse=True):
-                    if pref_r and po_clean.startswith(str(pref_r)):
-                        resolved_cid, resolved_cname = int(cid_r), str(cname_r)
-                        break
-
-            if resolved_cid is not None or resolved_cname:
-                chk_q = master_db.query(IndusCustomerProjectTypeSupply)
-                chk_q = apply_customer_filter(
-                    chk_q,
-                    IndusCustomerProjectTypeSupply,
-                    master_db,
+            chk_q = master_db.query(IndusCustomerProjectTypeSupply).filter(
+                IndusCustomerProjectTypeSupply.project_id.is_(None),
+                IndusCustomerProjectTypeSupply.po_no.is_(None),
+                IndusCustomerProjectTypeSupply.site_id.is_(None),
+            )
+            chk_q = apply_customer_filter(
+                chk_q,
+                IndusCustomerProjectTypeSupply,
+                master_db,
+                customer_id=resolved_cid,
+                customer_name=resolved_cname,
+            )
+            exists = chk_q.filter(
+                func.regexp_replace(
+                    func.lower(func.coalesce(IndusCustomerProjectTypeSupply.sub_project_type, "")),
+                    "[^a-z0-9]",
+                    "",
+                    "g",
+                ) == sub_norm,
+                func.lower(func.trim(func.coalesce(IndusCustomerProjectTypeSupply.description, ""))) == desc.lower(),
+            ).first()
+            if not exists:
+                master_db.add(IndusCustomerProjectTypeSupply(
                     customer_id=resolved_cid,
+                    company_name="Nexus",
                     customer_name=resolved_cname,
-                )
-                exists = chk_q.filter(
-                    func.lower(func.trim(func.coalesce(IndusCustomerProjectTypeSupply.sub_project_type, ""))) == sub_pt.lower(),
-                    func.lower(func.trim(func.coalesce(IndusCustomerProjectTypeSupply.description, ""))) == desc.lower(),
-                ).first()
-                if not exists:
-                    master_db.add(IndusCustomerProjectTypeSupply(
-                        customer_id=resolved_cid,
-                        company_name="Nexus",
-                        customer_name=resolved_cname or raw_cust,
-                        sub_project_type=sub_pt,
-                        description=desc,
-                        observation=obs,
-                        remarks=rem,
-                    ))
-                    master_db.commit()
+                    sub_project_type=sub_pt,
+                    project_id=None,
+                    po_no=None,
+                    site_id=None,
+                    site_name=None,
+                    description=desc,
+                    observation="",
+                    remarks="",
+                ))
         except Exception as sync_err:
-            master_db.rollback()
-            print(f"[DPR Survey] Master reverse-sync skipped: {sync_err}")
+            print(f"[DPR Survey] Template upsert skipped: {sync_err}")
+
+    master_db.commit()
+    master_db.refresh(site_rec)
 
     return {
         "success": True,
         "data": {
-            "id": new_id,
-            "subProjectType": sub_pt,
-            "description": desc,
-            "observation": obs,
-            "remarks": rem,
-            "hasPhoto": bool(photo_data),
-            "photoName": photo_name or ""
+            "id": site_rec.sub_project_type_detail_id,
+            "subProjectType": site_rec.sub_project_type or "",
+            "description": site_rec.description or "",
+            "observation": site_rec.observation or "",
+            "remarks": site_rec.remarks or "",
+            "hasPhoto": bool(site_rec.photo_data and str(site_rec.photo_data).strip()),
+            "photoName": site_rec.photo_name or ""
         }
     }
 
 
-@router.put("/dpr/survey/{item_id}", summary="Update Survey Detail in Project DB")
+@router.put("/dpr/survey/{item_id}", summary="Update Survey Detail in unified Master table")
 def update_dpr_survey(
     item_id: int,
     payload: dict,
-    db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
 ):
-    from sqlalchemy import text
-    _ensure_project_survey_reports_table(db)
-    row = db.execute(
-        text("SELECT id, sub_project_type, description, observation, remarks, photo_data, photo_name FROM project_survey_reports WHERE id = :id"),
-        {"id": item_id},
-    ).fetchone()
-    if not row:
+    from app.models.indus_project import IndusCustomerProjectTypeSupply
+
+    rec = master_db.query(IndusCustomerProjectTypeSupply).filter(
+        IndusCustomerProjectTypeSupply.sub_project_type_detail_id == item_id
+    ).first()
+    if not rec:
         raise HTTPException(status_code=404, detail="Survey item not found")
-    desc = str(payload.get("description") if "description" in payload and payload["description"] is not None else (row[2] or "")).strip()
-    obs = str(payload.get("observation") if "observation" in payload and payload["observation"] is not None else (row[3] or "")).strip()
-    rem = str(payload.get("remarks") if "remarks" in payload and payload["remarks"] is not None else (row[4] or "")).strip()
-    pdata = (payload.get("photoData") or payload.get("photo_data")) or row[5]
-    pname = (payload.get("photoName") or payload.get("photo_name")) or row[6]
-    db.execute(
-        text("""
-            UPDATE project_survey_reports
-            SET description = :desc, observation = :obs, remarks = :rem, photo_data = :pdata, photo_name = :pname
-            WHERE id = :id
-        """),
-        {"desc": desc, "obs": obs, "rem": rem, "pdata": pdata, "pname": pname, "id": item_id},
-    )
-    db.commit()
+
+    if "description" in payload and payload["description"] is not None:
+        rec.description = str(payload["description"]).strip()
+    if "observation" in payload and payload["observation"] is not None:
+        rec.observation = str(payload["observation"]).strip()
+    if "remarks" in payload and payload["remarks"] is not None:
+        rec.remarks = str(payload["remarks"]).strip()
+    if payload.get("photoData") or payload.get("photo_data"):
+        rec.photo_data = payload.get("photoData") or payload.get("photo_data")
+    if payload.get("photoName") or payload.get("photo_name"):
+        rec.photo_name = str(payload.get("photoName") or payload.get("photo_name")).strip()
+
+    master_db.commit()
+    master_db.refresh(rec)
     return {
         "success": True,
         "data": {
-            "id": item_id,
-            "subProjectType": row[1] or "",
-            "description": desc,
-            "observation": obs,
-            "remarks": rem,
-            "hasPhoto": bool(pdata),
-            "photoName": pname or ""
+            "id": rec.sub_project_type_detail_id,
+            "subProjectType": rec.sub_project_type or "",
+            "description": rec.description or "",
+            "observation": rec.observation or "",
+            "remarks": rec.remarks or "",
+            "hasPhoto": bool(rec.photo_data and str(rec.photo_data).strip()),
+            "photoName": rec.photo_name or ""
         }
     }
 
 
-@router.delete("/dpr/survey/{item_id}", summary="Delete Survey Detail from Project DB")
+@router.delete("/dpr/survey/{item_id}", summary="Delete Survey Detail from unified Master table")
 def delete_dpr_survey(
     item_id: int,
-    db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
 ):
-    from sqlalchemy import text
-    _ensure_project_survey_reports_table(db)
-    res = db.execute(text("DELETE FROM project_survey_reports WHERE id = :id"), {"id": item_id})
-    db.commit()
-    if res.rowcount == 0:
+    from app.models.indus_project import IndusCustomerProjectTypeSupply
+
+    rec = master_db.query(IndusCustomerProjectTypeSupply).filter(
+        IndusCustomerProjectTypeSupply.sub_project_type_detail_id == item_id
+    ).first()
+    if not rec:
         raise HTTPException(status_code=404, detail="Survey item not found")
+    master_db.delete(rec)
+    master_db.commit()
     return {"success": True, "deletedId": item_id}
 
 

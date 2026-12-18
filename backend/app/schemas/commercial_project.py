@@ -16,6 +16,7 @@ class CommercialProjectItem(BaseModel):
     town: Optional[str] = None
     projectType: Optional[str] = None
     subProjectType: Optional[str] = None
+    upgradationType: Optional[str] = None
     poType: Optional[str] = None
     poAmount: Optional[float] = None
     ageing: Optional[str] = None
@@ -116,14 +117,22 @@ class CommercialProjectDeleteResponse(BaseModel):
 
 class SavePmProjectDetailsRequest(BaseModel):
     project_id: Optional[Any] = None
+    projectId: Optional[Any] = None
     po_no: Optional[str] = None
+    poNo: Optional[str] = None
     site_id: Optional[str] = None
+    siteId: Optional[str] = None
     project_status: Optional[str] = None
+    projectStatus: Optional[str] = None
     tower_type: Optional[str] = None
+    towerType: Optional[str] = None
     tower_height: Optional[Union[float, str]] = None
+    towerHeight: Optional[Union[float, str]] = None
     sbc: Optional[Union[float, str]] = None
     wind_speed: Optional[Union[float, str]] = None
+    windSpeed: Optional[Union[float, str]] = None
     planning_boq: Optional[str] = None
+    planningBoq: Optional[str] = None
     site_survey: Optional[bool] = None
     tsp_materials: Optional[bool] = None
     quality_audit: Optional[bool] = None

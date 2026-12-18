@@ -16865,7 +16865,9 @@ window.loadPmSurveyFromApi = async function() {
           description: r.description || '',
           observation: r.observation || '',
           remarks: r.remarks || '',
-          hasPhoto: true
+          hasPhoto: Boolean(r.hasPhoto && r.photoData),
+          photoData: r.photoData || '',
+          photoName: r.photoName || ''
         }));
       }
     } else {
@@ -18600,7 +18602,36 @@ window.openPmMaterialsDetailModal = async function(rowId) {
           });
         }
       });
-      pmMaterialsDetailStore[row.id] = mapped;
+      // Consolidate duplicate Item Description rows into a single row with summed Qty (applies to all site tabs)
+      const groupedMap = new Map();
+      mapped.forEach((it) => {
+        const descKey = String(it.materialsDescription || it.materialName || '').trim().toLowerCase();
+        const key = descKey || String(it.id);
+        const qtyVal = parseFloat(String(it.qty ?? '0').replace(/,/g, '').trim()) || 0;
+        if (!groupedMap.has(key)) {
+          groupedMap.set(key, {
+            ...it,
+            qty: qtyVal.toFixed(2),
+            _totalQtyNum: qtyVal,
+            _rawItems: [it],
+            _materialManagementIds: it.materialManagementId ? [it.materialManagementId] : []
+          });
+        } else {
+          const acc = groupedMap.get(key);
+          acc._totalQtyNum = (acc._totalQtyNum || 0) + qtyVal;
+          acc.qty = acc._totalQtyNum.toFixed(2);
+          acc._rawItems.push(it);
+          if (it.materialManagementId && !acc._materialManagementIds.includes(it.materialManagementId)) {
+            acc._materialManagementIds.push(it.materialManagementId);
+          }
+          if (!acc.uom && it.uom) acc.uom = it.uom;
+          if ((!acc.rate || Number(acc.rate) === 0) && it.rate) acc.rate = it.rate;
+        }
+      });
+      const consolidated = Array.from(groupedMap.values());
+      window._pmMaterialsRawStore = window._pmMaterialsRawStore || {};
+      window._pmMaterialsRawStore[row.id] = mapped;
+      pmMaterialsDetailStore[row.id] = consolidated;
     } catch (e) {
       pmMaterialsDetailStore[row.id] = [];
     }
@@ -18608,6 +18639,9 @@ window.openPmMaterialsDetailModal = async function(rowId) {
     pmMaterialsDetailStore[row.id] = [];
   }
 
+  window.currentPmMaterialRawItems = (window._pmMaterialsRawStore && window._pmMaterialsRawStore[row.id])
+    ? window._pmMaterialsRawStore[row.id]
+    : (pmMaterialsDetailStore[row.id] || []);
   window.currentPmMaterialItems = pmMaterialsDetailStore[row.id];
   window.activePmMaterialDetailFilters = {};
 
@@ -18744,7 +18778,9 @@ window.renderPmMaterialItemDetailTable = function() {
   const tbody = document.getElementById('tblPmMatItemDetailsBody');
   if (!tbody) return;
 
-  const allItems = window.currentPmMaterialItems || [];
+  const allItems = (Array.isArray(window.currentPmMaterialRawItems) && window.currentPmMaterialRawItems.length > 0)
+    ? window.currentPmMaterialRawItems
+    : (window.currentPmMaterialItems || []);
   const targetDesc = String(window.activePmMaterialItemName || '').trim().toLowerCase();
   const matchedRows = allItems.filter(
     it => String(it.materialsDescription || it.materialName || '').trim().toLowerCase() === targetDesc
@@ -18820,7 +18856,12 @@ window.submitPmSiteMaterialsToWarehouse = async function() {
 
   // Persist to PostgreSQL project_materials (min_status = 'To Be Prepare') so it moves to WH MIN and stays gone after re-login
   try {
-    const matIds = Array.from(new Set(approvedRows.map(r => r.materialManagementId).filter(v => v !== undefined && v !== null)));
+    const matIds = Array.from(new Set(
+      approvedRows.flatMap(r => Array.isArray(r._materialManagementIds) && r._materialManagementIds.length > 0
+        ? r._materialManagementIds
+        : [r.materialManagementId]
+      ).filter(v => v !== undefined && v !== null)
+    ));
     const token = (typeof getAuthToken === 'function' ? getAuthToken() : '') || localStorage.getItem('nexus_token') || sessionStorage.getItem('nexus_token') || '';
     const headers = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -19279,7 +19320,8 @@ window.openPmMaterialDetailFilter = function(colKey, event) {
   if (searchInput) searchInput.value = '';
 
   const allItems = window.currentPmMaterialItems || [];
-  const uniqueValues = Array.from(new Set(allItems.map(r => String(r[colKey] || ''))))
+  const escAttr = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const uniqueValues = Array.from(new Set(allItems.map(r => String(r[colKey] || r.materialsDescription || r.materialName || '').trim())))
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
   const activeSet = window.activePmMaterialDetailFilters ? window.activePmMaterialDetailFilters[colKey] : null;
@@ -19288,9 +19330,9 @@ window.openPmMaterialDetailFilter = function(colKey, event) {
     const isChecked = activeSet ? activeSet.has(val) : true;
     const displayLabel = val === '' ? '(Blanks)' : val;
     return `
-      <label class="excel-checkbox-item excel-filter-dynamic-item" data-val="${val}">
-        <input type="checkbox" value="${val}" ${isChecked ? 'checked' : ''}>
-        <span class="chk-label">${displayLabel}</span>
+      <label class="excel-checkbox-item excel-filter-dynamic-item" data-val="${escAttr(val)}">
+        <input type="checkbox" value="${escAttr(val)}" ${isChecked ? 'checked' : ''}>
+        <span class="chk-label">${escAttr(displayLabel)}</span>
       </label>
     `;
   }).join('');
@@ -19308,8 +19350,10 @@ window.openPmMaterialDetailFilter = function(colKey, event) {
   }
 
   dropdown.dataset.filterContext = 'pmMaterialDetail';
+  dropdown.style.position = 'fixed';
+  dropdown.style.zIndex = '25000';
   dropdown.style.display = 'flex';
-  dropdown.style.top = `${rect.bottom + window.scrollY + 6}px`;
+  dropdown.style.top = `${Math.min(window.innerHeight - 260, rect.bottom + 6)}px`;
   dropdown.style.left = `${Math.max(12, leftPos)}px`;
 
   if (searchInput) searchInput.focus();
@@ -40266,13 +40310,18 @@ window.openAddStnBoqModal = async function(rows) {
     txtQty.value = (firstRow && firstRow.qty !== undefined && firstRow.qty !== null && String(firstRow.qty).trim() !== '') ? String(firstRow.qty) : '';
   }
   if (selInfraDesc) {
-    const itemName = firstRow ? String(firstRow.infraCategory || '').trim() : '';
-    const cacheKey = itemName.toLowerCase() || '__all__';
+    const itemCat = firstRow ? String(firstRow.infraCategory || '').trim() : '';
+    const itemCode = firstRow ? String(firstRow.itemCode || firstRow.item_code || '').trim() : '';
+    const preloadedOpts = (firstRow && Array.isArray(firstRow.infraDescriptionOptions))
+      ? firstRow.infraDescriptionOptions.map(d => String(d || '').trim()).filter(Boolean)
+      : [];
+    const cacheKey = (itemCode || itemCat || '__all__').toLowerCase();
     window._gbpaInfraDescCache = window._gbpaInfraDescCache || {};
 
     const renderDescOptions = (descs) => {
-      if (descs.length > 0) {
-        selInfraDesc.innerHTML = '<option value="">Select Infra Description</option>' + descs.map(d => {
+      const uniqueDescs = Array.from(new Set(descs.map(d => String(d || '').trim()).filter(Boolean)));
+      if (uniqueDescs.length > 0) {
+        selInfraDesc.innerHTML = '<option value="">Select Infra Description</option>' + uniqueDescs.map(d => {
           const safe = d.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
           return `<option value="${safe}">${safe}</option>`;
         }).join('');
@@ -40281,38 +40330,58 @@ window.openAddStnBoqModal = async function(rows) {
       }
       if (firstRow && firstRow.infraDescription) {
         selInfraDesc.value = firstRow.infraDescription;
+      } else if (uniqueDescs.length === 1) {
+        selInfraDesc.value = uniqueDescs[0];
       }
     };
 
-    if (Array.isArray(window._gbpaInfraDescCache[cacheKey])) {
+    if (preloadedOpts.length > 0) {
+      window._gbpaInfraDescCache[cacheKey] = preloadedOpts;
+      renderDescOptions(preloadedOpts);
+    } else if (Array.isArray(window._gbpaInfraDescCache[cacheKey]) && window._gbpaInfraDescCache[cacheKey].length > 0) {
       renderDescOptions(window._gbpaInfraDescCache[cacheKey]);
     } else {
       selInfraDesc.innerHTML = '<option value="">Loading Infra Descriptions...</option>';
-      if (typeof NexusApi !== 'undefined' && NexusApi.indusGbpaInfra && typeof NexusApi.indusGbpaInfra.getAll === 'function') {
-        try {
-          let resp = null;
-          if (itemName) {
-            resp = await NexusApi.indusGbpaInfra.getAll({ item_name: itemName, status: 'Active', page: 1, page_size: 500 });
-          }
-          let items = (resp && Array.isArray(resp.items)) ? resp.items : [];
-          if (items.length === 0) {
-            const respAll = await NexusApi.indusGbpaInfra.getAll({ status: 'Active', page: 1, page_size: 500 });
-            const allItems = (respAll && Array.isArray(respAll.items)) ? respAll.items : [];
-            const itemLow = itemName.toLowerCase();
-            items = itemLow
-              ? allItems.filter(it => String(it.item_name || it.itemName || '').trim().toLowerCase() === itemLow)
-              : [];
-          }
-          const descs = Array.from(new Set(
-            items.map(it => String(it.infra_description || it.infraDescription || '').trim()).filter(Boolean)
-          ));
-          window._gbpaInfraDescCache[cacheKey] = descs;
-          renderDescOptions(descs);
-        } catch (e) {
-          console.warn('Failed to load GBPA infra descriptions for Add BOQ:', e);
-          renderDescOptions([]);
+      try {
+        const collected = [];
+        // 1. Check Project Module -> Infra page rows for this PO & Site matched by itemCode / infraCategory
+        if (firstRow && firstRow.poNo && typeof NexusApi !== 'undefined' && NexusApi.commercial && typeof NexusApi.commercial.getProjectInfraItems === 'function') {
+          try {
+            const piRes = await NexusApi.commercial.getProjectInfraItems(firstRow.poNo, firstRow.siteId || '');
+            const piRows = (piRes && Array.isArray(piRes.data)) ? piRes.data : [];
+            const codeLow = itemCode.toLowerCase();
+            const catLow = itemCat.toLowerCase();
+            piRows.forEach(pr => {
+              const pCode = String(pr.itemCode || '').trim().toLowerCase();
+              const pCat = String(pr.category || '').trim().toLowerCase();
+              const pDesc = String(pr.infraDescription || '').trim();
+              if (pDesc && ((codeLow && pCode === codeLow) || (catLow && pCat === catLow))) {
+                collected.push(pDesc);
+              }
+            });
+          } catch (e) {}
         }
-      } else {
+        // 2. Fallback to GBPA Infra matched by item_code, infra_category, or item_name
+        if (collected.length === 0 && typeof NexusApi !== 'undefined' && NexusApi.indusGbpaInfra && typeof NexusApi.indusGbpaInfra.getAll === 'function') {
+          const respAll = await NexusApi.indusGbpaInfra.getAll({ status: 'Active', page: 1, page_size: 500 });
+          const allItems = (respAll && Array.isArray(respAll.items)) ? respAll.items : [];
+          const codeLow = itemCode.toLowerCase();
+          const catLow = itemCat.toLowerCase();
+          allItems.forEach(it => {
+            const iCode = String(it.item_code || it.itemCode || '').trim().toLowerCase();
+            const iCat = String(it.infra_category || it.infraCategory || '').trim().toLowerCase();
+            const iName = String(it.item_name || it.itemName || '').trim().toLowerCase();
+            const iDesc = String(it.infra_description || it.infraDescription || '').trim();
+            if (iDesc && ((codeLow && iCode === codeLow) || (catLow && (iCat === catLow || iName === catLow)))) {
+              collected.push(iDesc);
+            }
+          });
+        }
+        const uniqueDescs = Array.from(new Set(collected));
+        window._gbpaInfraDescCache[cacheKey] = uniqueDescs;
+        renderDescOptions(uniqueDescs);
+      } catch (e) {
+        console.warn('Failed to load infra descriptions for Add BOQ:', e);
         renderDescOptions([]);
       }
     }
@@ -42706,21 +42775,21 @@ window.downloadMaterialPdf = function() {
   showToast('Material PDF downloaded successfully');
 };
 
-window.openProjectBoqSubTable = function(boqName) {
-  activeSelectedBoqName = boqName || "Telecom Tower Mast Accessories 30M";
+window.openProjectBoqSubTable = function(boqName, passedItemName) {
+  activeSelectedBoqName = boqName || "";
   const overlay = document.getElementById('sideFormOverlay');
   const modal = document.getElementById('projectBoqSubTableModal');
   const title = document.getElementById('lblProjectBoqSubModalTitle');
   const thead = document.getElementById('theadProjectBoqSubModal');
   const tbody = document.getElementById('tbodyProjectBoqSubModal');
 
-  if (title) title.textContent = activeSelectedBoqName;
+  if (title) title.textContent = activeSelectedBoqName || 'Item Name';
 
   if (thead) {
     thead.innerHTML = `
       <tr class="master-view-header projects-view-header">
         <th style="width: 58ch; min-width: 35ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; padding: 10px 8px;">
-          <span>Material Name</span>
+          <span>Item Name</span>
         </th>
         <th style="width: 14ch; min-width: 12ch; max-width: 16ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; padding: 10px 8px;">
           <span>UOM</span>
@@ -42732,77 +42801,65 @@ window.openProjectBoqSubTable = function(boqName) {
     `;
   }
 
-  // Find matching child items from boqSubTableDataStore (case-insensitive) or indusProductMaterialsData (GBPA Child materials)
-  const storeKey = Object.keys(boqSubTableDataStore).find(k => k.trim().toLowerCase() === activeSelectedBoqName.trim().toLowerCase());
-  let rows = storeKey ? boqSubTableDataStore[storeKey] : null;
+  // Find matching project_material rows for this Material Description and show their GBPA Item Name(s)
+  const matPool = (window.pmCurrentProjectMaterials && window.pmCurrentProjectMaterials.length > 0)
+    ? window.pmCurrentProjectMaterials
+    : (projectMaterialData || []);
+  const targetLow = String(activeSelectedBoqName || '').trim().toLowerCase();
+  const cleanMatText = (v) => String(v || '').replace(/\s*-\s*child\s*(?:name|component)\b/gi, '').trim();
 
-  if (!rows || rows.length === 0) {
-    const gbpaList = (typeof indusProductMaterialsData !== 'undefined' && Array.isArray(indusProductMaterialsData))
-      ? indusProductMaterialsData
-      : [];
-    const childGbpaItems = gbpaList.filter(m =>
-      String(m.type || m.material_type || '').toLowerCase() === 'child' &&
-      String(m.materialHead || m.material_head || '').trim().toLowerCase() === activeSelectedBoqName.trim().toLowerCase()
+  const matchingParents = matPool.filter(d => {
+    const dDesc = cleanMatText(d.materialsDescription || d.materialDescription || '').toLowerCase();
+    const dName = cleanMatText(d.itemName || d.materialName || d.boqName || d.materials_name || '').toLowerCase();
+    const gbpaMatch = Array.isArray(d.gbpaMaterials) && d.gbpaMaterials.some(
+      gm => cleanMatText(gm.materialDescription || gm.material_description || '').toLowerCase() === targetLow
     );
-    if (childGbpaItems.length > 0) {
-      rows = childGbpaItems.map((c, idx) => {
-        const masterMatch = boqAvailableMaterialsMaster.find(bm => bm.name.toLowerCase() === String(c.description || c.material_description || '').trim().toLowerCase());
-        const rateNum = masterMatch ? masterMatch.rate : 1000;
-        const fmtRate = rateNum.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        return {
-          id: `sub-gbpa-${c.id || idx}`,
-          materialDescription: c.description || c.material_description || '',
-          uom: c.uom || (masterMatch ? masterMatch.uom : 'SET'),
-          mir: "1.00",
-          min: "1.00",
-          mrr: "0.00",
-          mrn: "0.00",
-          net: "1.00",
-          jms: "1.00",
-          difference: "0.00",
-          rate: fmtRate,
-          amount: fmtRate
-        };
-      });
-      boqSubTableDataStore[activeSelectedBoqName] = rows;
-    }
-  }
+    return dDesc === targetLow || dName === targetLow || gbpaMatch;
+  });
 
-  if (!rows || rows.length === 0) {
-    const parent = (window.pmCurrentProjectMaterials || projectMaterialData || []).find(d => (d.boqName || d.materials_name) === activeSelectedBoqName);
-    rows = [
-      {
-        id: `sub-${Date.now()}`,
-        materialDescription: activeSelectedBoqName,
-        uom: parent ? parent.uom : "SET",
-        mir: parent ? parent.mir : "1.00",
-        min: parent ? parent.min : "1.00",
-        mrr: parent ? parent.mrr : "0.00",
-        mrn: parent ? parent.mrn : "0.00",
-        net: parent ? parent.net : "1.00",
-        jms: parent ? (parent.jms || "1.00") : "1.00",
-        difference: parent ? (parent.difference || "0.00") : "0.00",
-        rate: parent ? parent.rate : "1,000.00",
-        amount: parent ? parent.amount : "1,000.00"
-      }
-    ];
-    boqSubTableDataStore[activeSelectedBoqName] = rows;
+  const itemRowsMap = new Map();
+  matchingParents.forEach((p, idx) => {
+    const gbpaItemName = String(p.itemName || p.materialName || p.boqName || p.materials_name || passedItemName || activeSelectedBoqName || '').trim();
+    const key = gbpaItemName.toLowerCase() || `item-${idx}`;
+    const qtyNum = parseFloat(String(p.raw_mir ?? p.mir ?? p.qty ?? '0').replace(/,/g, '').trim()) || 0;
+    if (!itemRowsMap.has(key)) {
+      itemRowsMap.set(key, {
+        id: `sub-item-${p.id || idx}`,
+        itemName: gbpaItemName,
+        uom: p.uom || '',
+        qtyNum
+      });
+    } else {
+      itemRowsMap.get(key).qtyNum += qtyNum;
+    }
+  });
+
+  let rows = Array.from(itemRowsMap.values()).map(it => ({
+    id: it.id,
+    itemName: it.itemName,
+    uom: it.uom,
+    qty: it.qtyNum.toFixed(2)
+  }));
+
+  if (rows.length === 0) {
+    const fallbackName = String(passedItemName || activeSelectedBoqName || '').trim();
+    rows = [{
+      id: `sub-${Date.now()}`,
+      itemName: fallbackName,
+      uom: '',
+      qty: '0.00'
+    }];
   }
 
   if (tbody) {
-    tbody.innerHTML = rows.map(r => {
-      const qtyVal = (r.qty !== undefined && r.qty !== null && String(r.qty).trim() !== '')
-        ? r.qty
-        : (r.net || r.mir || '0.00');
-      const cleanDesc = String(r.materialDescription || r.materialName || '').replace(/\s*-\s*child\s*(?:name|component)\b/gi, '').trim();
-      return `
-      <tr class="projects-data-row" data-row-id="${r.id}" style="border-bottom: 1px solid #f1f5f9;">
-        <td style="width: 58ch; min-width: 35ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">${cleanDesc}</td>
-        <td style="width: 14ch; min-width: 12ch; max-width: 16ch; text-align: center !important; padding: 10px 14px;">${r.uom || ''}</td>
-        <td style="width: 16ch; min-width: 14ch; max-width: 18ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${qtyVal}</td>
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    tbody.innerHTML = rows.map(r => `
+      <tr class="projects-data-row" data-row-id="${esc(r.id)}" style="border-bottom: 1px solid #f1f5f9;">
+        <td style="width: 58ch; min-width: 35ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">${esc(r.itemName)}</td>
+        <td style="width: 14ch; min-width: 12ch; max-width: 16ch; text-align: center !important; padding: 10px 14px;">${esc(r.uom || '')}</td>
+        <td style="width: 16ch; min-width: 14ch; max-width: 18ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${esc(r.qty || '0.00')}</td>
       </tr>
-    `;
-    }).join('');
+    `).join('');
   }
 
   if (overlay) {
@@ -42959,16 +43016,24 @@ window.sendMailPmWorklist = function() {
 
 window.resolveWhMinStatusForSite = function(row) {
   if (!row) return '';
+  const mapWhStatus = (rawSt) => {
+    const st = String(rawSt || '').trim().toLowerCase();
+    if (!st) return '';
+    if (['received', 'delivered', 'completed'].includes(st)) return 'Received';
+    if (['in-transit', 'in transit', 'dispatched', 'to be receive', 'to be received', 'goods to be delivered'].includes(st)) return 'In-Transit';
+    return 'Dispatch Pending';
+  };
   const sName = String(row.siteName || row.site_name || '').trim().toLowerCase();
   const sId = String(row.siteId || row.site_id || '').trim().toLowerCase();
   const map = window._whMinStatusBySite || {};
-  if ((sName && map[sName]) || (sId && map[sId])) return 'Dispatch Pending';
+  const fromMap = (sName && map[sName]) || (sId && map[sId]) || '';
+  if (fromMap) return mapWhStatus(fromMap);
   if (typeof wmMinDataStore !== 'undefined' && Array.isArray(wmMinDataStore)) {
     const match = wmMinDataStore.find(m =>
       (sName && String(m.siteName || '').trim().toLowerCase() === sName) ||
       (sId && String(m.siteId || '').trim().toLowerCase() === sId)
     );
-    if (match && match.status) return 'Dispatch Pending';
+    if (match && match.status) return mapWhStatus(match.status);
   }
   return row.materials || 'Not Required';
 };
@@ -46654,17 +46719,14 @@ function renderWorklistTableHead() {
       rebindFilterButtons();
       return;
     } else if (['active_projects', 'yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView)) {
-      const isActiveProjectsView = (currentWorklistView === 'active_projects');
       thead.innerHTML = `
         <tr class="master-view-header">
-          ${isActiveProjectsView ? '' : `
           <!-- 1. Select: 60px, center, no filter -->
           <th class="th-select" style="width: 60px; min-width: 60px; max-width: 60px; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px; cursor: pointer;" onclick="togglePmSelectAllRows()" title="Select / Deselect All">
             <div class="th-content-wrap" style="justify-content: center; text-align: center;">
               <span>Select</span>
             </div>
           </th>
-          `}
           <!-- 2. Site Name: 25ch, center header, filterable -->
           <th style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
@@ -50205,8 +50267,7 @@ function applyFiltersAndRender() {
         return true;
       });
 
-      const isActiveProjectsView = (currentWorklistView === 'active_projects');
-      const colsCount = isActiveProjectsView ? (isPmColumnsExpanded ? 13 : 10) : (isPmColumnsExpanded ? 14 : 11);
+      const colsCount = isPmColumnsExpanded ? 14 : 11;
 
       const isTargetView = ['active_projects', 'yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView);
 
@@ -50222,14 +50283,12 @@ function applyFiltersAndRender() {
       const rowsHtml = filteredDataset.map(row => {
         return `
           <tr class="${row.selected ? 'row-selected' : ''}" data-row-id="${row.id}" style="${row.selected ? 'background: rgba(0, 203, 160, 0.08);' : ''}">
-            ${isActiveProjectsView ? '' : `
             <!-- 1. Select: 60px & center (Green marker) -->
             <td class="td-select" onclick="togglePmStatusRowSelect('${row.id}')" style="width: 60px; min-width: 60px; max-width: 60px; text-align: center !important; vertical-align: middle; padding: 10px 6px; cursor: pointer;">
               <div class="circular-radio-btn" style="width: 18px; height: 18px; border-radius: 50%; border: 2px solid ${row.selected ? '#008744' : '#94a3b8'}; background: ${row.selected ? '#008744' : '#ffffff'}; margin: 0 auto; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.15s ease; pointer-events: none;" title="${row.selected ? 'Unselect' : 'Select'}">
                 ${row.selected ? '<div style="width: 6px; height: 6px; border-radius: 50%; background: #ffffff;"></div>' : ''}
               </div>
             </td>
-            `}
             <!-- 2. Site Name: 25ch & left (Clickable link on Active Projects, YTS, WIP, HOLD, NR) -->
             <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; padding: 10px 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; font-weight: 500;" title="${(row.siteName || '').replace(/"/g, '&quot;')}">
               <a href="#" class="site-name-modal-trigger clickable-project-link" onclick="openPmSiteProjectLandingPage('${row.id}'); return false;" style="color: #0454e4; text-decoration: none !important; font-weight: 500; cursor: pointer;">${row.siteName || ''}</a>
@@ -52944,30 +53003,28 @@ function applyFiltersAndRender() {
       `; }).join('');
     } else if (currentProjectsView === 'project_material') {
       tbody.innerHTML = filteredDataset.map(row => {
-        const matKey = String(row.itemName || row.materialName || row.boqName || row.materials_name || '').trim();
-        const matTitle = matKey || String(row.materialsDescription || row.materialDescription || '').trim();
-        const safeMatKeyAttr = matTitle.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        const safeMatTitleAttr = safeMatKeyAttr;
-        const netNum = parseFloat(String(row.net ?? '0').replace(/,/g, '').trim()) || 0;
-        const jmsNum = parseFloat(String(row.jms ?? '0').replace(/,/g, '').trim()) || 0;
-        const diffNum = netNum - jmsNum;
-        const diffColor = diffNum > 0.0001 ? '#16a34a' : (diffNum < -0.0001 ? '#ef4444' : '#1e293b');
-        const diffDisplay = (row.difference !== undefined && row.difference !== null && String(row.difference).trim() !== '')
-          ? row.difference
-          : diffNum.toFixed(2);
+        const cleanDesc = (v) => String(v || '').replace(/\s*-\s*child\s*(?:name|component)\b/gi, '').trim();
+        const itemNameVal = String(row.itemName || row.materialName || row.boqName || row.materials_name || '').trim();
+        const gbpaFirstDesc = (Array.isArray(row.gbpaMaterials) && row.gbpaMaterials.length > 0)
+          ? cleanDesc(row.gbpaMaterials[0].materialDescription || row.gbpaMaterials[0].material_description || '')
+          : '';
+        const matDescDisplay = cleanDesc(row.materialsDescription || row.materialDescription || '') || gbpaFirstDesc || itemNameVal;
+        const escAttr = (v) => String(v || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const safeMatDescAttr = escAttr(matDescDisplay);
+        const safeItemNameAttr = escAttr(itemNameVal);
         return `
         <tr class="projects-data-row" data-row-id="${row.id}">
           <td style="width: 40ch; min-width: 40ch; max-width: 40ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">
-            <a href="#" class="req-link td-link-blue clickable-boq-item-link" data-boq-name="${safeMatKeyAttr}" onclick="openProjectBoqSubTable(this.dataset.boqName); return false;" style="color: #0454e4; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; font-weight: 600;">${safeMatTitleAttr}</a>
+            <a href="#" class="req-link td-link-blue clickable-boq-item-link" data-boq-name="${safeMatDescAttr}" data-item-name="${safeItemNameAttr}" onclick="openProjectBoqSubTable(this.dataset.boqName, this.dataset.itemName); return false;" style="color: #0454e4; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; font-weight: 600;">${safeMatDescAttr}</a>
           </td>
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.uom || ''}</td>
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${row.mir || '0.00'}</td>
-          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${row.min || '0.00'}</td>
-          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${row.mrr || '0.00'}</td>
-          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${row.mrn || '0.00'}</td>
-          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${row.net || '0.00'}</td>
-          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${row.jms || '0.00'}</td>
-          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: ${diffColor} !important; font-weight: 600;">${diffDisplay}</td>
+          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;"></td>
+          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;"></td>
+          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;"></td>
+          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;"></td>
+          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;"></td>
+          <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; font-weight: 600;"></td>
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; border-left: 1px solid #e2e8f0;">${row.rate || '0.00'}</td>
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; font-weight: 600;">${row.amount || '0.00'}</td>
         </tr>
@@ -66411,19 +66468,52 @@ function renderDprSurveyReportTable() {
     const isYes = obs === 'yes';
     const isNo = obs === 'no';
     const descEsc = esc(item.description || '');
+    const photoSrc = (item.hasPhoto && item.photoData) ? String(item.photoData).trim() : '';
+    const photoCellHtml = photoSrc
+      ? `<img src="${esc(photoSrc)}" alt="Survey Photo" onclick="openDprSurveyImageLightbox(${Number(item.id)}); return false;" title="Click to view / download image" style="width: 36px; height: 36px; object-fit: cover; border-radius: 6px; border: 1px solid #cbd5e1; cursor: pointer; display: inline-block; vertical-align: middle;">`
+      : '';
     return `
       <tr style="border-bottom: 1px solid #f1f5f9;">
         <td style="width: 40ch; text-align: left !important; padding: 10px 12px; white-space: nowrap; color: #1e293b; font-size: 0.95rem;">
-          <a href="#" onclick="openEditDprSurveyItemModal(${Number(item.id)}); return false;" title="Click to edit survey item" style="color: #0454e4; text-decoration: underline; text-underline-offset: 2px; cursor: pointer;">${descEsc}</a>
+          <a href="#" onclick="openEditDprSurveyItemModal(${Number(item.id)}); return false;" title="Click to edit survey item" style="color: #1e293b; text-decoration: none; cursor: pointer;">${descEsc}</a>
         </td>
         <td style="width: 10ch; text-align: center !important; padding: 10px 12px; white-space: nowrap; color: ${isYes ? '#1e293b' : '#475569'}; font-size: 0.95rem;">${isYes ? 'Yes' : '-'}</td>
         <td style="width: 10ch; text-align: center !important; padding: 10px 12px; white-space: nowrap; color: ${isNo ? '#1e293b' : '#475569'}; font-size: 0.95rem;">${isNo ? 'No' : '-'}</td>
         <td style="width: 40ch; text-align: left !important; padding: 10px 12px; white-space: nowrap; color: #475569; font-size: 0.95rem;">${esc(item.remarks || '-')}</td>
-        <td style="width: 15ch; text-align: center !important; padding: 10px 8px; white-space: nowrap; color: #0454e4; font-size: 0.95rem;"><a href="#" style="color: #0454e4; text-decoration: underline; cursor: pointer;" onclick="viewDprSurveyPhoto(${Number(item.id)}); return false;">View</a></td>
+        <td style="width: 15ch; text-align: center !important; padding: 6px 8px; white-space: nowrap;">${photoCellHtml}</td>
       </tr>
     `;
   }).join('');
 }
+
+window.openDprSurveyImageLightbox = function(itemId) {
+  const item = (dprSurveyReportData || []).find(it => Number(it.id) === Number(itemId));
+  const src = item && item.photoData ? String(item.photoData).trim() : '';
+  if (!src) return;
+  const fname = (item && item.photoName) ? item.photoName : `survey_photo_${itemId}.png`;
+  window._activeDprSurveyPhoto = { data: src, name: fname };
+
+  let lb = document.getElementById('dprSurveyDirectImageLightbox');
+  if (!lb) {
+    lb = document.createElement('div');
+    lb.id = 'dprSurveyDirectImageLightbox';
+    lb.style.cssText = 'position: fixed; inset: 0; z-index: 30000; background: rgba(15, 23, 42, 0.82); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px;';
+    lb.addEventListener('click', (e) => {
+      if (e.target === lb) lb.style.display = 'none';
+    });
+    lb.innerHTML = `
+      <div style="display: flex; align-items: center; justify-content: flex-end; gap: 12px; width: min(92vw, 900px);">
+        <button type="button" id="btnDprLightboxDownload" onclick="downloadDprSurveyPhoto()" style="background: #00cba0; color: #ffffff; border: none; border-radius: 8px; padding: 8px 16px; font-weight: 600; font-size: 0.9rem; cursor: pointer;">Download</button>
+        <button type="button" onclick="document.getElementById('dprSurveyDirectImageLightbox').style.display='none'" aria-label="Close" style="background: #ef4444; color: #ffffff; border: none; border-radius: 50%; width: 34px; height: 34px; font-size: 22px; font-weight: 700; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;">&times;</button>
+      </div>
+      <img id="imgDprLightboxFull" src="" alt="Survey Photo" style="max-width: 92vw; max-height: 80vh; object-fit: contain; border-radius: 10px; box-shadow: 0 20px 50px rgba(0,0,0,0.5); background: #ffffff;">
+    `;
+    document.body.appendChild(lb);
+  }
+  const fullImg = document.getElementById('imgDprLightboxFull');
+  if (fullImg) fullImg.src = src;
+  lb.style.display = 'flex';
+};
 
 async function populateDprSurveyApprovalOptions() {
   const dl = document.getElementById('dlDprSurveyApprovalOptions');

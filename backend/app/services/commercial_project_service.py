@@ -876,21 +876,67 @@ class CommercialProjectService:
                     return True
             return False
 
-        def _derive_mat_status(rows_list: List[Any], has_gbpa_mat: bool) -> str:
+        # Load `MIR To Be Raise` task assignments from `task` table per site/PO/project
+        mir_task_by_po_site: set = set()
+        mir_task_by_site: set = set()
+        mir_task_by_po: set = set()
+        mir_task_by_pid: set = set()
+        try:
+            from sqlalchemy import text
+            task_rows = self.db.execute(text(
+                """
+                SELECT LOWER(TRIM(COALESCE(po_no, ''))) AS pk,
+                       LOWER(TRIM(COALESCE(site_id, ''))) AS sk,
+                       LOWER(TRIM(COALESCE(project_id, ''))) AS pidk
+                FROM task
+                WHERE LOWER(TRIM(COALESCE(task_name, ''))) LIKE '%mir to be raise%'
+                """
+            )).fetchall()
+            for t_pk, t_sk, t_pid in task_rows:
+                if t_pk and t_sk:
+                    mir_task_by_po_site.add((t_pk, t_sk))
+                if t_sk:
+                    mir_task_by_site.add(t_sk)
+                if t_pk:
+                    mir_task_by_po.add(t_pk)
+                if t_pid:
+                    mir_task_by_pid.add(t_pid)
+        except Exception:
+            pass
+
+        def _derive_mat_status(rows_list: List[Any], has_gbpa_mat: bool, has_mir_task: bool) -> str:
             if rows_list:
-                # When any status is updated/present in Warehouse MIN for this site, show "Dispatch Pending"
-                min_statuses = [str(m[9] or "").strip() for m in rows_list if len(m) > 9 and str(m[9] or "").strip()]
+                min_statuses = [
+                    str(m[9] or "").strip().lower()
+                    for m in rows_list
+                    if len(m) > 9 and str(m[9] or "").strip()
+                ]
+                # Stage 6: Received
+                if any(st in ("received", "delivered", "completed") for st in min_statuses) or any(
+                    (float(m[5] or 0) > 0) or (m[8] and str(m[8]).strip()) for m in rows_list
+                ):
+                    return "Received"
+                # Stage 5: In-Transit
+                if any(
+                    st in (
+                        "in-transit", "in transit", "dispatched",
+                        "to be receive", "to be received", "goods to be delivered"
+                    )
+                    for st in min_statuses
+                ) or any((float(m[4] or 0) > 0) or (m[6] and str(m[6]).strip()) for m in rows_list):
+                    return "In-Transit"
+                # Stage 4: Sent from PM Materials page to WH MIN -> Dispatch Pending
                 if min_statuses:
                     return "Dispatch Pending"
-                if any((float(m[5] or 0) > 0) or (m[8] and str(m[8]).strip()) for m in rows_list):
-                    return "Received"
-                if any((float(m[4] or 0) > 0) or (m[6] and str(m[6]).strip()) for m in rows_list):
-                    return "Dispatched"
-                if any(float(m[3] or 0) > 0 for m in rows_list):
-                    return "Approved"
-                if any((float(m[2] or 0) > 0) or (m[7] and str(m[7]).strip()) for m in rows_list):
-                    return "MIR Raised"
-            return "MIR to be raise" if has_gbpa_mat else "Not Required"
+                # Stage 3: Rows entered in Materials page of Project Login -> MIR Approval Pending
+                return "MIR Approval Pending"
+            # Stage 2: Task `MIR To Be Raise` assigned in Task tab
+            if has_mir_task:
+                return "MIR To Be Raise"
+            # Stage 1: Initial (items have GBPA materials_enabled=True) -> MIR Request Pending
+            if has_gbpa_mat:
+                return "MIR Request Pending"
+            return "Not Required"
 
         today = date.today()
 
@@ -1026,7 +1072,16 @@ class CommercialProjectService:
                 or []
             )
             has_gbpa_mat = _site_has_gbpa_materials_enabled(pk, sk, item.customerName or "")
-            item.materials = _derive_mat_status(m_rows, has_gbpa_mat)
+            pid_k = str(p.project_id or "").strip().lower()
+            pcode_k = str(p.project_code or "").strip().lower()
+            has_mir_task = (
+                ((pk, sk) in mir_task_by_po_site)
+                or (sk in mir_task_by_site)
+                or (pk in mir_task_by_po)
+                or (pid_k in mir_task_by_pid)
+                or (pcode_k in mir_task_by_pid)
+            )
+            item.materials = _derive_mat_status(m_rows, has_gbpa_mat, has_mir_task)
             items.append(item)
 
         if upgradation_dirty:

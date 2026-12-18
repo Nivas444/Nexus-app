@@ -2973,6 +2973,33 @@ def _resolve_survey_customer_scope(master_db: Session, raw_cust: str, pno: str):
     return resolved_cid, (resolved_cname or clean_cust or None)
 
 
+def _normalize_survey_photo_src(raw_val) -> str:
+    import base64
+    if raw_val is None:
+        return ""
+    if isinstance(raw_val, (bytes, bytearray, memoryview)):
+        raw_str = base64.b64encode(bytes(raw_val)).decode("ascii")
+    else:
+        raw_str = str(raw_val).strip()
+    if not raw_str:
+        return ""
+    if raw_str.startswith("data:image/"):
+        return raw_str
+    if raw_str.startswith(("http://", "https://", "/")):
+        return raw_str
+    if raw_str.startswith("/9j/"):
+        return f"data:image/jpeg;base64,{raw_str}"
+    if raw_str.startswith("iVBOR"):
+        return f"data:image/png;base64,{raw_str}"
+    if raw_str.startswith("R0lGOD"):
+        return f"data:image/gif;base64,{raw_str}"
+    if raw_str.startswith("UklGR"):
+        return f"data:image/webp;base64,{raw_str}"
+    if len(raw_str) > 64 and not raw_str.lower().endswith((".jpg", ".jpeg", ".png", ".gif", ".webp", ".pdf")):
+        return f"data:image/jpeg;base64,{raw_str}"
+    return ""
+
+
 def _norm_survey_sub_pt(val: Optional[str]) -> str:
     import re
     return re.sub(r"[^a-z0-9]", "", str(val or "").strip().lower())
@@ -3094,18 +3121,37 @@ def list_dpr_survey(
             master_db.rollback()
             print(f"[DPR Survey] Master template sync skipped: {sync_err}")
 
-    data = [
-        {
+    # Check DPR table (`start_photo` / `end_photo`) once for this PO/Site as fallback photo source
+    dpr_fallback_photo = ""
+    if pno or sid:
+        try:
+            from app.models.commercial_project import DprRecord
+            dq = db.query(DprRecord)
+            if pno:
+                dq = dq.filter(DprRecord.po_no == pno)
+            if sid:
+                dq = dq.filter(DprRecord.site_id == sid)
+            for drec in dq.order_by(DprRecord.activity_tracking_id.desc()).limit(10).all():
+                cand = _normalize_survey_photo_src(drec.start_photo) or _normalize_survey_photo_src(drec.end_photo)
+                if cand:
+                    dpr_fallback_photo = cand
+                    break
+        except Exception:
+            pass
+
+    data = []
+    for r in site_rows:
+        row_photo = _normalize_survey_photo_src(r.photo_data) or dpr_fallback_photo
+        data.append({
             "id": r.sub_project_type_detail_id,
             "subProjectType": r.sub_project_type or "",
             "description": r.description or "",
             "observation": r.observation or "",
             "remarks": r.remarks or "",
-            "hasPhoto": bool(r.photo_data and str(r.photo_data).strip()),
+            "hasPhoto": bool(row_photo),
+            "photoData": row_photo,
             "photoName": r.photo_name or ""
-        }
-        for r in site_rows
-    ]
+        })
     return {"success": True, "count": len(data), "data": data}
 
 
@@ -4095,11 +4141,15 @@ def _build_infra_category_resolver(project_db: Session, master_db: Session):
 
     gbpa_cat_by_name: Dict[str, str] = {}
     gbpa_cat_by_desc: Dict[str, str] = {}
+    gbpa_descs_by_name: Dict[str, List[str]] = {}
+    gbpa_descs_by_cat: Dict[str, List[str]] = {}
     gbpa_code_by_name: Dict[str, str] = {}
     gbpa_code_by_desc: Dict[str, str] = {}
     gbpa_names_by_code: Dict[str, List[str]] = {}
     infra_cat_by_code: Dict[str, str] = {}
     infra_cat_by_desc: Dict[str, str] = {}
+    infra_descs_by_code: Dict[str, List[str]] = {}
+    infra_descs_by_cat: Dict[str, List[str]] = {}
     po_code_by_po_site_desc: Dict[tuple, str] = {}
     po_code_by_desc: Dict[str, str] = {}
 
@@ -4113,12 +4163,20 @@ def _build_infra_category_resolver(project_db: Session, master_db: Session):
             if gi_st and str(gi_st).strip().lower() == "inactive":
                 continue
             gcat = str(gi_cat or "").strip()
-            if not gcat:
-                continue
+            gdesc = str(gi_desc or "").strip()
             if gi_name and str(gi_name).strip():
-                gbpa_cat_by_name.setdefault(str(gi_name).strip().lower(), gcat)
-            if gi_desc and str(gi_desc).strip():
-                gbpa_cat_by_desc.setdefault(str(gi_desc).strip().lower(), gcat)
+                nk = str(gi_name).strip().lower()
+                if gcat:
+                    gbpa_cat_by_name.setdefault(nk, gcat)
+                if gdesc:
+                    lst = gbpa_descs_by_name.setdefault(nk, [])
+                    if gdesc not in lst:
+                        lst.append(gdesc)
+            if gcat and gdesc:
+                gbpa_cat_by_desc.setdefault(gdesc.lower(), gcat)
+                lst = gbpa_descs_by_cat.setdefault(gcat.lower(), [])
+                if gdesc not in lst:
+                    lst.append(gdesc)
 
         for g_code, g_name, g_desc, g_st in master_db.query(
             IndusCustomerGbpa.item_code,
@@ -4151,12 +4209,20 @@ def _build_infra_category_resolver(project_db: Session, master_db: Session):
             if ci_st and str(ci_st).strip().lower() == "inactive":
                 continue
             ccat = str(ci_cat or "").strip()
-            if not ccat:
-                continue
+            cdesc = str(ci_desc or "").strip()
             if ci_code and str(ci_code).strip():
-                infra_cat_by_code.setdefault(str(ci_code).strip().lower(), ccat)
-            if ci_desc and str(ci_desc).strip():
-                infra_cat_by_desc.setdefault(str(ci_desc).strip().lower(), ccat)
+                ck = str(ci_code).strip().lower()
+                if ccat:
+                    infra_cat_by_code.setdefault(ck, ccat)
+                if cdesc:
+                    lst = infra_descs_by_code.setdefault(ck, [])
+                    if cdesc not in lst:
+                        lst.append(cdesc)
+            if ccat and cdesc:
+                infra_cat_by_desc.setdefault(cdesc.lower(), ccat)
+                lst = infra_descs_by_cat.setdefault(ccat.lower(), [])
+                if cdesc not in lst:
+                    lst.append(cdesc)
 
         for p_po, p_sid, p_code, p_desc in project_db.query(
             TelecomIndusPo.po_no,
@@ -4176,7 +4242,7 @@ def _build_infra_category_resolver(project_db: Session, master_db: Session):
     except Exception:
         pass
 
-    def _resolve(r) -> str:
+    def _resolve_meta(r) -> dict:
         cat_str = str(r.infra_category or "").strip()
         cat_low = cat_str.lower()
         desc_low = str(r.infra_description or "").strip().lower()
@@ -4194,13 +4260,23 @@ def _build_infra_category_resolver(project_db: Session, master_db: Session):
         )
         code_low = code.lower() if code else ""
         gbpa_cat_from_code = ""
-        if code_low:
-            for cand_nm in gbpa_names_by_code.get(code_low, []):
-                if cand_nm in gbpa_cat_by_name:
-                    gbpa_cat_from_code = gbpa_cat_by_name[cand_nm]
-                    break
+        desc_options: List[str] = []
+        seen_d = set()
+        def _add_descs(lst):
+            for d in lst or []:
+                dl = d.lower()
+                if dl not in seen_d:
+                    seen_d.add(dl)
+                    desc_options.append(d)
 
-        return (
+        if code_low:
+            _add_descs(infra_descs_by_code.get(code_low))
+            for cand_nm in gbpa_names_by_code.get(code_low, []):
+                _add_descs(gbpa_descs_by_name.get(cand_nm))
+                if not gbpa_cat_from_code and cand_nm in gbpa_cat_by_name:
+                    gbpa_cat_from_code = gbpa_cat_by_name[cand_nm]
+
+        resolved_cat = (
             gbpa_cat_from_code
             or gbpa_cat_by_name.get(cat_low, "")
             or (infra_cat_by_code.get(code_low, "") if code_low else "")
@@ -4208,8 +4284,21 @@ def _build_infra_category_resolver(project_db: Session, master_db: Session):
             or (infra_cat_by_desc.get(desc_low, "") if desc_low else "")
             or cat_str
         )
+        if not desc_options:
+            _add_descs(gbpa_descs_by_name.get(cat_low))
+        if not desc_options and resolved_cat:
+            _add_descs(gbpa_descs_by_cat.get(resolved_cat.lower()))
+            _add_descs(infra_descs_by_cat.get(resolved_cat.lower()))
+        if r.infra_description and str(r.infra_description).strip():
+            _add_descs([str(r.infra_description).strip()])
 
-    return _resolve
+        return {
+            "category": resolved_cat,
+            "itemCode": code,
+            "descOptions": desc_options,
+        }
+
+    return _resolve_meta
 
 
 @router.get("/stn", summary="List STN items from indus_project_infra synced with GBPA infra_type=STN")
@@ -4264,6 +4353,7 @@ def list_stn_infra_items(
             from datetime import date as _date
             days_diff = max(0, (_date.today() - r.boq_date).days)
             ageing_str = f"{days_diff} Days"
+        inf_meta = resolve_infra_cat(r)
         result.append({
             "id": r.infrastructure_management_id,
             "stnNo": r.document_number or "",
@@ -4273,8 +4363,10 @@ def list_stn_infra_items(
             "siteId": r.site_id or "",
             "projectId": pinfo.get("project_code") or r.po_no or "",
             "siteName": pinfo.get("site_name") or r.site_id or "",
-            "infraCategory": resolve_infra_cat(r),
+            "itemCode": inf_meta["itemCode"],
+            "infraCategory": inf_meta["category"],
             "infraDescription": r.infra_description or "",
+            "infraDescriptionOptions": inf_meta["descOptions"],
             "installationType": r.installation_type or "",
             "qty": f"{float(r.qty):.2f}" if r.qty is not None else "",
             "status": st,
@@ -4371,6 +4463,7 @@ def list_srn_infra_items(
         if resolved_resp and (r.responsible or "").strip() != resolved_resp:
             r.responsible = resolved_resp
             dirty_commit = True
+        inf_meta = resolve_infra_cat(r)
         result.append({
             "id": r.infrastructure_management_id,
             "srnNo": r.document_number or "",
@@ -4380,8 +4473,10 @@ def list_srn_infra_items(
             "siteId": r.site_id or "",
             "projectId": pinfo.get("project_code") or r.po_no or "",
             "siteName": pinfo.get("site_name") or r.site_id or "",
-            "infraCategory": resolve_infra_cat(r),
+            "itemCode": inf_meta["itemCode"],
+            "infraCategory": inf_meta["category"],
             "infraDescription": r.infra_description or "",
+            "infraDescriptionOptions": inf_meta["descOptions"],
             "qty": f"{float(r.qty):.2f}" if r.qty is not None else "",
             "status": st,
             "responsible": resolved_resp or r.responsible or "",

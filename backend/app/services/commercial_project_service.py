@@ -620,6 +620,7 @@ class CommercialProjectService:
         # Priority for Customer Name: PO starting digits (`customer.po_stating_3_digits`) -> stored `customer_name` -> Master Site fallback
         site_loc_by_code: Dict[str, Tuple[str, str]] = {}
         site_loc_by_name: Dict[str, Tuple[str, str]] = {}
+        site_name_from_master_by_code: Dict[str, str] = {}
         site_cust_by_code: Dict[str, List[str]] = {}
         site_cust_by_name: Dict[str, List[str]] = {}
         po_prefix_customers: List[Tuple[str, str]] = []
@@ -655,6 +656,8 @@ class CommercialProjectService:
                     if s_code and str(s_code).strip():
                         ck = str(s_code).strip().lower()
                         site_loc_by_code[ck] = (dist_val, town_val)
+                        if s_name and str(s_name).strip():
+                            site_name_from_master_by_code.setdefault(ck, str(s_name).strip())
                         if cust_val:
                             site_cust_by_code.setdefault(ck, [])
                             if cust_val not in site_cust_by_code[ck]:
@@ -791,6 +794,13 @@ class CommercialProjectService:
             else:
                 item.district = ""
                 item.town = ""
+
+            # For New Project rows, Site Name must strictly come from Master Sites (`indus_site_details`) by Site ID (blank if not present in Master)
+            st_norm_for_site = str(p.project_status or "").strip().lower()
+            if not st_norm_for_site or st_norm_for_site in ("new", "pending"):
+                item.siteName = site_name_from_master_by_code.get(sk, "")
+            elif sk in site_name_from_master_by_code and not (item.siteName or "").strip():
+                item.siteName = site_name_from_master_by_code[sk]
 
             # Resolve authoritative Customer Name: PO starting digits first (prevents cross-customer leakage)
             po_clean = re.sub(r"\s+", "", str(p.po_no or "").strip())
@@ -2069,7 +2079,7 @@ class CommercialProjectService:
         if missing_headers:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid PO template. Expected headers: PO No, Site ID, Line No, Item Code, Description, Qty, Rate."
+                detail="Invalid PO template. Expected headers: Project ID, PO No, PO Date, Site ID, Line No, Item Code, Description, Qty, Rate."
             )
 
         def get_col_index(needle: str) -> Optional[int]:
@@ -2082,7 +2092,9 @@ class CommercialProjectService:
                     return idx
             return None
 
+        idx_projid = get_col_index("projectid")
         idx_pono = get_col_index("pono")
+        idx_podate = get_col_index("podate")
         idx_siteid = get_col_index("siteid")
         idx_lineno = get_col_index("lineno") or get_col_index("line")
         idx_itemcode = get_col_index("itemcode")
@@ -2093,48 +2105,64 @@ class CommercialProjectService:
         idx_gst = get_col_index("gst")
         idx_amount = get_col_index("amount")
 
-        # Load uploaded projects, Master GBPA items, and existing PO (po_no, item_code) pairs in ONE SQL round-trip
+        # Load existing projects, Master Customer PO prefixes, Master Sites, Master GBPA items, and existing PO lines in ONE SQL round-trip
         from sqlalchemy import text
         uploaded_project_po_sites: Dict[Tuple[str, str], str] = {}
+        po_prefix_to_customer: List[Tuple[str, str]] = []
+        master_site_name_by_code: Dict[str, str] = {}
         gbpa_items_by_code: Dict[str, Dict[str, Any]] = {}
-        existing_po_item_pairs: Set[Tuple[str, str]] = set()
+        existing_po_site_item_pairs: Set[Tuple[str, str, str]] = set()
 
         ref_rows = self.db.execute(text("""
             SELECT 'proj' AS kind, po_no AS v1, site_id AS v2, customer_name AS v3, NULL::numeric AS n1, NULL::numeric AS n2
             FROM telecom_project
             UNION ALL
+            SELECT 'cust_prefix' AS kind, po_stating_3_digits AS v1, customer_name AS v2, NULL AS v3, NULL::numeric AS n1, NULL::numeric AS n2
+            FROM customer
+            WHERE COALESCE(TRIM(po_stating_3_digits), '') <> ''
+              AND COALESCE(TRIM(customer_name), '') <> ''
+            UNION ALL
+            SELECT 'site' AS kind, site_code AS v1, site_name AS v2, NULL AS v3, NULL::numeric AS n1, NULL::numeric AS n2
+            FROM indus_site_details
+            WHERE COALESCE(TRIM(site_code), '') <> ''
+            UNION ALL
             SELECT 'gbpa' AS kind, item_code AS v1, uom AS v2, NULL AS v3, gst_rate AS n1, rate AS n2
             FROM indus_customer_gbpa
             WHERE item_code IS NOT NULL AND TRIM(item_code) <> ''
             UNION ALL
-            SELECT 'po'   AS kind, po_no AS v1, item_code AS v2, NULL AS v3, NULL::numeric AS n1, NULL::numeric AS n2
+            SELECT 'po'   AS kind, po_no AS v1, site_id AS v2, item_code AS v3, NULL::numeric AS n1, NULL::numeric AS n2
             FROM telecom_indus_po
             WHERE po_no IS NOT NULL AND item_code IS NOT NULL
         """)).fetchall()
 
         for kind, v1, v2, v3, n1, n2 in ref_rows:
-            s1 = str(v1 or "").strip().lower()
-            s2 = str(v2 or "").strip().lower()
+            raw1 = str(v1 or "").strip()
+            raw2 = str(v2 or "").strip()
+            raw3 = str(v3 or "").strip()
+            s1 = raw1.lower()
+            s2 = raw2.lower()
+            s3 = raw3.lower()
             if kind == "proj":
                 if s1 and s2:
-                    uploaded_project_po_sites[(s1, s2)] = str(v3 or "").strip() or "Indus Towers Ltd"
+                    uploaded_project_po_sites[(s1, s2)] = raw3 or "Indus Towers Ltd"
+            elif kind == "cust_prefix":
+                if raw1 and raw2:
+                    po_prefix_to_customer.append((re.sub(r"\s+", "", raw1), raw2))
+            elif kind == "site":
+                if s1 and raw2:
+                    master_site_name_by_code.setdefault(s1, raw2)
             elif kind == "gbpa":
                 if s1:
                     gbpa_items_by_code[s1] = {
-                        "uom": str(v2 or "").strip(),
+                        "uom": raw2,
                         "gst_rate": _parse_numeric(n1),
                         "rate": _parse_numeric(n2),
                     }
             elif kind == "po":
-                if s1 and s2:
-                    existing_po_item_pairs.add((s1, s2))
+                if s1 and s3:
+                    existing_po_site_item_pairs.add((s1, s2, s3))
 
-        # Rule 1: Project template MUST be uploaded before PO template
-        if not uploaded_project_po_sites:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Please upload the Project template first before uploading the PO template."
-            )
+        po_prefix_to_customer.sort(key=lambda x: len(x[0]), reverse=True)
 
         def _format_cell_for_report(val: Any) -> str:
             if val is None:
@@ -2148,10 +2176,20 @@ class CommercialProjectService:
                 return None
             return vals[one_based_idx - 1]
 
+        def _clean_code_str(val: Any) -> str:
+            if val is None:
+                return ""
+            if isinstance(val, float) and val.is_integer():
+                return str(int(val))
+            s = str(val).strip()
+            if re.fullmatch(r"\d+\.0+", s):
+                return s.split(".")[0]
+            return s
+
         row_errors: List[str] = []
         error_rows: List[Dict[str, Any]] = []
         valid_records: List[Dict[str, Any]] = []
-        seen_file_po_items: Set[Tuple[str, str]] = set()
+        seen_file_po_items: Set[Tuple[str, str, str]] = set()
         total_data_rows = 0
         num_headers = len(raw_headers)
 
@@ -2166,9 +2204,11 @@ class CommercialProjectService:
                 for c_idx in range(num_headers)
             }
 
-            po_no = str(_cell(raw_tuple, idx_pono) or "").strip()
+            project_code = _clean_code_str(_cell(raw_tuple, idx_projid))
+            po_no = _clean_code_str(_cell(raw_tuple, idx_pono))
+            po_date_raw = _cell(raw_tuple, idx_podate)
             site_id = str(_cell(raw_tuple, idx_siteid) or "").strip()
-            line_no = str(_cell(raw_tuple, idx_lineno) or "").strip()
+            line_no = _clean_code_str(_cell(raw_tuple, idx_lineno))
             item_code = str(_cell(raw_tuple, idx_itemcode) or "").strip()
             description = str(_cell(raw_tuple, idx_desc) or "").strip()
             uom = str(_cell(raw_tuple, idx_uom) or "").strip()
@@ -2192,18 +2232,35 @@ class CommercialProjectService:
             if not idx_itemcode and not item_code:
                 row_specific_errors.append("Item Code is required.")
 
-            # Rule 2: (PO No, Site ID) must match an uploaded Project template record
-            matched_customer = "Indus Towers Ltd"
+            po_date = _parse_date(po_date_raw)
+            if po_date_raw is not None and str(po_date_raw).strip() and po_date is None:
+                row_specific_errors.append(
+                    f"Invalid date format '{po_date_raw}' for PO Date. Please use DD/MM/YYYY or YYYY-MM-DD."
+                )
+
+            # Rule 1: If (PO No, Site ID) already exists in telecom_project -> attach PO line to existing PO No tab.
+            #         If NOT exists -> resolve Customer by PO starting digits and create a new row in Commercial New Project page.
+            matched_customer = ""
+            exists_in_projects = False
             if po_no and site_id:
                 po_site_key = (po_no.lower(), site_id.lower())
-                if po_site_key not in uploaded_project_po_sites:
-                    row_specific_errors.append(
-                        f"PO No '{po_no}' with Site ID '{site_id}' does not match any uploaded Project record. Please upload the Project template first."
-                    )
-                else:
+                if po_site_key in uploaded_project_po_sites:
+                    exists_in_projects = True
                     matched_customer = uploaded_project_po_sites[po_site_key]
+                else:
+                    po_digits = re.sub(r"\s+", "", po_no)
+                    matched_by_prefix = next(
+                        (cname for pref, cname in po_prefix_to_customer if po_digits.startswith(pref)),
+                        None,
+                    )
+                    if matched_by_prefix:
+                        matched_customer = matched_by_prefix
+                    else:
+                        row_specific_errors.append(
+                            f"PO No '{po_no}' starting digits do not match any Master Customer PO prefix."
+                        )
 
-            # Rule 3: Item Code must match GBPA page in Master login
+            # Rule 2: Item Code must match GBPA page in Master login
             gbpa_info: Dict[str, Any] = {}
             if item_code:
                 gbpa_match = gbpa_items_by_code.get(item_code.lower())
@@ -2212,16 +2269,16 @@ class CommercialProjectService:
                 else:
                     gbpa_info = gbpa_match
 
-            # Rule 4: No duplicate (PO No, Item Code) within file or in database
+            # Rule 3: No duplicate (PO No, Site ID, Item Code) within file or in database
             if po_no and item_code:
-                po_item_key = (po_no.lower(), item_code.lower())
+                po_item_key = (po_no.lower(), site_id.lower(), item_code.lower())
                 if po_item_key in seen_file_po_items:
                     row_specific_errors.append(
-                        f"Duplicate PO No '{po_no}' with Item Code '{item_code}' within upload file."
+                        f"Duplicate PO No '{po_no}', Site ID '{site_id}' with Item Code '{item_code}' within upload file."
                     )
-                elif po_item_key in existing_po_item_pairs:
+                elif po_item_key in existing_po_site_item_pairs:
                     row_specific_errors.append(
-                        f"PO No '{po_no}' with Item Code '{item_code}' already exists in database."
+                        f"PO No '{po_no}', Site ID '{site_id}' with Item Code '{item_code}' already exists in database."
                     )
                 else:
                     seen_file_po_items.add(po_item_key)
@@ -2255,6 +2312,9 @@ class CommercialProjectService:
                 valid_records.append({
                     "row_idx": row_idx,
                     "customer_name": matched_customer,
+                    "exists_in_projects": exists_in_projects,
+                    "project_code": project_code,
+                    "po_date": po_date,
                     "po_no": po_no,
                     "site_id": site_id,
                     "line_number": line_no,
@@ -2277,6 +2337,43 @@ class CommercialProjectService:
         imported_count = 0
         if valid_records:
             try:
+                # For any (PO No, Site ID) NOT yet in telecom_project, create a New Project row
+                # so it stays in Commercial Login -> New Project page (with Site Name strictly from Master Sites).
+                new_project_groups: Dict[Tuple[str, str], Dict[str, Any]] = {}
+                for item in valid_records:
+                    if item.get("exists_in_projects"):
+                        continue
+                    gk = (str(item["po_no"]).lower(), str(item["site_id"]).lower())
+                    if gk not in new_project_groups:
+                        new_project_groups[gk] = {
+                            "customer_name": item["customer_name"],
+                            "po_no": item["po_no"],
+                            "po_date": item.get("po_date"),
+                            "project_code": item.get("project_code") or "",
+                            "site_id": item["site_id"],
+                            "site_name": master_site_name_by_code.get(str(item["site_id"]).lower(), ""),
+                            "po_amount": Decimal("0"),
+                        }
+                    new_project_groups[gk]["po_amount"] += (item["po_amount"] or Decimal("0"))
+                    if not new_project_groups[gk]["project_code"] and item.get("project_code"):
+                        new_project_groups[gk]["project_code"] = item["project_code"]
+                    if not new_project_groups[gk]["po_date"] and item.get("po_date"):
+                        new_project_groups[gk]["po_date"] = item["po_date"]
+
+                for grp in new_project_groups.values():
+                    self.db.add(TelecomProject(
+                        company_name="Nexus",
+                        customer_name=grp["customer_name"],
+                        po_no=grp["po_no"],
+                        po_date=grp["po_date"],
+                        project_code=grp["project_code"],
+                        site_id=grp["site_id"],
+                        site_name=grp["site_name"],
+                        po_amount=grp["po_amount"],
+                        project_status="New",
+                        po_status="Open",
+                    ))
+
                 new_pos = []
                 for item in valid_records:
                     po_entry = TelecomIndusPo(

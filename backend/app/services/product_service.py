@@ -53,8 +53,8 @@ class ProductService:
         return ProductResponse(
             id=prod.material_id,
             material_id=prod.material_id,
-            product_name=prod.product_name or "",
-            productName=prod.product_name or "",
+            product_name=prod.material_description or prod.product_name or "",
+            productName=prod.material_description or prod.product_name or "",
             material_head=prod.material_head or prod.product_name or "",
             productHead=prod.material_head or prod.product_name or "",
             material_category=prod.material_category or "Tower Infrastructure",
@@ -382,11 +382,11 @@ class ProductService:
                 if mat_code.lower() in existing_prod_codes or mat_code.lower() in seen_prod_codes:
                     row_errors.append(f"Row {idx}: Duplicate Material Code '{mat_code}'.")
                     continue
-                if mat_head.lower() in existing_prod_names or mat_head.lower() in seen_prod_names:
-                    row_errors.append(f"Row {idx}: Duplicate Material/Product Name '{mat_head}'.")
+                if mat_desc.lower() in existing_prod_names or mat_desc.lower() in seen_prod_names:
+                    row_errors.append(f"Row {idx}: Duplicate Material Description '{mat_desc}'.")
                     continue
                 seen_prod_codes.add(mat_code.lower())
-                seen_prod_names.add(mat_head.lower())
+                seen_prod_names.add(mat_desc.lower())
                 uom = str(get_val("Uom", "UOM", default="Nos") or "Nos").strip()
                 sale_uom = str(get_val("Sale Uom", "Sale UOM", default="Nos") or "Nos").strip()
                 
@@ -399,7 +399,7 @@ class ProductService:
                 status_val = parse_status_field(get_val("Status", default="Active"))
 
                 prod_record = CompanyProduct(
-                    product_name=mat_head,
+                    product_name=mat_desc,
                     material_head=mat_head,
                     material_category=category,
                     material_code=mat_code,

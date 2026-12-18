@@ -46947,10 +46947,10 @@ function renderWorklistTableHead() {
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['customerName'] ? 'has-active-filter' : ''}" data-filter-col="customerName" title="Filter Customer Name">&#9660;</button>
             </div>
           </th>
-          <!-- 3. Date: 140px, center header, no filter -->
+          <!-- 3. PO Date: 140px, center header, no filter -->
           <th style="width: 140px; min-width: 140px; max-width: 140px; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
             <div class="th-content-wrap" style="justify-content: center; text-align: center;">
-              <span>Date</span>
+              <span>PO Date</span>
             </div>
           </th>
           <!-- 4. PO No: 15ch, center header, has filter -->
@@ -69813,13 +69813,9 @@ window.openAddBulkUploadModal = function() {
         `;
       }
     } else if (displayName === 'New project') {
-      siteTypeRow.style.display = 'flex';
+      siteTypeRow.style.display = 'none';
       if (selUploadType) {
-        selUploadType.innerHTML = `
-          <option value="projects" selected>Projects</option>
-          <option value="po">PO</option>
-        `;
-        selUploadType.value = 'projects';
+        selUploadType.innerHTML = '';
       }
     } else if (pageNorm === 'site') {
       siteTypeRow.style.display = 'none';
@@ -69915,12 +69911,7 @@ window.downloadBulkCsvTemplate = function() {
     typeVal === 'po';
 
   if (isNewProject) {
-    let templateFileName = '';
-    if (typeVal === 'po') {
-      templateFileName = 'New Project - PO Template.xlsx';
-    } else {
-      templateFileName = 'New Project - Project Template.xlsx';
-    }
+    const templateFileName = 'New Project - PO Template.xlsx';
     const fileUrl = `bulk upload template/${encodeURIComponent(templateFileName)}`;
     const link = document.createElement('a');
     link.setAttribute('href', fileUrl);
@@ -70402,20 +70393,15 @@ window.handleBulkCsvFileSelected = async function(input) {
         }
       } else if (pageKey.includes('new project') || pageKey === 'new project' || (isWorklistOrAccounts && ((typeof currentWorklistView !== 'undefined' && currentWorklistView === 'new_project') || (new URLSearchParams(window.location.search).get('view') === 'new_project'))) || visibleSiteTypeVal === 'projects' || visibleSiteTypeVal === 'po') {
         if (typeof NexusApi !== 'undefined' && NexusApi.commercial) {
-          const uploadTypeVal = visibleSiteTypeVal || 'projects';
-          if (uploadTypeVal === 'po') {
-            result = await NexusApi.commercial.uploadPo(file);
-          } else {
-            result = await NexusApi.commercial.uploadProjects(file);
-          }
+          result = await NexusApi.commercial.uploadPo(file);
           clearApiCache();
-          // Refresh commercial projects / JMS in the background ONLY if rows were imported,
-          // so the bulk upload dialog & history table update immediately without blocking.
+          // Refresh commercial projects & JMS in the background when rows were imported
           if (result && Number(result.imported_count || 0) > 0) {
-            if (uploadTypeVal === 'po' && typeof loadCommercialJmsFromApi === 'function') {
-              loadCommercialJmsFromApi().catch(e => console.error('Background JMS refresh failed:', e));
-            } else if (typeof loadCommercialProjectsFromApi === 'function') {
+            if (typeof loadCommercialProjectsFromApi === 'function') {
               loadCommercialProjectsFromApi().catch(e => console.error('Background project refresh failed:', e));
+            }
+            if (typeof loadCommercialJmsFromApi === 'function') {
+              loadCommercialJmsFromApi().catch(e => console.error('Background JMS refresh failed:', e));
             }
           }
         }

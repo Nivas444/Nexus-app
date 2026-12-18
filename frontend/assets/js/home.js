@@ -282,6 +282,9 @@ async function loadCommercialProjectsFromApi() {
       const role = getAuthenticatedUserRole();
       const pendingProjects = (commercialWorklistData || []).filter(item => {
         const s = (item.projectStatus || item.status || '').trim();
+        if (role === 'Project Manager') {
+          return !s || s === 'New' || s === 'Pending' || s === 'PM New';
+        }
         return !s || s === 'New' || s === 'Pending';
       });
       if (role === 'Project Manager') {
@@ -39360,7 +39363,7 @@ function loadWorklistDataset() {
     if (currentWorklistView === 'new_project') {
       const pendingProjects = (commercialWorklistData || []).filter(item => {
         const s = (item.projectStatus || item.status || '').trim();
-        return !s || s === 'New' || s === 'Pending';
+        return !s || s === 'New' || s === 'Pending' || s === 'PM New';
       });
       currentDataset = pendingProjects.map(item => ({
         ...item,
@@ -44878,7 +44881,7 @@ function renderWorklistFooter() {
     const pendingProjects = (typeof commercialWorklistData !== 'undefined' && Array.isArray(commercialWorklistData))
       ? commercialWorklistData.filter(item => {
           const s = (item.projectStatus || item.status || '').trim();
-          return !s || s === 'New' || s === 'Pending';
+          return !s || s === 'New' || s === 'Pending' || s === 'PM New';
         })
       : [];
     const newProjectCount = pendingProjects.length;
@@ -45172,6 +45175,9 @@ function updateCommercialWorklistFooterCount() {
       }
       return (commercialWorklistData || []).filter(item => {
         const s = (item.projectStatus || item.status || '').trim();
+        if (role === 'Project Manager') {
+          return !s || s === 'New' || s === 'Pending' || s === 'PM New';
+        }
         return !s || s === 'New' || s === 'Pending';
       }).length;
     }
@@ -47012,11 +47018,11 @@ function renderWorklistTableHead() {
               <span>Select</span>
             </div>
           </th>
-          <!-- 2. Customer Name: 25ch, center header, has filter -->
-          <th style="width: 25ch; max-width: 25ch; min-width: 25ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
+          <!-- 2. PO No: 15ch, center header, has filter -->
+          <th style="width: 15ch; max-width: 15ch; min-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
-              <span>Customer Name</span>
-              <button type="button" class="filter-funnel-btn ${activeColumnFilters['customerName'] ? 'has-active-filter' : ''}" data-filter-col="customerName" title="Filter Customer Name">&#9660;</button>
+              <span>PO No</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['poNo'] ? 'has-active-filter' : ''}" data-filter-col="poNo" title="Filter PO No">&#9660;</button>
             </div>
           </th>
           <!-- 3. PO Date: 140px, center header, no filter -->
@@ -47025,11 +47031,11 @@ function renderWorklistTableHead() {
               <span>PO Date</span>
             </div>
           </th>
-          <!-- 4. PO No: 15ch, center header, has filter -->
-          <th style="width: 15ch; max-width: 15ch; min-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
+          <!-- 4. Customer Name: 25ch, center header, has filter -->
+          <th style="width: 25ch; max-width: 25ch; min-width: 25ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
-              <span>PO No</span>
-              <button type="button" class="filter-funnel-btn ${activeColumnFilters['poNo'] ? 'has-active-filter' : ''}" data-filter-col="poNo" title="Filter PO No">&#9660;</button>
+              <span>Customer Name</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['customerName'] ? 'has-active-filter' : ''}" data-filter-col="customerName" title="Filter Customer Name">&#9660;</button>
             </div>
           </th>
           <!-- 5. Project ID: 20ch, center header, has filter -->
@@ -50111,7 +50117,7 @@ function applyFiltersAndRender() {
     if (currentWorklistView === 'new_project') {
       const pendingProjects = (commercialWorklistData || []).filter(item => {
         const s = (item.projectStatus || item.status || '').trim();
-        return !s || s === 'New' || s === 'Pending';
+        return !s || s === 'New' || s === 'Pending' || s === 'PM New';
       });
       currentDataset = pendingProjects.map(item => ({
         ...item,
@@ -50555,17 +50561,17 @@ function applyFiltersAndRender() {
             <td class="td-select td-center" style="width: 60px; min-width: 60px; max-width: 60px; text-align: center !important; vertical-align: middle; padding: 10px 6px;">
               <div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="toggleCommercialWorklistRowSelect('${row.id}')" aria-label="Select row" style="margin: 0 auto; cursor: pointer;"></div>
             </td>
-            <!-- 2. Customer Name: 25ch & left -->
-            <td style="width: 25ch; max-width: 25ch; min-width: 25ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px;">
-              ${row.customerName || ''}
+            <!-- 2. PO No: 15ch & center -->
+            <td class="td-center" style="width: 15ch; max-width: 15ch; min-width: 15ch; text-align: center !important; white-space: nowrap; vertical-align: middle; padding: 10px 6px;">
+              <a href="#" class="po-no-link" onclick="openCommercialPoModal('${row.id}'); return false;" style="color: #0454e4; font-weight: 500; text-decoration: none; cursor: pointer;" title="Open PO Details">${row.poNo || ''}</a>
             </td>
-            <!-- 3. Date: 140px & center -->
+            <!-- 3. PO Date: 140px & center -->
             <td class="td-center" style="width: 140px; min-width: 140px; max-width: 140px; text-align: center !important; white-space: nowrap; vertical-align: middle; padding: 10px 6px;">
               ${row.date || ''}
             </td>
-            <!-- 4. PO No: 15ch & center -->
-            <td class="td-center" style="width: 15ch; max-width: 15ch; min-width: 15ch; text-align: center !important; white-space: nowrap; vertical-align: middle; padding: 10px 6px;">
-              <a href="#" class="po-no-link" onclick="openCommercialPoModal('${row.id}'); return false;" style="color: #0454e4; font-weight: 500; text-decoration: none; cursor: pointer;" title="Open PO Details">${row.poNo || ''}</a>
+            <!-- 4. Customer Name: 25ch & left -->
+            <td style="width: 25ch; max-width: 25ch; min-width: 25ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px;">
+              ${row.customerName || ''}
             </td>
             <!-- 5. Project ID: 20ch & left -->
             <td style="width: 20ch; max-width: 20ch; min-width: 20ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #1e293b; font-weight: 500; vertical-align: middle; padding: 10px 8px;">
@@ -70942,34 +70948,38 @@ function updateCommercialPoHeaderBadges() {
   const lblPoInfo = document.getElementById('lblPoHeaderPoInfo');
   const lblSiteInfo = document.getElementById('lblPoHeaderSiteInfo');
 
-  const projId = (inpProjId ? inpProjId.value.trim() : '') || (row ? row.projectId : '') || 'Project ID';
-  const projType = (selProjType ? selProjType.value : '') || (row ? (row.projectType || 'New Build') : 'Project Type');
-  const subProjType = (selSubProjType ? selSubProjType.value : '') || (row ? (row.subProjectType || 'Civil') : 'Sub-Project Type');
+  const projId = (inpProjId ? inpProjId.value.trim() : '') || (row ? (row.projectId || '') : '') || 'Project ID';
+  const projType = (selProjType ? selProjType.value.trim() : '') || '';
+  const subProjType = (selSubProjType ? selSubProjType.value.trim() : '') || '';
 
   if (lblProjectInfo) {
-    lblProjectInfo.textContent = `${projId} / ${projType} / ${subProjType}`;
+    if (projType && subProjType) {
+      lblProjectInfo.textContent = `${projId} / ${projType} / ${subProjType}`;
+    } else if (projType) {
+      lblProjectInfo.textContent = `${projId} / ${projType} /`;
+    } else {
+      lblProjectInfo.textContent = `${projId} /`;
+    }
   }
 
-  const poNo = (row ? row.poNo : '') || '4500128934';
-  const poTypeVal = selPoType ? selPoType.value : (row ? (row.poType || 'Opex') : 'Opex');
-  const poSuffix = getCommercialPoTypeSuffix(poTypeVal);
+  const poNo = (row ? row.poNo : '') || '';
+  const poTypeVal = (selPoType && selPoType.value ? selPoType.value.trim() : '') || (row ? (row.poType || 'Capex') : 'Capex');
+  const poSuffix = `0-${poTypeVal}`;
 
   if (lblPoInfo) {
-    lblPoInfo.textContent = `${poNo} (${poSuffix})`;
+    lblPoInfo.textContent = poNo ? `${poNo} (${poSuffix})` : `PO No (${poSuffix})`;
   }
 
   const siteId = (row ? row.siteId : '') || 'Site ID';
   let siteName = (row ? row.siteName : '') || '';
 
   // Look up matched site name from indusSiteData if available
-  if (typeof indusSiteData !== 'undefined' && Array.isArray(indusSiteData) && indusSiteData.length > 0) {
+  if (!siteName && typeof indusSiteData !== 'undefined' && Array.isArray(indusSiteData) && indusSiteData.length > 0) {
     const matchedSite = indusSiteData.find(s =>
       String(s.site_id) === String(siteId) ||
       String(s.site_code) === String(siteId) ||
       String(s.siteId) === String(siteId) ||
-      String(s.id) === String(siteId) ||
-      s.siteName === siteName ||
-      s.site_name === siteName
+      String(s.id) === String(siteId)
     );
     if (matchedSite) {
       siteName = matchedSite.site_name || matchedSite.siteName || siteName;
@@ -70977,7 +70987,7 @@ function updateCommercialPoHeaderBadges() {
   }
 
   if (lblSiteInfo) {
-    lblSiteInfo.textContent = `${siteId} / ${siteName || 'Site Name'}`;
+    lblSiteInfo.textContent = siteName ? `${siteId} / ${siteName}` : `${siteId} /`;
   }
 }
 
@@ -71108,6 +71118,113 @@ function validateCommercialPoAllocation(row, proposedChanges = {}) {
 }
 window.validateCommercialPoAllocation = validateCommercialPoAllocation;
 
+window._commercialPoMasterProjectTypes = window._commercialPoMasterProjectTypes || [];
+
+window._populateCommercialPoSubProjectTypes = function(selectedCustomer, selectedProjectType, preferredSubType) {
+  const selSub = document.getElementById('selPoDetailSubProjectType');
+  if (!selSub) return;
+  const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const norm = s => String(s || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  const cNorm = norm(selectedCustomer);
+  const ptNorm = norm(selectedProjectType);
+
+  let pool = (window._commercialPoMasterProjectTypes || []).filter(it => {
+    const ic = norm(it.customer_name || it.customerName || '');
+    const ip = norm(it.project_type || it.projectType || '');
+    if (cNorm && ic && ic !== cNorm) return false;
+    if (ptNorm && ip && ip !== ptNorm) return false;
+    return true;
+  });
+  if (pool.length === 0 && ptNorm) {
+    pool = (window._commercialPoMasterProjectTypes || []).filter(it => norm(it.project_type || it.projectType || '') === ptNorm);
+  }
+  const subTypes = Array.from(new Set(
+    pool.map(it => String(it.sub_project_type || it.subProjectType || '').trim()).filter(Boolean)
+  )).sort((a, b) => a.localeCompare(b));
+
+  const pref = String(preferredSubType || '').trim();
+  if (pref && !subTypes.some(x => x.toLowerCase() === pref.toLowerCase())) {
+    subTypes.unshift(pref);
+  }
+
+  selSub.innerHTML = '<option value="">Select Sub-Project Type</option>' +
+    subTypes.map(st => `<option value="${esc(st)}">${esc(st)}</option>`).join('');
+  selSub.value = pref && subTypes.find(x => x.toLowerCase() === pref.toLowerCase())
+    ? subTypes.find(x => x.toLowerCase() === pref.toLowerCase())
+    : '';
+};
+
+window._populateCommercialPoProjectTypes = function(selectedCustomer, preferredProjectType, preferredSubType) {
+  const selPt = document.getElementById('selPoDetailProjectType');
+  if (!selPt) return;
+  const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const norm = s => String(s || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  const cNorm = norm(selectedCustomer);
+
+  let pool = (window._commercialPoMasterProjectTypes || []).filter(it => {
+    const ic = norm(it.customer_name || it.customerName || '');
+    return !cNorm || !ic || ic === cNorm;
+  });
+  if (pool.length === 0) pool = window._commercialPoMasterProjectTypes || [];
+
+  const defaultTypes = ['New Build', 'Run Project', 'O & M', 'Energy', 'Safety', 'Colo'];
+  const masterTypes = Array.from(new Set(
+    pool.map(it => String(it.project_type || it.projectType || '').trim()).filter(Boolean)
+  ));
+  const merged = Array.from(new Set([...masterTypes, ...defaultTypes])).sort((a, b) => a.localeCompare(b));
+
+  const prefPt = String(preferredProjectType || '').trim();
+  if (prefPt && !merged.some(x => x.toLowerCase() === prefPt.toLowerCase())) {
+    merged.unshift(prefPt);
+  }
+
+  selPt.innerHTML = '<option value="">Select Project Type</option>' +
+    merged.map(pt => `<option value="${esc(pt)}">${esc(pt)}</option>`).join('');
+  const matchedPt = prefPt ? merged.find(x => x.toLowerCase() === prefPt.toLowerCase()) : '';
+  selPt.value = matchedPt || '';
+
+  window._populateCommercialPoSubProjectTypes(selectedCustomer, selPt.value, preferredSubType);
+};
+
+window._loadCommercialPoDropdownMasters = async function(row) {
+  const selCust = document.getElementById('selPoDetailCustomer');
+  const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  // 1. Load Master Customers
+  let customers = [];
+  if (typeof NexusApi !== 'undefined' && NexusApi.customers && typeof NexusApi.customers.getAll === 'function') {
+    try {
+      const cResp = await NexusApi.customers.getAll({ page: 1, page_size: 200 });
+      customers = Array.isArray(cResp) ? cResp : (cResp?.items || cResp?.data || []);
+    } catch (e) {}
+  }
+  const custNames = Array.from(new Set(
+    customers.map(c => String(c.customer_name || c.customerName || c.name || '').trim()).filter(Boolean)
+  )).sort((a, b) => a.localeCompare(b));
+  const rowCust = String((row && row.customerName) || '').trim();
+  if (rowCust && !custNames.some(c => c.toLowerCase() === rowCust.toLowerCase())) {
+    custNames.unshift(rowCust);
+  }
+  if (selCust) {
+    selCust.innerHTML = '<option value="">Select Customer</option>' +
+      custNames.map(cn => `<option value="${esc(cn)}">${esc(cn)}</option>`).join('');
+    const matchedCust = rowCust ? custNames.find(c => c.toLowerCase() === rowCust.toLowerCase()) : '';
+    selCust.value = matchedCust || '';
+  }
+
+  // 2. Load Master Project Types & Sub-Project Types
+  if (typeof NexusApi !== 'undefined' && NexusApi.indusProjects && typeof NexusApi.indusProjects.getAll === 'function') {
+    try {
+      const pResp = await NexusApi.indusProjects.getAll({ page: 1, page_size: 500 });
+      window._commercialPoMasterProjectTypes = Array.isArray(pResp) ? pResp : (pResp?.items || pResp?.data || []);
+    } catch (e) {}
+  }
+
+  const effCust = selCust ? selCust.value : rowCust;
+  window._populateCommercialPoProjectTypes(effCust, row ? row.projectType : '', row ? row.subProjectType : '');
+  updateCommercialPoHeaderBadges();
+};
+
 window.openCommercialPoModal = function(rowId) {
   const overlay = document.getElementById('sideFormOverlay');
   const poCard = document.getElementById('commercialPoDetailCard');
@@ -71115,47 +71232,39 @@ window.openCommercialPoModal = function(rowId) {
 
   activeCommercialPoRowId = rowId;
 
-  // Try to pre-fetch Indus sites if not already loaded
-  if (typeof indusSiteData !== 'undefined' && indusSiteData.length === 0 && typeof fetchIndusSites === 'function') {
-    fetchIndusSites(false).then(() => {
-      updateCommercialPoHeaderBadges();
-    }).catch(() => {});
-  }
-
   const row = (typeof commercialWorklistData !== 'undefined' ? commercialWorklistData : []).find(r => String(r.id) === String(rowId))
     || (typeof pmStatusDataStore !== 'undefined' ? pmStatusDataStore : []).find(r => String(r.id) === String(rowId))
     || (typeof currentDataset !== 'undefined' ? currentDataset : []).find(r => String(r.id) === String(rowId));
 
-  if (row) {
-    const validation = validateCommercialPoAllocation(row);
-    if (!validation.valid) {
-      if (typeof showSvgErrorPopup === 'function') {
-        showSvgErrorPopup(validation.message, validation.title);
-      } else {
-        showToast(validation.message);
-      }
-      return;
-    }
-  }
-
   const inpProjId = document.getElementById('inpPoDetailProjectId');
   const inpDate = document.getElementById('inpPoDetailDate');
-  const selProjType = document.getElementById('selPoDetailProjectType');
-  const selSubProjType = document.getElementById('selPoDetailSubProjectType');
   const selPoType = document.getElementById('selPoDetailPoType');
+
+  const formatDateForCal = (raw) => {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    // Convert DD/MM/YYYY or YYYY-MM-DD to DD - MM - YYYY for Nexus calendar
+    let m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (m) return `${m[1]} - ${m[2]} - ${m[3]}`;
+    m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m) return `${m[3]} - ${m[2]} - ${m[1]}`;
+    return s;
+  };
 
   if (row) {
     if (inpProjId) inpProjId.value = row.projectId || '';
-    if (inpDate) inpDate.value = row.date || '12 - 08 - 2026';
-    if (selProjType) selProjType.value = row.projectType || 'New Build';
-    if (selSubProjType) selSubProjType.value = row.subProjectType || 'Civil';
-    if (selPoType) selPoType.value = row.poType || 'Opex';
+    if (inpDate) inpDate.value = formatDateForCal(row.date || '');
+    if (selPoType) {
+      const pt = String(row.poType || 'Capex').trim();
+      selPoType.value = pt.toLowerCase() === 'opex' ? 'Opex' : 'Capex';
+    }
     setRaBillSwitchState(Boolean(row.raBill === true));
   } else {
+    if (inpProjId) inpProjId.value = '';
+    if (inpDate) inpDate.value = '';
+    if (selPoType) selPoType.value = 'Capex';
     setRaBillSwitchState(false);
   }
-
-  updateCommercialPoHeaderBadges();
 
   // Hide all other side form cards in overlay
   const cards = overlay.querySelectorAll('.side-form-card, .side-contact-popup');
@@ -71167,7 +71276,8 @@ window.openCommercialPoModal = function(rowId) {
   poCard.style.display = 'block';
   overlay.style.display = 'flex';
 
-  showToast(`Opened PO details for ${row ? row.poNo : ''}`);
+  updateCommercialPoHeaderBadges();
+  window._loadCommercialPoDropdownMasters(row);
 };
 
 window.closeCommercialPoModal = function() {
@@ -71180,8 +71290,28 @@ window.closeCommercialPoModal = function() {
 
 // Initialize event listeners for PO Detail modal once DOM is ready
 document.addEventListener('DOMContentLoaded', () => {
-  // Real-time updates for header badges
-  ['selPoDetailProjectType', 'selPoDetailSubProjectType', 'selPoDetailPoType'].forEach(id => {
+  // Real-time cascading dropdowns & header updates
+  const selCust = document.getElementById('selPoDetailCustomer');
+  if (selCust) {
+    selCust.addEventListener('change', () => {
+      const curPt = document.getElementById('selPoDetailProjectType')?.value || '';
+      const curSub = document.getElementById('selPoDetailSubProjectType')?.value || '';
+      window._populateCommercialPoProjectTypes(selCust.value, curPt, curSub);
+      updateCommercialPoHeaderBadges();
+    });
+  }
+
+  const selPt = document.getElementById('selPoDetailProjectType');
+  if (selPt) {
+    selPt.addEventListener('change', () => {
+      const curCust = document.getElementById('selPoDetailCustomer')?.value || '';
+      const curSub = document.getElementById('selPoDetailSubProjectType')?.value || '';
+      window._populateCommercialPoSubProjectTypes(curCust, selPt.value, curSub);
+      updateCommercialPoHeaderBadges();
+    });
+  }
+
+  ['selPoDetailSubProjectType', 'selPoDetailPoType'].forEach(id => {
     const el = document.getElementById(id);
     if (el) {
       el.addEventListener('change', updateCommercialPoHeaderBadges);
@@ -71263,10 +71393,10 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // Save button in header
+  // Submit button below last field: persist to DB and update respective row
   const btnSave = document.getElementById('btnSaveCommercialPo');
   if (btnSave) {
-    btnSave.addEventListener('click', (e) => {
+    btnSave.addEventListener('click', async (e) => {
       e.preventDefault();
       if (!activeCommercialPoRowId) return;
 
@@ -71274,93 +71404,72 @@ document.addEventListener('DOMContentLoaded', () => {
         || (typeof pmStatusDataStore !== 'undefined' ? pmStatusDataStore : []).find(r => String(r.id) === String(activeCommercialPoRowId));
       const curRow = (typeof currentDataset !== 'undefined' ? currentDataset : []).find(r => String(r.id) === String(activeCommercialPoRowId));
 
-      const inpProj = document.getElementById('inpPoDetailProjectId');
-      const inpDt = document.getElementById('inpPoDetailDate');
-      const selPrType = document.getElementById('selPoDetailProjectType');
-      const selSubPrType = document.getElementById('selPoDetailSubProjectType');
-      const selPType = document.getElementById('selPoDetailPoType');
-      const chkRaVal = document.getElementById('chkPoDetailRaBill');
+      const custVal = (document.getElementById('selPoDetailCustomer')?.value || '').trim();
+      const projVal = (document.getElementById('inpPoDetailProjectId')?.value || '').trim();
+      const dtVal = (document.getElementById('inpPoDetailDate')?.value || '').trim();
+      const prTypeVal = (document.getElementById('selPoDetailProjectType')?.value || '').trim();
+      const subPrTypeVal = (document.getElementById('selPoDetailSubProjectType')?.value || '').trim();
+      const pTypeVal = (document.getElementById('selPoDetailPoType')?.value || '').trim();
+      const raVal = Boolean(document.getElementById('chkPoDetailRaBill')?.checked);
 
-      const projVal = inpProj ? inpProj.value.trim() : '';
-      const dtVal = inpDt ? inpDt.value.trim() : '';
-      const prTypeVal = selPrType ? selPrType.value : '';
-      const subPrTypeVal = selSubPrType ? selSubPrType.value : '';
-      const pTypeVal = selPType ? selPType.value : '';
-      const raVal = chkRaVal ? chkRaVal.checked : true;
-
-      // Validate Site ID consistency and PO No allocation
-      if (row) {
-        const validation = validateCommercialPoAllocation(row, {
-          projectId: projVal,
-          date: dtVal,
-          projectType: prTypeVal,
-          subProjectType: subPrTypeVal,
-          poType: pTypeVal,
-          raBill: raVal
+      let savedProj = null;
+      try {
+        const resp = await fetch('/api/v1/commercial/projects/save-new-project-details', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: activeCommercialPoRowId,
+            poNo: row ? row.poNo : (curRow ? curRow.poNo : ''),
+            siteId: row ? row.siteId : (curRow ? curRow.siteId : ''),
+            customerName: custVal,
+            projectId: projVal,
+            poType: pTypeVal,
+            poDate: dtVal,
+            projectType: prTypeVal,
+            subProjectType: subPrTypeVal,
+            raBill: raVal
+          })
         });
-
-        if (!validation.valid) {
-          if (typeof showSvgErrorPopup === 'function') {
-            showSvgErrorPopup(validation.message, validation.title);
-          } else {
-            showToast(validation.message);
-          }
-          return;
+        if (!resp.ok) {
+          const errJson = await resp.json().catch(() => ({}));
+          throw new Error(errJson.detail || 'Failed to save PO details');
         }
+        const json = await resp.json();
+        savedProj = json && json.project ? json.project : null;
+      } catch (err) {
+        if (typeof showSvgErrorPopup === 'function') {
+          showSvgErrorPopup(err.message || 'Failed to save PO details', 'Save Error');
+        } else {
+          showToast(err.message || 'Failed to save PO details');
+        }
+        return;
       }
 
-      if (row) {
-        if (projVal) row.projectId = projVal;
-        if (dtVal) row.date = dtVal;
-        if (prTypeVal) row.projectType = prTypeVal;
-        if (subPrTypeVal) row.subProjectType = subPrTypeVal;
-        if (pTypeVal) row.poType = pTypeVal;
-        row.raBill = raVal;
-      }
+      const applyUpdates = (target) => {
+        if (!target) return;
+        if (savedProj) {
+          target.customerName = savedProj.customerName;
+          target.projectId = savedProj.projectId;
+          target.poType = savedProj.poType;
+          target.date = savedProj.date;
+          if (savedProj.ageing !== undefined) target.ageing = savedProj.ageing;
+          target.projectType = savedProj.projectType;
+          target.subProjectType = savedProj.subProjectType;
+          if (savedProj.upgradationType !== undefined) target.upgradationType = savedProj.upgradationType;
+          target.raBill = Boolean(savedProj.raBill);
+        } else {
+          if (custVal) target.customerName = custVal;
+          target.projectId = projVal;
+          if (pTypeVal) target.poType = pTypeVal;
+          if (dtVal) target.date = dtVal.replace(/\s*-\s*/g, '/');
+          target.projectType = prTypeVal;
+          target.subProjectType = subPrTypeVal;
+          target.raBill = raVal;
+        }
+      };
 
-      if (curRow) {
-        if (projVal) curRow.projectId = projVal;
-        if (dtVal) curRow.date = dtVal;
-        if (prTypeVal) curRow.projectType = prTypeVal;
-        if (subPrTypeVal) curRow.subProjectType = subPrTypeVal;
-        if (pTypeVal) curRow.poType = pTypeVal;
-        curRow.raBill = raVal;
-      }
-
-      // Sync with pmStatusDataStore as well
-      const rowSiteId = row ? row.siteId : (curRow ? curRow.siteId : '');
-      const rowProjId = row ? row.projectId : (curRow ? curRow.projectId : '');
-      if (typeof pmStatusDataStore !== 'undefined' && Array.isArray(pmStatusDataStore)) {
-        pmStatusDataStore.forEach(p => {
-          if ((rowSiteId && p.siteId === rowSiteId) || (rowProjId && p.projectId === rowProjId) || (row && String(p.id) === String(row.id))) {
-            if (projVal) p.projectId = projVal;
-            if (prTypeVal) p.projectType = prTypeVal;
-            if (subPrTypeVal) p.subProjectType = subPrTypeVal;
-          }
-        });
-      }
-
-      // Save datasets to localStorage
-      try {
-        localStorage.setItem('commercialWorklistData', JSON.stringify(commercialWorklistData));
-        localStorage.setItem('pmStatusDataStore', JSON.stringify(pmStatusDataStore));
-      } catch(e) {}
-
-      // Re-sync all dependent commercial datasets
-      if (typeof syncCommercialJmsDataWithNewProject === 'function') syncCommercialJmsDataWithNewProject();
-      if (typeof syncCommercialPoAmendDataWithNewProject === 'function') syncCommercialPoAmendDataWithNewProject();
-      if (typeof syncCommercialWccDataWithNewProject === 'function') syncCommercialWccDataWithNewProject();
-      if (typeof syncCommercialInvoiceDataWithNewProject === 'function') syncCommercialInvoiceDataWithNewProject();
-      if (typeof syncCommercialReceivableDataWithNewProject === 'function') syncCommercialReceivableDataWithNewProject();
-      if (typeof syncCommercialPoToBeOpenDataWithNewProject === 'function') syncCommercialPoToBeOpenDataWithNewProject();
-      if (typeof syncCommercialEmailDataWithNewProject === 'function') syncCommercialEmailDataWithNewProject();
-
-      try {
-        localStorage.setItem('commercialJmsData', JSON.stringify(commercialJmsData));
-        localStorage.setItem('commercialPoAmendData', JSON.stringify(commercialPoAmendData));
-        localStorage.setItem('commercialWccData', JSON.stringify(commercialWccData));
-        localStorage.setItem('commercialInvoiceData', JSON.stringify(commercialInvoiceData));
-      } catch(e) {}
+      applyUpdates(row);
+      applyUpdates(curRow);
 
       closeCommercialPoModal();
       currentWorklistView = 'new_project';

@@ -109,6 +109,136 @@ def edit_project_update(
     return service.update_project_status_fields(payload)
 
 
+@router.post("/projects/save-new-project-details", summary="Update Commercial New Project row details in telecom_project")
+def save_new_project_details(
+    payload: dict,
+    db: Session = Depends(get_project_db),
+    _auth: AuthenticatedUser = Depends(get_current_user)
+):
+    """
+    Updates Customer, Project ID (project_code), PO Type, PO Date, Project Type,
+    Sub-Project Type, and RA Bill on a `telecom_project` row without changing project_status.
+    """
+    import re
+    from datetime import datetime, date
+    from sqlalchemy import text
+    from app.models.commercial_project import TelecomProject
+
+    raw_id = payload.get("id") or payload.get("project_id")
+    po_no = str(payload.get("poNo") or payload.get("po_no") or "").strip()
+    site_id = str(payload.get("siteId") or payload.get("site_id") or "").strip()
+
+    proj = None
+    if raw_id is not None:
+        m = re.search(r"(\d+)", str(raw_id))
+        if m:
+            proj = db.query(TelecomProject).filter(TelecomProject.project_id == int(m.group(1))).first()
+    if not proj and po_no and site_id:
+        proj = db.query(TelecomProject).filter(
+            TelecomProject.po_no == po_no,
+            TelecomProject.site_id == site_id,
+        ).first()
+    if not proj and po_no:
+        proj = db.query(TelecomProject).filter(TelecomProject.po_no == po_no).first()
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project row not found")
+
+    if "customerName" in payload or "customer_name" in payload:
+        cval = str(payload.get("customerName") if "customerName" in payload else payload.get("customer_name") or "").strip()
+        if cval:
+            proj.customer_name = cval
+
+    if "projectId" in payload or "project_code" in payload:
+        pval = str(payload.get("projectId") if "projectId" in payload else payload.get("project_code") or "").strip()
+        proj.project_code = pval or None
+
+    if "poType" in payload or "po_type" in payload:
+        ptval = str(payload.get("poType") if "poType" in payload else payload.get("po_type") or "").strip()
+        if ptval:
+            proj.po_type = ptval
+
+    raw_date = payload.get("poDate") if "poDate" in payload else (payload.get("date") if "date" in payload else payload.get("po_date"))
+    if raw_date is not None and str(raw_date).strip():
+        s_dt = re.sub(r"\s+", "", str(raw_date).strip())
+        parsed_dt = None
+        for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%d.%m.%Y"):
+            try:
+                parsed_dt = datetime.strptime(s_dt, fmt).date()
+                break
+            except ValueError:
+                continue
+        if parsed_dt:
+            proj.po_date = parsed_dt
+
+    if "projectType" in payload or "project_type" in payload:
+        prtype = str(payload.get("projectType") if "projectType" in payload else payload.get("project_type") or "").strip()
+        proj.project_type = prtype or None
+
+    if "subProjectType" in payload or "sub_project_type" in payload:
+        subpr = str(payload.get("subProjectType") if "subProjectType" in payload else payload.get("sub_project_type") or "").strip()
+        proj.sub_project_type = subpr or None
+
+    if "raBill" in payload or "ra_bill" in payload:
+        raw_ra = payload.get("raBill") if "raBill" in payload else payload.get("ra_bill")
+        proj.ra_bill = bool(raw_ra)
+
+    # Auto-sync upgradation_type from Master `indus_customer_project_type` when sub_project_type is set
+    if proj.sub_project_type:
+        try:
+            norm_spt = re.sub(r"[^a-z0-9]", "", str(proj.sub_project_type).lower())
+            norm_pt = re.sub(r"[^a-z0-9]", "", str(proj.project_type or "").lower())
+            norm_cust = re.sub(r"[^a-z0-9]", "", str(proj.customer_name or "").lower())
+            upg_rows = db.execute(text("""
+                SELECT COALESCE(NULLIF(TRIM(c.customer_name), ''), TRIM(pt.customer_name)) AS cname,
+                       TRIM(COALESCE(pt.project_type, '')) AS ptype,
+                       TRIM(COALESCE(pt.sub_project_type, '')) AS sptype,
+                       TRIM(COALESCE(pt.upgradation_type, '')) AS utype
+                FROM indus_customer_project_type pt
+                LEFT JOIN customer c ON c.customer_id = pt.customer_id
+                WHERE COALESCE(TRIM(pt.upgradation_type), '') <> ''
+            """)).fetchall()
+            matched_upg = ""
+            for u_c, u_p, u_s, u_v in upg_rows:
+                if re.sub(r"[^a-z0-9]", "", str(u_s or "").lower()) == norm_spt:
+                    if (not norm_cust or re.sub(r"[^a-z0-9]", "", str(u_c or "").lower()) == norm_cust) and (
+                        not norm_pt or re.sub(r"[^a-z0-9]", "", str(u_p or "").lower()) == norm_pt
+                    ):
+                        matched_upg = u_v
+                        break
+                    if not matched_upg:
+                        matched_upg = u_v
+            if matched_upg:
+                proj.upgradation_type = matched_upg
+        except Exception:
+            pass
+
+    db.commit()
+    db.refresh(proj)
+
+    formatted_date = proj.po_date.strftime("%d/%m/%Y") if proj.po_date else ""
+    ageing_str = f"{max(0, (date.today() - proj.po_date).days)} Days" if proj.po_date else ""
+    return {
+        "success": True,
+        "message": "New Project details updated successfully.",
+        "project": {
+            "id": f"prj-{proj.project_id}",
+            "customerName": proj.customer_name or "",
+            "poNo": proj.po_no or "",
+            "projectId": proj.project_code or "",
+            "poType": proj.po_type or "",
+            "date": formatted_date,
+            "ageing": ageing_str,
+            "projectType": proj.project_type or "",
+            "subProjectType": proj.sub_project_type or "",
+            "upgradationType": proj.upgradation_type or "",
+            "raBill": bool(proj.ra_bill),
+            "siteId": proj.site_id or "",
+            "siteName": proj.site_name or "",
+            "projectStatus": proj.project_status or "New",
+        },
+    }
+
+
 @router.post("/projects/bulk-upload", response_model=CommercialBulkUploadResponse, summary="Bulk Upload New Projects via Excel")
 async def bulk_upload_commercial_projects(
     file: UploadFile = File(..., description="Excel (.xlsx) file matching the Project template"),

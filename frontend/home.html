@@ -9634,114 +9634,116 @@
 
         <!-- Commercial Manager: PO Detail Modal Card (Extended Tab Width, Rounded Corners & Clean Header Icons) -->
         <div class="side-form-card" id="commercialPoDetailCard" style="display: none; width: 1380px; max-width: 96vw; border-radius: 16px; overflow: hidden; box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.3);">
-          <!-- Header Ribbon Badge with 3 Badges + Copy Buttons & Top Right Save, Close Icons -->
+          <!-- Header Ribbon Badge with 3 Badges + Copy Buttons & Top Right Close Icon -->
           <div class="side-form-header" style="position: relative; width: 100%; height: 52px; display: flex; align-items: center; justify-content: space-between; background: #ffffff; padding: 0; margin-bottom: 24px; box-sizing: border-box;">
-            <div class="side-form-title-badge" id="lblPoHeaderSlantedBadge" style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 0.88rem; padding: 0 42px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 28px) 100%, 0 100%); height: 52px; display: flex; align-items: center; gap: 20px; margin: 0; white-space: nowrap; flex-shrink: 0; max-width: calc(100% - 110px);">
-              <!-- Badge 1: Project ID / Project Type / Sub-Project Type -->
-              <div style="display: inline-flex; align-items: center; gap: 6px;">
-                <span id="lblPoHeaderProjectInfo" onclick="openProjectInfoModal(activeCommercialPoRowId)" style="cursor: pointer; text-decoration: none !important; font-weight: 700; color: #ffffff;" title="Open Project Details">Project ID / Project Type / Sub-Project Type</span>
-                <button type="button" id="btnCopyProjectInfo" title="Copy Project info" style="background: none; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center; opacity: 0.95;">
+            <div class="side-form-title-badge" id="lblPoHeaderSlantedBadge" style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 0.85rem; padding: 0 42px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 28px) 100%, 0 100%); height: 52px; display: grid; grid-template-columns: 1.2fr 1fr 1.2fr; align-items: center; gap: 16px; margin: 0; white-space: nowrap; flex: 1; max-width: calc(100% - 70px);">
+              <!-- Badge 1: Project ID / (Project Type / Sub-Project Type) -->
+              <div style="display: flex; align-items: center; justify-content: flex-start; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                <span id="lblPoHeaderProjectInfo" onclick="openProjectInfoModal(activeCommercialPoRowId)" style="cursor: pointer; text-decoration: none !important; font-weight: 700; color: #ffffff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="Open Project Details">Project ID /</span>
+                <button type="button" id="btnCopyProjectInfo" title="Copy Project ID" style="background: none; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center; opacity: 0.95; flex-shrink: 0;">
                   <img src="icons/Copy (1).svg" alt="Copy" width="16" height="16" style="filter: brightness(0) invert(1);">
                 </button>
               </div>
-              <!-- Badge 2: PO No (0-Opex) -->
-              <div style="display: inline-flex; align-items: center; gap: 6px;">
-                <span id="lblPoHeaderPoInfo" onclick="openPoCapexModal(this.textContent)" style="cursor: pointer; text-decoration: none !important; font-weight: 700; color: #ffffff;" title="Open Capex PO Details">PO No (0-Opex)</span>
-                <button type="button" id="btnCopyPoInfo" title="Copy PO info" style="background: none; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center; opacity: 0.95;">
+              <!-- Badge 2: PO No (0-Capex/Opex) -->
+              <div style="display: flex; align-items: center; justify-content: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                <span id="lblPoHeaderPoInfo" onclick="openPoCapexModal(this.textContent)" style="cursor: pointer; text-decoration: none !important; font-weight: 700; color: #ffffff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="Open PO Details">PO No (0-Capex)</span>
+                <button type="button" id="btnCopyPoInfo" title="Copy PO No" style="background: none; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center; opacity: 0.95; flex-shrink: 0;">
                   <img src="icons/Copy (1).svg" alt="Copy" width="16" height="16" style="filter: brightness(0) invert(1);">
                 </button>
               </div>
               <!-- Badge 3: Site ID / Site Name -->
-              <div style="display: inline-flex; align-items: center; gap: 6px;">
-                <span id="lblPoHeaderSiteInfo" onclick="openSiteInfoModal(this.textContent)" style="cursor: pointer; text-decoration: none !important; font-weight: 700; color: #ffffff;" title="Open Site Details">Site ID / Site Name</span>
-                <button type="button" id="btnCopySiteInfo" title="Copy Site info" style="background: none; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center; opacity: 0.95;">
+              <div style="display: flex; align-items: center; justify-content: flex-end; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                <span id="lblPoHeaderSiteInfo" onclick="openSiteInfoModal(this.textContent)" style="cursor: pointer; text-decoration: none !important; font-weight: 700; color: #ffffff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="Open Site Details">Site ID / Site Name</span>
+                <button type="button" id="btnCopySiteInfo" title="Copy Site ID" style="background: none; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center; opacity: 0.95; flex-shrink: 0;">
                   <img src="icons/Copy (1).svg" alt="Copy" width="16" height="16" style="filter: brightness(0) invert(1);">
                 </button>
               </div>
             </div>
 
-            <!-- Top Right Icons: Save & Close placed cleanly with margin in corner -->
-            <div class="side-header-top-icons" style="display: flex; align-items: center; gap: 16px; margin-left: auto; padding-right: 20px; flex-shrink: 0; min-width: 90px; z-index: 20;">
-              <button type="button" class="side-top-icon-btn" id="btnSaveCommercialPo" title="Save PO Details" style="background: none; border: none; cursor: pointer; padding: 4px; display: flex; align-items: center; justify-content: center;">
-                <img src="icons/Save.svg" alt="Save" width="24" height="24">
-              </button>
-              <button type="button" class="side-form-close-btn" id="btnCloseCommercialPoCard" onclick="closeCommercialPoModal()" aria-label="Close form" style="color: #ef4444; font-size: 34px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0 4px; display: flex; align-items: center; justify-content: center;">&times;</button>
+            <!-- Top Right Close Icon -->
+            <div class="side-header-top-icons" style="display: flex; align-items: center; gap: 14px; margin-left: auto; padding-right: 18px; flex-shrink: 0; z-index: 20;">
+              <button type="button" class="side-form-close-btn" id="btnCloseCommercialPoCard" onclick="closeCommercialPoModal()" aria-label="Close form" style="color: #ef4444; font-size: 32px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0 4px; display: flex; align-items: center; justify-content: center;">&times;</button>
             </div>
           </div>
 
           <!-- Form Body -->
-          <form class="side-form-body" id="frmCommercialPoDetail" onsubmit="event.preventDefault();" style="padding: 4px 28px 32px 28px; display: flex; flex-direction: column; gap: 18px;">
-            <!-- 1. Project ID -->
+          <form class="side-form-body" id="frmCommercialPoDetail" onsubmit="event.preventDefault();" style="padding: 4px 28px 28px 28px; display: flex; flex-direction: column; gap: 16px;">
+            <!-- 1. Customer (Dropdown) -->
             <div style="display: flex; align-items: center; gap: 20px;">
-              <label style="font-weight: 700; color: #0f172a; font-size: 0.95rem; width: 150px; min-width: 150px;">Project ID</label>
+              <label class="form-label" for="selPoDetailCustomer" style="font-weight: 500; color: #334155; font-size: 0.92rem; margin-bottom: 0; width: 160px; min-width: 160px;">Customer</label>
               <div style="flex: 1;">
-                <input type="text" class="form-input-control" id="inpPoDetailProjectId" placeholder="Project ID" readonly style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 14px; font-size: 0.95rem; background: #ffffff; color: #0f172a;">
+                <select class="form-input-control" id="selPoDetailCustomer" style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 42px 0 14px; font-size: 0.95rem; background: #ffffff url('icons/dropdown-arrow.svg') no-repeat right 16px center / 16px auto; appearance: none; -webkit-appearance: none; -moz-appearance: none; cursor: pointer; color: #0f172a;">
+                  <option value="">Select Customer</option>
+                </select>
               </div>
             </div>
 
-            <!-- 2. PO Date with Google Calendar Icon -->
+            <!-- 2. Project ID (Typeable Input) -->
             <div style="display: flex; align-items: center; gap: 20px;">
-              <label style="font-weight: 700; color: #0f172a; font-size: 0.95rem; width: 150px; min-width: 150px;">PO Date</label>
+              <label class="form-label" for="inpPoDetailProjectId" style="font-weight: 500; color: #334155; font-size: 0.92rem; margin-bottom: 0; width: 160px; min-width: 160px;">Project ID</label>
+              <div style="flex: 1;">
+                <input type="text" class="form-input-control" id="inpPoDetailProjectId" placeholder="Enter Project ID" style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 14px; font-size: 0.95rem; background: #ffffff; color: #0f172a;">
+              </div>
+            </div>
+
+            <!-- 3. PO Type (Dropdown: Capex / Opex) -->
+            <div style="display: flex; align-items: center; gap: 20px;">
+              <label class="form-label" for="selPoDetailPoType" style="font-weight: 500; color: #334155; font-size: 0.92rem; margin-bottom: 0; width: 160px; min-width: 160px;">PO Type</label>
+              <div style="flex: 1;">
+                <select class="form-input-control" id="selPoDetailPoType" style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 42px 0 14px; font-size: 0.95rem; background: #ffffff url('icons/dropdown-arrow.svg') no-repeat right 16px center / 16px auto; appearance: none; -webkit-appearance: none; -moz-appearance: none; cursor: pointer; color: #0f172a;">
+                  <option value="Capex">Capex</option>
+                  <option value="Opex">Opex</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- 4. PO Date with Calendar Icon -->
+            <div style="display: flex; align-items: center; gap: 20px;">
+              <label class="form-label" for="inpPoDetailDate" style="font-weight: 500; color: #334155; font-size: 0.92rem; margin-bottom: 0; width: 160px; min-width: 160px;">PO Date</label>
               <div style="flex: 1; position: relative; display: flex; align-items: center;">
-                <input type="text" class="form-input-control date-picker-input nexus-cal-input" id="inpPoDetailDate" placeholder="DD - MM - YYYY" value="12 - 08 - 2026" readonly style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 46px 0 14px; font-size: 0.95rem; background: #ffffff; cursor: pointer; color: #0f172a;">
+                <input type="text" class="form-input-control date-picker-input nexus-cal-input" id="inpPoDetailDate" placeholder="DD - MM - YYYY" readonly style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 46px 0 14px; font-size: 0.95rem; background: #ffffff; cursor: pointer; color: #0f172a;">
                 <div id="btnPoDetailCalendarTrigger" style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); cursor: pointer; display: flex; align-items: center;">
                   <img src="icons/google-calendar.svg" alt="Calendar" width="28" height="28" style="width: 28px; height: 28px; object-fit: contain;">
                 </div>
               </div>
             </div>
 
-            <!-- 3. Project Type -->
+            <!-- 5. Project Type (Dropdown) -->
             <div style="display: flex; align-items: center; gap: 20px;">
-              <label style="font-weight: 700; color: #0f172a; font-size: 0.95rem; width: 150px; min-width: 150px;">Project Type</label>
+              <label class="form-label" for="selPoDetailProjectType" style="font-weight: 500; color: #334155; font-size: 0.92rem; margin-bottom: 0; width: 160px; min-width: 160px;">Project Type</label>
               <div style="flex: 1;">
                 <select class="form-input-control" id="selPoDetailProjectType" style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 42px 0 14px; font-size: 0.95rem; background: #ffffff url('icons/dropdown-arrow.svg') no-repeat right 16px center / 16px auto; appearance: none; -webkit-appearance: none; -moz-appearance: none; cursor: pointer; color: #0f172a;">
-                  <option value="New Build" selected>New Build</option>
-                  <option value="Run project">Run project</option>
-                  <option value="O&M">O&M</option>
-                  <option value="Energy">Energy</option>
-                  <option value="Safety">Safety</option>
-                  <option value="Colo">Colo</option>
+                  <option value="">Select Project Type</option>
                 </select>
               </div>
             </div>
 
-            <!-- 4. Sub-Project Type -->
+            <!-- 6. Sub-Project Type (Dropdown) -->
             <div style="display: flex; align-items: center; gap: 20px;">
-              <label style="font-weight: 700; color: #0f172a; font-size: 0.95rem; width: 150px; min-width: 150px;">Sub-Project Type</label>
+              <label class="form-label" for="selPoDetailSubProjectType" style="font-weight: 500; color: #334155; font-size: 0.92rem; margin-bottom: 0; width: 160px; min-width: 160px;">Sub-Project Type</label>
               <div style="flex: 1;">
                 <select class="form-input-control" id="selPoDetailSubProjectType" style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 42px 0 14px; font-size: 0.95rem; background: #ffffff url('icons/dropdown-arrow.svg') no-repeat right 16px center / 16px auto; appearance: none; -webkit-appearance: none; -moz-appearance: none; cursor: pointer; color: #0f172a;">
-                  <option value="" disabled>Select Sub-Project Type</option>
-                  <option value="Civil" selected>Civil</option>
-                  <option value="Electrical">Electrical</option>
-                  <option value="Telecom">Telecom</option>
-                  <option value="Maintenance">Maintenance</option>
-                  <option value="Installation">Installation</option>
-                  <option value="Survey">Survey</option>
-                  <option value="Upgrade">Upgrade</option>
+                  <option value="">Select Sub-Project Type</option>
                 </select>
               </div>
             </div>
 
-            <!-- 5. PO Type -->
+            <!-- 7. RA Bill (Centered Toggle) -->
             <div style="display: flex; align-items: center; gap: 20px;">
-              <label style="font-weight: 700; color: #0f172a; font-size: 0.95rem; width: 150px; min-width: 150px;">PO Type</label>
-              <div style="flex: 1;">
-                <select class="form-input-control" id="selPoDetailPoType" style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 42px 0 14px; font-size: 0.95rem; background: #ffffff url('icons/dropdown-arrow.svg') no-repeat right 16px center / 16px auto; appearance: none; -webkit-appearance: none; -moz-appearance: none; cursor: pointer; color: #0f172a;">
-                  <option value="Capex">Capex</option>
-                  <option value="Opex" selected>Opex</option>
-                </select>
-              </div>
-            </div>
-
-            <!-- 6. RA Bill -->
-            <div style="display: flex; align-items: center; gap: 20px;">
-              <label style="font-weight: 700; color: #0f172a; font-size: 0.95rem; width: 150px; min-width: 150px;">RA Bill</label>
+              <label class="form-label" style="font-weight: 500; color: #334155; font-size: 0.92rem; margin-bottom: 0; width: 160px; min-width: 160px;">RA Bill</label>
               <div style="flex: 1; display: flex; align-items: center; justify-content: center;">
                 <div id="btnToggleRaBillWrapper" style="position: relative; width: 54px; height: 28px; border-radius: 28px; background-color: #ef4444; cursor: pointer; transition: background-color 0.25s ease; display: inline-flex; align-items: center; padding: 3px; box-sizing: border-box;" onclick="toggleRaBillSwitch()" title="Toggle RA Bill">
                   <input type="checkbox" id="chkPoDetailRaBill" style="display: none;">
                   <div id="knobPoDetailRaBill" style="width: 22px; height: 22px; border-radius: 50%; background-color: #ffffff; box-shadow: 0 2px 5px rgba(0,0,0,0.25); transition: transform 0.25s ease; transform: translateX(0px);"></div>
                 </div>
               </div>
+            </div>
+
+            <!-- 8. Centered Submit Icon below last field -->
+            <div style="display: flex; align-items: center; justify-content: center; margin-top: 8px;">
+              <button type="button" id="btnSaveCommercialPo" title="Submit PO Details" style="background: none; border: none; cursor: pointer; padding: 6px; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.15s ease;">
+                <img src="icons/Submit.svg" alt="Submit" width="42" height="42" style="width: 42px; height: 42px; display: block;">
+              </button>
             </div>
           </form>
         </div>

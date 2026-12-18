@@ -474,7 +474,7 @@ class CommercialProjectService:
 
 
 
-            raBill=False,
+            raBill=bool(p.ra_bill),
 
 
 
@@ -3167,7 +3167,7 @@ class CommercialProjectService:
 
 
 
-                raBill=False,
+                raBill=bool(p.ra_bill),
 
 
 
@@ -3457,7 +3457,7 @@ class CommercialProjectService:
 
 
 
-                raBill=False,
+                raBill=bool(p.ra_bill),
 
 
 

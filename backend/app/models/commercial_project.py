@@ -60,6 +60,7 @@ class TelecomProject(Base):
     additional_approval = Column(Boolean, default=False, nullable=True)
     additional_approve = Column(Boolean, default=False, nullable=True)
     service_contract = Column(Boolean, default=False, nullable=True)
+    ra_bill = Column(Boolean, default=False, nullable=True)
     project_status = Column(String(100), nullable=True)
     completion_date = Column(Date, nullable=True)
     completed_ageing = Column(BigInteger, nullable=True)

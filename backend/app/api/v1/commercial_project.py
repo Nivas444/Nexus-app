@@ -3952,6 +3952,136 @@ def _resolve_stn_responsible(
     return ""
 
 
+def _build_infra_category_resolver(project_db: Session, master_db: Session):
+    """
+    Build a fast bulk resolver mapping any `IndusProjectInfra` row to its authoritative
+    `infra_category` (by item_code -> GBPA Infra / Master Customer Infra), matching
+    the Project Module -> Infra page.
+    """
+    from app.models.commercial_project import TelecomIndusPo
+    from app.models.indus_gbpa import IndusCustomerGbpa
+    from app.models.indus_gbpa_infra import IndusCustomerGbpaInfra
+    from app.models.indus_infra import IndusCustomerInfra
+
+    gbpa_cat_by_name: Dict[str, str] = {}
+    gbpa_cat_by_desc: Dict[str, str] = {}
+    gbpa_code_by_name: Dict[str, str] = {}
+    gbpa_code_by_desc: Dict[str, str] = {}
+    gbpa_names_by_code: Dict[str, List[str]] = {}
+    infra_cat_by_code: Dict[str, str] = {}
+    infra_cat_by_desc: Dict[str, str] = {}
+    po_code_by_po_site_desc: Dict[tuple, str] = {}
+    po_code_by_desc: Dict[str, str] = {}
+
+    try:
+        for gi_name, gi_cat, gi_desc, gi_st in master_db.query(
+            IndusCustomerGbpaInfra.item_name,
+            IndusCustomerGbpaInfra.infra_category,
+            IndusCustomerGbpaInfra.infra_description,
+            IndusCustomerGbpaInfra.status,
+        ).all():
+            if gi_st and str(gi_st).strip().lower() == "inactive":
+                continue
+            gcat = str(gi_cat or "").strip()
+            if not gcat:
+                continue
+            if gi_name and str(gi_name).strip():
+                gbpa_cat_by_name.setdefault(str(gi_name).strip().lower(), gcat)
+            if gi_desc and str(gi_desc).strip():
+                gbpa_cat_by_desc.setdefault(str(gi_desc).strip().lower(), gcat)
+
+        for g_code, g_name, g_desc, g_st in master_db.query(
+            IndusCustomerGbpa.item_code,
+            IndusCustomerGbpa.item_name,
+            IndusCustomerGbpa.item_description,
+            IndusCustomerGbpa.status,
+        ).all():
+            if g_st and str(g_st).strip().lower() == "inactive":
+                continue
+            cd = str(g_code or "").strip()
+            nm = str(g_name or "").strip()
+            ds = str(g_desc or "").strip()
+            if cd:
+                cd_low = cd.lower()
+                if nm:
+                    gbpa_code_by_name.setdefault(nm.lower(), cd)
+                    nm_l = nm.lower()
+                    lst = gbpa_names_by_code.setdefault(cd_low, [])
+                    if nm_l not in lst:
+                        lst.append(nm_l)
+                if ds:
+                    gbpa_code_by_desc.setdefault(ds.lower(), cd)
+
+        for ci_code, ci_cat, ci_desc, ci_st in master_db.query(
+            IndusCustomerInfra.item_code,
+            IndusCustomerInfra.infra_category,
+            IndusCustomerInfra.infra_description,
+            IndusCustomerInfra.status,
+        ).all():
+            if ci_st and str(ci_st).strip().lower() == "inactive":
+                continue
+            ccat = str(ci_cat or "").strip()
+            if not ccat:
+                continue
+            if ci_code and str(ci_code).strip():
+                infra_cat_by_code.setdefault(str(ci_code).strip().lower(), ccat)
+            if ci_desc and str(ci_desc).strip():
+                infra_cat_by_desc.setdefault(str(ci_desc).strip().lower(), ccat)
+
+        for p_po, p_sid, p_code, p_desc in project_db.query(
+            TelecomIndusPo.po_no,
+            TelecomIndusPo.site_id,
+            TelecomIndusPo.item_code,
+            TelecomIndusPo.item_description,
+        ).all():
+            cd = str(p_code or "").strip()
+            ds = str(p_desc or "").strip().lower()
+            if not cd or not ds:
+                continue
+            pk = str(p_po or "").strip().lower()
+            sk = str(p_sid or "").strip().lower()
+            if pk and sk:
+                po_code_by_po_site_desc.setdefault((pk, sk, ds), cd)
+            po_code_by_desc.setdefault(ds, cd)
+    except Exception:
+        pass
+
+    def _resolve(r) -> str:
+        cat_str = str(r.infra_category or "").strip()
+        cat_low = cat_str.lower()
+        desc_low = str(r.infra_description or "").strip().lower()
+        pk = str(r.po_no or "").strip().lower()
+        sk = str(r.site_id or "").strip().lower()
+
+        code = (
+            (cat_str if (cat_low in infra_cat_by_code or cat_low in gbpa_names_by_code) else "")
+            or gbpa_code_by_name.get(cat_low, "")
+            or gbpa_code_by_desc.get(cat_low, "")
+            or po_code_by_po_site_desc.get((pk, sk, cat_low), "")
+            or po_code_by_desc.get(cat_low, "")
+            or (po_code_by_po_site_desc.get((pk, sk, desc_low), "") if desc_low else "")
+            or (po_code_by_desc.get(desc_low, "") if desc_low else "")
+        )
+        code_low = code.lower() if code else ""
+        gbpa_cat_from_code = ""
+        if code_low:
+            for cand_nm in gbpa_names_by_code.get(code_low, []):
+                if cand_nm in gbpa_cat_by_name:
+                    gbpa_cat_from_code = gbpa_cat_by_name[cand_nm]
+                    break
+
+        return (
+            gbpa_cat_from_code
+            or gbpa_cat_by_name.get(cat_low, "")
+            or (infra_cat_by_code.get(code_low, "") if code_low else "")
+            or (gbpa_cat_by_desc.get(desc_low, "") if desc_low else "")
+            or (infra_cat_by_desc.get(desc_low, "") if desc_low else "")
+            or cat_str
+        )
+
+    return _resolve
+
+
 @router.get("/stn", summary="List STN items from indus_project_infra synced with GBPA infra_type=STN")
 def list_stn_infra_items(
     po_no: Optional[str] = Query(None),
@@ -3975,6 +4105,7 @@ def list_stn_infra_items(
     rows = q.order_by(IndusProjectInfra.infrastructure_management_id.asc()).all()
     by_po_site, by_po = _build_project_lookup_maps(db)
     role_names = _build_stn_role_name_map(master_db)
+    resolve_infra_cat = _build_infra_category_resolver(db, master_db)
 
     dirty_commit = False
     result = []
@@ -4012,7 +4143,7 @@ def list_stn_infra_items(
             "siteId": r.site_id or "",
             "projectId": pinfo.get("project_code") or r.po_no or "",
             "siteName": pinfo.get("site_name") or r.site_id or "",
-            "infraCategory": r.infra_category or "",
+            "infraCategory": resolve_infra_cat(r),
             "infraDescription": r.infra_description or "",
             "installationType": r.installation_type or "",
             "qty": f"{float(r.qty):.2f}" if r.qty is not None else "",
@@ -4088,6 +4219,7 @@ def list_srn_infra_items(
     rows = q.order_by(IndusProjectInfra.infrastructure_management_id.asc()).all()
     by_po_site, by_po = _build_project_lookup_maps(db)
     role_names = _build_stn_role_name_map(master_db)
+    resolve_infra_cat = _build_infra_category_resolver(db, master_db)
 
     dirty_commit = False
     result = []
@@ -4118,7 +4250,7 @@ def list_srn_infra_items(
             "siteId": r.site_id or "",
             "projectId": pinfo.get("project_code") or r.po_no or "",
             "siteName": pinfo.get("site_name") or r.site_id or "",
-            "infraCategory": r.infra_category or "",
+            "infraCategory": resolve_infra_cat(r),
             "infraDescription": r.infra_description or "",
             "qty": f"{float(r.qty):.2f}" if r.qty is not None else "",
             "status": st,

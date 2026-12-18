@@ -39,33 +39,26 @@ def resolve_customer_name(db: Session, customer_identifier: Optional[str]) -> Op
 
     return clean_id
 
-def parse_commissioning_value(val: Any) -> Optional[date]:
+def parse_commissioning_value(val: Any) -> bool:
     """
-    Safely convert boolean, string, or date to date or None for PostgreSQL date column.
+    Safely convert boolean, string, or date to Python bool for PostgreSQL boolean column.
     """
     if val is None or val == "":
-        return None
-    if isinstance(val, date):
-        return val
-    if isinstance(val, datetime):
-        return val.date()
+        return False
     if isinstance(val, bool):
-        return date.today() if val else None
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    if isinstance(val, (date, datetime)):
+        return True
     if isinstance(val, str):
         val_str = val.strip().lower()
-        if val_str in ["yes", "true", "1", "active"]:
-            return date.today()
-        elif val_str in ["no", "false", "0", "inactive", "null", "none"]:
-            return None
-        else:
-            cleaned = val.replace(" ", "").strip()
-            for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%Y/%m/%d"):
-                try:
-                    return datetime.strptime(cleaned[:10], fmt).date()
-                except Exception:
-                    continue
-            return date.today()
-    return None
+        if val_str in ["yes", "y", "true", "1", "active"]:
+            return True
+        if val_str in ["no", "n", "false", "0", "inactive", "null", "none", ""]:
+            return False
+        return True
+    return False
 
 def generate_next_infra_item_code(db: Session, offset: int = 0) -> str:
     """

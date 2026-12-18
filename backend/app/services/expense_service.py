@@ -313,7 +313,11 @@ class ExpenseService:
         import re
         from app.core.bulk_upload_utils import extract_bulk_upload_rows
 
-        EXPENSES_TEMPLATE_HEADERS = [
+        EXPENSES_TEMPLATE_HEADERS_CURRENT = [
+            "Expense Head", "Expense Categry", "Expense Code",
+            "Expense Description", "Uom", "GST", "RCM",
+        ]
+        EXPENSES_TEMPLATE_HEADERS_LEGACY = [
             "Accounts Head", "Expense Categry", "Expense Type", "Expense Code",
             "Expense Description", "Uom", "GST", "Depreciation", "RCM",
         ]
@@ -322,7 +326,10 @@ class ExpenseService:
             file_content=file_content,
             filename=filename,
             template_label="Expense",
-            expected_header_sets=[EXPENSES_TEMPLATE_HEADERS],
+            expected_header_sets=[
+                EXPENSES_TEMPLATE_HEADERS_CURRENT,
+                EXPENSES_TEMPLATE_HEADERS_LEGACY,
+            ],
         )
 
         def norm(h: str) -> str:

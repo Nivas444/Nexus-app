@@ -12,7 +12,7 @@ from app.schemas.indus_infra import (
 )
 
 def _format_infra_response(item) -> IndusInfraResponse:
-    comm_str = item.commissioning.isoformat() if item.commissioning else "No"
+    comm_str = "Yes" if bool(item.commissioning) else "No"
     return IndusInfraResponse(
         item_infrastructure_detail_id=item.item_infrastructure_detail_id,
         id=item.item_infrastructure_detail_id,

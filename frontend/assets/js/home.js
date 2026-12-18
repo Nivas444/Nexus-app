@@ -1111,22 +1111,30 @@ window.getActiveDprProjectIdentifiers = function() {
   const selectedRow = (!isInProjectsModule && typeof currentDataset !== 'undefined' && Array.isArray(currentDataset))
     ? currentDataset.find(r => r && r.selected && (r.poNo || r.po_no || r.siteId || r.site_id))
     : null;
-  const row = (isInProjectsModule ? (activeProjRow || activePmModalRow) : (selectedRow || activePmModalRow || activeProjRow)) ||
+  const modalOpen = Boolean(
+    activePmModalRow && (
+      (document.getElementById('pmProjectDetailsModal')?.style.display === 'block') ||
+      (document.getElementById('pmSurveyReportModal')?.style.display === 'block' && typeof pmModalOpenedFromDetails !== 'undefined' && pmModalOpenedFromDetails) ||
+      (document.getElementById('pmAddSurveyItemsModal')?.style.display === 'block' && typeof pmModalOpenedFromDetails !== 'undefined' && pmModalOpenedFromDetails)
+    )
+  );
+  const row = (modalOpen ? activePmModalRow : (isInProjectsModule ? (activeProjRow || activePmModalRow) : (selectedRow || activePmModalRow || activeProjRow))) ||
               (selectedProjectId && typeof pmStatusDataStore !== 'undefined' ? pmStatusDataStore.find(r => String(r.id) === String(selectedProjectId) || r.siteName === selectedProjectId || r.siteId === selectedProjectId) : null) ||
               (selectedProjectId && typeof commercialWorklistData !== 'undefined' ? commercialWorklistData.find(r => String(r.id) === String(selectedProjectId) || r.siteName === selectedProjectId || r.siteId === selectedProjectId) : null) ||
               null;
-  let poNo = (row && row.poNo) || window.selectedJmsPoNo || '';
-  let siteId = (row && row.siteId) || window.selectedJmsSiteId || '';
-  let siteName = (row && row.siteName) || '';
-  let projectId = (row && (row.id || row.projectId)) || selectedProjectId || '';
-  let subProjectType = (row && row.subProjectType) || 'Civil';
+  let poNo = (row && (row.poNo || row.po_no)) || window.selectedJmsPoNo || '';
+  let siteId = (row && (row.siteId || row.site_id)) || window.selectedJmsSiteId || '';
+  let siteName = (row && (row.siteName || row.site_name)) || '';
+  let projectId = (row && (row.id || row.projectId || row.project_id)) || selectedProjectId || '';
+  let subProjectType = (row && (row.subProjectType || row.sub_project_type)) || '';
+  let customerName = (row && (row.customerName || row.customer_name)) || '';
   try {
     if (!poNo) poNo = sessionStorage.getItem('nexus_project_po_no') || '';
     if (!siteId) siteId = sessionStorage.getItem('nexus_project_site_id') || '';
     if (!siteName) siteName = sessionStorage.getItem('nexus_project_site_name') || '';
     if (!projectId) projectId = sessionStorage.getItem('nexus_project_id') || '';
   } catch(e) {}
-  return { row, projectId: String(projectId || ''), poNo: String(poNo || ''), siteId: String(siteId || ''), siteName: String(siteName || ''), subProjectType: String(subProjectType || 'Civil') };
+  return { row, projectId: String(projectId || ''), poNo: String(poNo || ''), siteId: String(siteId || ''), siteName: String(siteName || ''), subProjectType: String(subProjectType || ''), customerName: String(customerName || '') };
 };
 
 window.misPtwDataStore = window.misPtwDataStore || [];
@@ -16780,7 +16788,7 @@ window.loadPmSurveyFromApi = async function() {
     if (ids.poNo) params.set('po_no', ids.poNo);
     if (ids.siteId) params.set('site_id', ids.siteId);
     if (ids.subProjectType) params.set('sub_project_type', ids.subProjectType);
-    const res = await fetch(`/api/v1/commercial/dpr/survey?${params.toString()}`);
+    const res = await fetch(`/api/v1/commercial/dpr/survey?${params.toString()}`, { cache: 'no-store' });
     if (res.ok) {
       const json = await res.json();
       const rows = Array.isArray(json.data) ? json.data : [];
@@ -16919,7 +16927,8 @@ window.savePmNewSurveyItem = async function() {
         projectId: ids.projectId,
         poNo: ids.poNo,
         siteId: ids.siteId,
-        subProjectType: ids.subProjectType || 'Civil',
+        customerName: ids.customerName || '',
+        subProjectType: ids.subProjectType || '',
         description: desc,
         observation: '',
         remarks: ''
@@ -66506,7 +66515,8 @@ window.saveDprSurveyItem = async function() {
         projectId: ids.projectId,
         poNo: ids.poNo,
         siteId: ids.siteId,
-        subProjectType: ids.subProjectType || 'Civil',
+        customerName: ids.customerName || '',
+        subProjectType: ids.subProjectType || '',
         description: desc,
         observation: obsVal,
         remarks: remVal

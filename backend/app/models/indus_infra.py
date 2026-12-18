@@ -1,4 +1,4 @@
-from sqlalchemy import Column, BigInteger, String, Text, Date, DateTime, func
+from sqlalchemy import Column, BigInteger, String, Text, Boolean, DateTime, func
 from app.db.base import Base
 
 class IndusCustomerInfra(Base):
@@ -17,7 +17,7 @@ class IndusCustomerInfra(Base):
     infra_description = Column(Text, nullable=True)
     uom = Column(String(50), nullable=True)
     make = Column(String(150), nullable=True)
-    commissioning = Column(Date, nullable=True)
+    commissioning = Column(Boolean, nullable=True, default=False)
     i_map = Column(Text, nullable=True)
     status = Column(String(50), default="Active", nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

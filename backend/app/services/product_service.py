@@ -330,7 +330,11 @@ class ProductService:
         import re
         from app.core.bulk_upload_utils import extract_bulk_upload_rows
 
-        PRODUCTS_TEMPLATE_HEADERS = [
+        PRODUCTS_TEMPLATE_HEADERS_CURRENT = [
+            "Material Head", "Material Categry", "Material Code", "Material Description",
+            "HSN Code", "Uom", "Sale Uom", "GST Rate", "UCF", "MSQ", "MOQ", "Margin", "OH", "Status",
+        ]
+        PRODUCTS_TEMPLATE_HEADERS_LEGACY = [
             "Material Head", "Material Categry", "Material Code", "Material Description",
             "Uom", "Sale Uom", "GST Rate", "UCF", "MSQ", "MOQ", "Margin", "OH", "Status",
         ]
@@ -339,7 +343,10 @@ class ProductService:
             file_content=file_content,
             filename=filename,
             template_label="Products",
-            expected_header_sets=[PRODUCTS_TEMPLATE_HEADERS],
+            expected_header_sets=[
+                PRODUCTS_TEMPLATE_HEADERS_CURRENT,
+                PRODUCTS_TEMPLATE_HEADERS_LEGACY,
+            ],
         )
 
         def norm(h: str) -> str:
@@ -387,6 +394,13 @@ class ProductService:
                     continue
                 seen_prod_codes.add(mat_code.lower())
                 seen_prod_names.add(mat_desc.lower())
+                raw_hsn = get_val("HSN Code", "HSN", "HSN/SAC Code", default="")
+                if isinstance(raw_hsn, float) and raw_hsn.is_integer():
+                    hsn_code = str(int(raw_hsn))
+                else:
+                    hsn_code = str(raw_hsn or "").strip()
+                    if re.fullmatch(r"\d+\.0+", hsn_code):
+                        hsn_code = hsn_code.split(".")[0]
                 uom = str(get_val("Uom", "UOM", default="Nos") or "Nos").strip()
                 sale_uom = str(get_val("Sale Uom", "Sale UOM", default="Nos") or "Nos").strip()
                 
@@ -403,6 +417,7 @@ class ProductService:
                     material_head=mat_head,
                     material_category=category,
                     material_code=mat_code,
+                    hsn_code=hsn_code or None,
                     material_description=mat_desc,
                     uom=uom,
                     sale_uom=sale_uom,

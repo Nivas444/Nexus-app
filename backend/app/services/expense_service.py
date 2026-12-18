@@ -315,6 +315,10 @@ class ExpenseService:
 
         EXPENSES_TEMPLATE_HEADERS_CURRENT = [
             "Expense Head", "Expense Categry", "Expense Code",
+            "Expense Description", "GST", "RCM",
+        ]
+        EXPENSES_TEMPLATE_HEADERS_WITH_UOM = [
+            "Expense Head", "Expense Categry", "Expense Code",
             "Expense Description", "Uom", "GST", "RCM",
         ]
         EXPENSES_TEMPLATE_HEADERS_LEGACY = [
@@ -328,6 +332,7 @@ class ExpenseService:
             template_label="Expense",
             expected_header_sets=[
                 EXPENSES_TEMPLATE_HEADERS_CURRENT,
+                EXPENSES_TEMPLATE_HEADERS_WITH_UOM,
                 EXPENSES_TEMPLATE_HEADERS_LEGACY,
             ],
         )

@@ -1139,9 +1139,10 @@
           return;
         }
   
+        const commCtx = window._commercialAddSiteCustomer || null;
         const payload = {
-          customer_id: getActiveCustomerId(),
-          customer_name: getActiveGbpaCustomerName(),
+          customer_id: (commCtx && commCtx.customer_id) ? commCtx.customer_id : getActiveCustomerId(),
+          customer_name: (commCtx && commCtx.customer_name) ? commCtx.customer_name : getActiveGbpaCustomerName(),
           site_code: siteCodeVal,
           site_name: siteNameVal,
           wh_id: whIdVal || null,
@@ -1159,6 +1160,49 @@
         if (typeof NexusApi !== 'undefined' && NexusApi.indusSites) {
           try {
             const savedSite = await NexusApi.indusSites.create(payload);
+            const targetRow = window._commercialNewProjectSiteTargetRow || null;
+            window._commercialNewProjectSiteTargetRow = null;
+            window._commercialAddSiteCustomer = null;
+            if (targetRow) {
+              // Update respective Commercial New Project row(s) matching this Site ID in DB and UI
+              try {
+                await fetch('/api/v1/commercial/projects/save-new-project-details', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    id: targetRow.id,
+                    poNo: targetRow.poNo || '',
+                    siteId: siteCodeVal,
+                    siteName: siteNameVal,
+                    submitToPm: false
+                  })
+                });
+              } catch (e) {}
+              const normSid = siteCodeVal.trim().toLowerCase();
+              [
+                typeof commercialWorklistData !== 'undefined' ? commercialWorklistData : null,
+                typeof currentDataset !== 'undefined' ? currentDataset : null,
+                typeof filteredDataset !== 'undefined' ? filteredDataset : null
+              ].forEach(arr => {
+                if (!Array.isArray(arr)) return;
+                arr.forEach(r => {
+                  if (String(r.id) === String(targetRow.id) || (normSid && String(r.siteId || '').trim().toLowerCase() === normSid)) {
+                    r.siteName = siteNameVal;
+                    if (districtVal) r.district = districtVal;
+                    if (townVal) r.town = townVal;
+                  }
+                });
+              });
+              if (typeof draftSiteContacts !== 'undefined') draftSiteContacts = [];
+              closeSideForm();
+              if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+              if (typeof showSvgSuccessPopup === 'function') {
+                showSvgSuccessPopup('Site added successfully!', 'Task Completed');
+              } else {
+                showToast('Site added successfully!');
+              }
+              return;
+            }
             await fetchIndusSites(true);
             if (typeof draftSiteContacts !== 'undefined') draftSiteContacts = [];
             closeSideForm();

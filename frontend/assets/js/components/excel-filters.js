@@ -253,10 +253,13 @@
 
 
   function rebindFilterButtons() {
-    document.querySelectorAll('.filter-funnel-btn').forEach(btn => {
+    document.querySelectorAll('.filter-funnel-btn[data-filter-col]').forEach(btn => {
+      if (btn.dataset.filterBound === '1') return;
+      btn.dataset.filterBound = '1';
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const colKey = btn.getAttribute('data-filter-col');
+        if (!colKey) return;
         openExcelFilter(colKey, btn);
       });
     });

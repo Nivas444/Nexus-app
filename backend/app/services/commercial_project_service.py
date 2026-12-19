@@ -993,8 +993,8 @@ class CommercialProjectService:
 
             # For New Project rows, Site Name must strictly come from Master Sites (`indus_site_details`) by Site ID (blank if not present in Master)
             st_norm_for_site = str(p.project_status or "").strip().lower()
-            if not st_norm_for_site or st_norm_for_site in ("new", "pending"):
-                item.siteName = site_name_from_master_by_code.get(sk, "")
+            if not st_norm_for_site or st_norm_for_site in ("new", "pending", "pm new"):
+                item.siteName = site_name_from_master_by_code.get(sk, "") or (item.siteName or "").strip()
             elif sk in site_name_from_master_by_code and not (item.siteName or "").strip():
                 item.siteName = site_name_from_master_by_code[sk]
 

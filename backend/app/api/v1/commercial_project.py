@@ -178,9 +178,18 @@ def save_new_project_details(
         subpr = str(payload.get("subProjectType") if "subProjectType" in payload else payload.get("sub_project_type") or "").strip()
         proj.sub_project_type = subpr or None
 
+    if "siteName" in payload or "site_name" in payload:
+        snval = str(payload.get("siteName") if "siteName" in payload else payload.get("site_name") or "").strip()
+        if snval:
+            proj.site_name = snval
+
     if "raBill" in payload or "ra_bill" in payload:
         raw_ra = payload.get("raBill") if "raBill" in payload else payload.get("ra_bill")
         proj.ra_bill = bool(raw_ra)
+
+    # When submitted from Commercial New Project -> PO No tab, move row to Project Login -> New Project (`PM New`)
+    if payload.get("submitToPm") is True or payload.get("submit_to_pm") is True:
+        proj.project_status = "PM New"
 
     # Auto-sync upgradation_type from Master `indus_customer_project_type` when sub_project_type is set
     if proj.sub_project_type:

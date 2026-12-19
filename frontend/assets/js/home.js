@@ -18449,6 +18449,45 @@ window.openPoCapexFilterDropdown = function(colKey, event) {
   if (searchInput) searchInput.focus();
 };
 
+window._poCapexCache = window._poCapexCache || {};
+
+window._mapPoDetailsLineItems = function(lineItems) {
+  if (!Array.isArray(lineItems)) return [];
+  return lineItems.map(item => {
+    const isAdded = Boolean(item.isAddedItem) || (!item.lineNo && Number(item.poQty) === 0 && Number(item.amount) === 0);
+    const rVal = parseFloat(item.rate) || 0;
+    const qVal = (item.poQty !== undefined && item.poQty !== null) ? parseFloat(item.poQty) : (parseFloat(item.qty) || 1);
+    const amtVal = rVal * qVal;
+    return {
+      lineNo: isAdded ? '' : String(item.lineNo || '10'),
+      itemCode: item.itemCode || '',
+      description: item.itemName || item.itemDescription || '',
+      uom: item.uom || 'Nos',
+      qty: isAdded ? 0 : qVal,
+      rate: rVal,
+      amount: isAdded ? null : amtVal,
+      gst: 0,
+      total: isAdded ? 0 : amtVal,
+      isAddedItem: isAdded
+    };
+  });
+};
+
+window._prefetchPoCapexItems = function(poNo, siteId) {
+  const p = String(poNo || '').trim();
+  const s = String(siteId || '').trim();
+  if (!p || typeof NexusApi === 'undefined' || !NexusApi.commercial?.jms?.getPoDetails) return null;
+  const cacheKey = `${p.toLowerCase()}::${s.toLowerCase()}`;
+  const req = NexusApi.commercial.jms.getPoDetails(p, s).then(res => {
+    const mapped = window._mapPoDetailsLineItems(res && res.lineItems);
+    window._poCapexCache[cacheKey] = mapped;
+    return mapped;
+  }).catch(() => null);
+  window._poCapexPending = window._poCapexPending || {};
+  window._poCapexPending[cacheKey] = req;
+  return req;
+};
+
 window.openPoCapexModal = async function(titleText) {
   const overlay = document.getElementById('sideFormOverlay');
   if (!overlay) return;
@@ -18458,9 +18497,14 @@ window.openPoCapexModal = async function(titleText) {
     if (card.id !== 'poCapexModal') card.style.display = 'none';
   });
 
-  let poNo = (activePmModalRow && activePmModalRow.poNo) || (window.activePmProjectRow && window.activePmProjectRow.poNo) || window.selectedJmsPoNo || '';
-  let siteId = (activePmModalRow && activePmModalRow.siteId) || (window.activePmProjectRow && window.activePmProjectRow.siteId) || window.selectedJmsSiteId || '';
-  let poType = (activePmModalRow && activePmModalRow.poType) || (window.activePmProjectRow && window.activePmProjectRow.poType) || 'Capex';
+  const commRow = (activeCommercialPoRowId && typeof commercialWorklistData !== 'undefined')
+    ? (commercialWorklistData.find(r => String(r.id) === String(activeCommercialPoRowId)) ||
+       (typeof currentDataset !== 'undefined' ? currentDataset.find(r => String(r.id) === String(activeCommercialPoRowId)) : null))
+    : null;
+
+  let poNo = (commRow && commRow.poNo) || (activePmModalRow && activePmModalRow.poNo) || (window.activePmProjectRow && window.activePmProjectRow.poNo) || window.selectedJmsPoNo || '';
+  let siteId = (commRow && commRow.siteId) || (activePmModalRow && activePmModalRow.siteId) || (window.activePmProjectRow && window.activePmProjectRow.siteId) || window.selectedJmsSiteId || '';
+  let poType = (commRow && commRow.poType) || (activePmModalRow && activePmModalRow.poType) || (window.activePmProjectRow && window.activePmProjectRow.poType) || 'Capex';
 
   if (titleText && typeof titleText === 'string') {
     const cleanPo = titleText.replace(/\(.*?\)/g, '').trim();
@@ -18475,40 +18519,38 @@ window.openPoCapexModal = async function(titleText) {
     titleBadge.textContent = `${poNo} / ( ${catLabel} )`;
   }
 
-  // Clear previous/static rows immediately before loading this PO's real records
-  poCapexItemsData = [];
-  window.activePoCapexFilters = {};
-  renderPoCapexTable();
-
   const modal = document.getElementById('poCapexModal');
   if (modal) {
+    if (modal.parentElement !== overlay) overlay.appendChild(modal);
     modal.style.display = 'block';
     overlay.style.display = 'flex';
   }
 
-  // Fetch real line items from telecom_indus_po in Project DB
+  window.activePoCapexFilters = {};
+  const cacheKey = `${String(poNo || '').trim().toLowerCase()}::${String(siteId || '').trim().toLowerCase()}`;
+  const cached = window._poCapexCache[cacheKey];
+
+  if (Array.isArray(cached) && cached.length > 0) {
+    // Instant render from pre-fetched cache (0ms)
+    poCapexItemsData = cached;
+    renderPoCapexTable();
+  } else {
+    poCapexItemsData = [];
+    const tbody = document.getElementById('tblPoCapexBody') || document.getElementById('tbodyPoCapex');
+    if (tbody) {
+      tbody.innerHTML = `<tr><td colspan="9" style="text-align: center; padding: 28px; color: #64748b; font-size: 0.92rem;">Loading PO line items...</td></tr>`;
+    } else {
+      renderPoCapexTable();
+    }
+  }
+
+  // Always refresh (or await in-flight prefetch) so data is guaranteed up-to-date
   if (poNo && typeof NexusApi !== 'undefined' && NexusApi.commercial?.jms?.getPoDetails) {
     try {
-      const res = await NexusApi.commercial.jms.getPoDetails(poNo, siteId);
-      if (res && Array.isArray(res.lineItems)) {
-        poCapexItemsData = res.lineItems.map(item => {
-          const isAdded = Boolean(item.isAddedItem) || (!item.lineNo && Number(item.poQty) === 0 && Number(item.amount) === 0);
-          const rVal = parseFloat(item.rate) || 0;
-          const qVal = (item.poQty !== undefined && item.poQty !== null) ? parseFloat(item.poQty) : (parseFloat(item.qty) || 1);
-          const amtVal = rVal * qVal;
-          return {
-            lineNo: isAdded ? '' : String(item.lineNo || '10'),
-            itemCode: item.itemCode || '',
-            description: item.itemName || item.itemDescription || '',
-            uom: item.uom || 'Nos',
-            qty: isAdded ? 0 : qVal,
-            rate: rVal,
-            amount: isAdded ? null : amtVal,
-            gst: 0,
-            total: isAdded ? 0 : amtVal,
-            isAddedItem: isAdded
-          };
-        });
+      const pending = window._poCapexPending && window._poCapexPending[cacheKey];
+      const mapped = pending ? (await pending) : (await window._prefetchPoCapexItems(poNo, siteId));
+      if (Array.isArray(mapped)) {
+        poCapexItemsData = mapped;
       }
     } catch (err) {
       console.warn('Could not load PO details from DB for modal:', err);
@@ -42936,13 +42978,13 @@ window.openProjectBoqSubTable = function(boqName, passedItemName) {
   if (thead) {
     thead.innerHTML = `
       <tr class="master-view-header projects-view-header">
-        <th style="width: 58ch; min-width: 35ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; padding: 10px 8px;">
+        <th style="width: 34ch; min-width: 24ch; max-width: 38ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; padding: 10px 8px;">
           <span>Item Name</span>
         </th>
-        <th style="width: 14ch; min-width: 12ch; max-width: 16ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; padding: 10px 8px;">
+        <th style="width: 12ch; min-width: 10ch; max-width: 14ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; padding: 10px 8px;">
           <span>UOM</span>
         </th>
-        <th style="width: 16ch; min-width: 14ch; max-width: 18ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; padding: 10px 8px;">
+        <th style="width: 14ch; min-width: 12ch; max-width: 16ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; padding: 10px 8px;">
           <span>Qty</span>
         </th>
       </tr>
@@ -43003,9 +43045,9 @@ window.openProjectBoqSubTable = function(boqName, passedItemName) {
     const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     tbody.innerHTML = rows.map(r => `
       <tr class="projects-data-row" data-row-id="${esc(r.id)}" style="border-bottom: 1px solid #f1f5f9;">
-        <td style="width: 58ch; min-width: 35ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">${esc(r.itemName)}</td>
-        <td style="width: 14ch; min-width: 12ch; max-width: 16ch; text-align: center !important; padding: 10px 14px;">${esc(r.uom || '')}</td>
-        <td style="width: 16ch; min-width: 14ch; max-width: 18ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${esc(r.qty || '0.00')}</td>
+        <td style="width: 34ch; min-width: 24ch; max-width: 38ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b; white-space: normal; word-break: break-word; overflow-wrap: anywhere;">${esc(r.itemName)}</td>
+        <td style="width: 12ch; min-width: 10ch; max-width: 14ch; text-align: center !important; padding: 10px 14px;">${esc(r.uom || '')}</td>
+        <td style="width: 14ch; min-width: 12ch; max-width: 16ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${esc(r.qty || '0.00')}</td>
       </tr>
     `).join('');
   }
@@ -50773,7 +50815,7 @@ function applyFiltersAndRender() {
             </td>
             <!-- 2. PO No: 15ch & center -->
             <td class="td-center" style="width: 15ch; max-width: 15ch; min-width: 15ch; text-align: center !important; white-space: nowrap; vertical-align: middle; padding: 10px 6px;">
-              <a href="#" class="po-no-link" onclick="openCommercialPoModal('${row.id}'); return false;" style="color: #0454e4; font-weight: 500; text-decoration: none; cursor: pointer;" title="Open PO Details">${row.poNo || ''}</a>
+              <a href="#" class="po-no-link" onclick="event.stopPropagation(); openCommercialPoModal('${row.id}'); return false;" style="color: #0454e4; font-weight: 500; text-decoration: none; cursor: pointer;" title="Open PO Details">${row.poNo || ''}</a>
             </td>
             <!-- 3. PO Date: 140px & center -->
             <td class="td-center" style="width: 140px; min-width: 140px; max-width: 140px; text-align: center !important; white-space: nowrap; vertical-align: middle; padding: 10px 6px;">
@@ -53206,8 +53248,8 @@ function applyFiltersAndRender() {
         const safeItemNameAttr = escAttr(row.itemNameVal);
         return `
         <tr class="projects-data-row" data-row-id="${escAttr(row.id)}">
-          <td style="width: 40ch; min-width: 40ch; max-width: 40ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b;">
-            <a href="#" class="req-link td-link-blue clickable-boq-item-link" data-boq-name="${safeMatDescAttr}" data-item-name="${safeItemNameAttr}" onclick="openProjectBoqSubTable(this.dataset.boqName, this.dataset.itemName); return false;" style="color: #0454e4; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; font-weight: 600;">${safeMatDescAttr}</a>
+          <td style="width: 40ch; min-width: 40ch; max-width: 40ch; text-align: left !important; padding: 10px 14px; font-weight: 500; color: #1e293b; overflow: hidden; white-space: normal !important; word-break: break-word; overflow-wrap: anywhere; vertical-align: middle;" title="${safeMatDescAttr}">
+            <a href="#" class="req-link td-link-blue clickable-boq-item-link" data-boq-name="${safeMatDescAttr}" data-item-name="${safeItemNameAttr}" onclick="openProjectBoqSubTable(this.dataset.boqName, this.dataset.itemName); return false;" style="color: #0454e4; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; font-weight: 600; white-space: normal; word-break: break-word; overflow-wrap: anywhere; display: inline-block; max-width: 100%;">${safeMatDescAttr}</a>
           </td>
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${escAttr(row.uom)}</td>
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; padding: 10px 14px; color: #1e293b; font-weight: 500;">${row.mirTotal.toFixed(2)}</td>
@@ -55253,7 +55295,8 @@ function initSideFormEvents() {
       return;
     }
 
-    if (currentModule === 'indus_towers') {
+    const isSiteCardOpen = document.getElementById('addSiteCard') && document.getElementById('addSiteCard').style.display === 'block';
+    if (isSiteCardOpen || currentModule === 'indus_towers') {
       if (typeof window.saveIndusTowersRecord === 'function') {
         await window.saveIndusTowersRecord();
       }
@@ -71548,7 +71591,10 @@ window.openCommercialPoModal = function(rowId) {
     setRaBillSwitchState(false);
   }
 
-  // Hide all other side form cards in overlay
+  // Hide all other side form cards in overlay & ensure poCard is attached to overlay
+  if (poCard.parentElement !== overlay) {
+    overlay.appendChild(poCard);
+  }
   const cards = overlay.querySelectorAll('.side-form-card, .side-contact-popup');
   cards.forEach(card => {
     if (card.id !== 'commercialPoDetailCard') card.style.display = 'none';
@@ -71558,8 +71604,20 @@ window.openCommercialPoModal = function(rowId) {
   poCard.style.display = 'block';
   overlay.style.display = 'flex';
 
-  updateCommercialPoHeaderBadges();
-  window._loadCommercialPoDropdownMasters(row);
+  try {
+    updateCommercialPoHeaderBadges();
+  } catch (e) {
+    console.warn('Error updating Commercial PO header badges:', e);
+  }
+  try {
+    window._loadCommercialPoDropdownMasters(row);
+  } catch (e) {
+    console.warn('Error loading Commercial PO dropdown masters:', e);
+  }
+  // Pre-fetch PO line items immediately so clicking PO No in header displays them instantly
+  if (row && row.poNo && typeof window._prefetchPoCapexItems === 'function') {
+    window._prefetchPoCapexItems(row.poNo, row.siteId || '');
+  }
 };
 
 window.closeCommercialPoModal = function() {

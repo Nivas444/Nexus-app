@@ -555,6 +555,122 @@
 
   // Save Indus Towers Form Record
   window.saveIndusTowersRecord = async function() {
+        // Direct Add Sites save path (works both from Master -> Customer -> Site and Commercial -> New Project -> Edit)
+        const addSiteCardEl = document.getElementById('addSiteCard');
+        const isAddSiteOpen = Boolean(
+          (addSiteCardEl && addSiteCardEl.style.display === 'block') ||
+          window._commercialNewProjectSiteTargetRow
+        );
+        if (isAddSiteOpen) {
+          const siteCodeVal = document.getElementById('inpSiteId')?.value?.trim() || '';
+          const whIdVal = document.getElementById('inpSiteWhId')?.value?.trim() || '';
+          const siteNameVal = document.getElementById('inpSiteName')?.value?.trim() || '';
+          const towerTypeVal = document.getElementById('inpSiteTowerType')?.value?.trim() || 'GBT';
+          const districtVal = document.getElementById('inpSiteDistrict')?.value?.trim() || '';
+          const townVal = document.getElementById('inpSiteTown')?.value?.trim() || '';
+          const addressVal = document.getElementById('inpSiteAddress')?.value?.trim() || '';
+          const latVal = document.getElementById('inpSiteLattitude')?.value?.trim() || '';
+          const longVal = document.getElementById('inpSiteLongtitude')?.value?.trim() || '';
+          const transportZoneVal = document.getElementById('inpSiteTransportZone')?.value?.trim() || '';
+          const siteStatusToggle = document.getElementById('inpSiteStatusToggle');
+          const statusVal = (siteStatusToggle && siteStatusToggle.checked) ? 'Active' : 'In - Active';
+
+          if (!siteCodeVal) {
+            if (typeof showSvgErrorPopup === 'function') showSvgErrorPopup('Please enter Site ID.', 'Error Message!');
+            else showToast('Please enter Site ID');
+            return;
+          }
+          if (!siteNameVal) {
+            if (typeof showSvgErrorPopup === 'function') showSvgErrorPopup('Please enter Site Name.', 'Error Message!');
+            else showToast('Please enter Site Name');
+            return;
+          }
+
+          const commCtx = window._commercialAddSiteCustomer || null;
+          const effCustomerId = (commCtx && commCtx.customer_id) ? commCtx.customer_id : getActiveCustomerId();
+          const effCustomerName = (commCtx && commCtx.customer_name) ? commCtx.customer_name : getActiveGbpaCustomerName();
+          const payload = {
+            customer_id: effCustomerId || null,
+            customer_name: effCustomerName || null,
+            site_code: siteCodeVal,
+            site_name: siteNameVal,
+            wh_id: whIdVal || null,
+            tower_type: towerTypeVal || 'GBT',
+            district: districtVal || null,
+            town: townVal || null,
+            address: addressVal || null,
+            latitude: latVal || null,
+            longitude: longVal || null,
+            transport_zone: transportZoneVal || null,
+            status: statusVal,
+            contacts: (typeof draftSiteContacts !== 'undefined' && draftSiteContacts.length > 0) ? draftSiteContacts : []
+          };
+
+          if (typeof NexusApi !== 'undefined' && NexusApi.indusSites) {
+            try {
+              const existingSiteId = window._commercialExistingMasterSiteId || null;
+              if (existingSiteId && typeof NexusApi.indusSites.update === 'function') {
+                await NexusApi.indusSites.update(existingSiteId, payload);
+              } else {
+                await NexusApi.indusSites.create(payload);
+              }
+              const targetRow = window._commercialNewProjectSiteTargetRow || null;
+              window._commercialNewProjectSiteTargetRow = null;
+              window._commercialAddSiteCustomer = null;
+              window._commercialExistingMasterSiteId = null;
+
+              if (targetRow) {
+                try {
+                  await fetch('/api/v1/commercial/projects/save-new-project-details', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      id: targetRow.id,
+                      poNo: targetRow.poNo || '',
+                      siteId: siteCodeVal,
+                      siteName: siteNameVal,
+                      submitToPm: false
+                    })
+                  });
+                } catch (e) {}
+                const normSid = siteCodeVal.trim().toLowerCase();
+                [
+                  typeof commercialWorklistData !== 'undefined' ? commercialWorklistData : null,
+                  typeof currentDataset !== 'undefined' ? currentDataset : null,
+                  typeof filteredDataset !== 'undefined' ? filteredDataset : null
+                ].forEach(arr => {
+                  if (!Array.isArray(arr)) return;
+                  arr.forEach(r => {
+                    if (String(r.id) === String(targetRow.id) || (normSid && String(r.siteId || '').trim().toLowerCase() === normSid)) {
+                      r.siteName = siteNameVal;
+                      if (districtVal) r.district = districtVal;
+                      if (townVal) r.town = townVal;
+                    }
+                  });
+                });
+                if (typeof draftSiteContacts !== 'undefined') draftSiteContacts = [];
+                closeSideForm();
+                if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+                if (typeof showSvgSuccessPopup === 'function') showSvgSuccessPopup('Site saved successfully!', 'Task Completed');
+                else showToast('Site saved successfully!');
+                return;
+              }
+
+              await fetchIndusSites(true);
+              if (typeof draftSiteContacts !== 'undefined') draftSiteContacts = [];
+              closeSideForm();
+              if (typeof showSvgSuccessPopup === 'function') showSvgSuccessPopup('Site added successfully!', 'Task Completed');
+              else showToast('Site added successfully!');
+            } catch (err) {
+              console.error('Failed to save site:', err);
+              const errMsg = err.detail || err.message || 'Failed to save site details.';
+              if (typeof showSvgErrorPopup === 'function') showSvgErrorPopup(errMsg, 'Error Message!');
+              else showToast(errMsg);
+            }
+          }
+          return;
+        }
+
         const activeCustomerId = getActiveCustomerId();
         if (!activeCustomerId) {
           const msg = 'No active customer selected. Please select a customer first.';

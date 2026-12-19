@@ -3843,7 +3843,7 @@
           <div class="side-form-top-icons"></div>
 
           <!-- Form Body -->
-          <form class="side-form-body" id="frmAddSite" onsubmit="event.preventDefault();">
+          <form class="side-form-body" id="frmAddSite" onsubmit="event.preventDefault(); if (typeof window.saveAddSiteCardRecord === 'function') window.saveAddSiteCardRecord();">
             <!-- 1. Site ID -->
             <div class="form-row-group">
               <label class="form-label" for="inpSiteId">Site ID</label>
@@ -3978,7 +3978,7 @@
 
             <!-- Submit Save Button Inside Tab Centered -->
             <div class="form-submit-inside-wrap">
-              <button type="button" class="btn-card-submit-inside" id="btnSubmitSite" title="Save" aria-label="Submit">
+              <button type="button" class="btn-card-submit-inside" id="btnSubmitSite" title="Save" aria-label="Submit" onclick="event.preventDefault(); event.stopPropagation(); if (typeof window.saveAddSiteCardRecord === 'function') window.saveAddSiteCardRecord();">
                 <img src="icons/Save.svg" alt="Save" width="34" height="34">
               </button>
             </div>
@@ -17926,16 +17926,179 @@
     </div>
   </div>
 
+  <!-- Commercial Login -> New Project: Isolated Add Site Modal (Independent from Master Customer -> Site) -->
+  <div class="side-form-overlay" id="commercialAddSiteOverlay" style="display: none; z-index: 100010;"
+    onclick="if (event.target === this && typeof window.closeCommercialNewProjectAddSiteModal === 'function') window.closeCommercialNewProjectAddSiteModal();">
+    <div class="side-form-cards-row">
+      <div class="side-form-card" id="commercialAddSiteCard" style="display: block;" onclick="event.stopPropagation();">
+        <!-- Header -->
+        <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 9px;">
+          <div class="side-form-title-badge" id="lblCommercialSiteCardTitle" style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.15rem; padding: 0 54px 0 24px; clip-path: polygon(0 0, 100% 0, calc(100% - 36px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0;">
+            Add Sites
+          </div>
+          <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 12px;">
+            <button type="button" class="side-form-close-btn" id="btnCloseCommercialSiteForm"
+              onclick="if (typeof window.closeCommercialNewProjectAddSiteModal === 'function') window.closeCommercialNewProjectAddSiteModal();"
+              aria-label="Close form" style="color: #ef4444; font-size: 28px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0 4px;">&times;</button>
+          </div>
+        </div>
+
+        <!-- Form Body -->
+        <form class="side-form-body" id="frmCommercialAddSite" onsubmit="event.preventDefault(); if (typeof window.saveCommercialNewProjectSite === 'function') window.saveCommercialNewProjectSite();">
+          <!-- 1. Site ID -->
+          <div class="form-row-group">
+            <label class="form-label" for="inpCommSiteId">Site ID</label>
+            <div class="form-input-wrap">
+              <input type="text" class="form-input-control" id="inpCommSiteId" placeholder="Enter Site ID">
+            </div>
+          </div>
+
+          <!-- 2. WH ID -->
+          <div class="form-row-group">
+            <label class="form-label" for="inpCommSiteWhId">WH ID</label>
+            <div class="form-input-wrap">
+              <select class="form-select-control" id="inpCommSiteWhId">
+                <option value="" selected></option>
+                <option value="WH-101">WH-101</option>
+                <option value="WH-102">WH-102</option>
+                <option value="WH-103">WH-103</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- 3. Site Name -->
+          <div class="form-row-group">
+            <label class="form-label" for="inpCommSiteName">Site Name</label>
+            <div class="form-input-wrap">
+              <input type="text" class="form-input-control" id="inpCommSiteName" placeholder="Enter Site Name">
+            </div>
+          </div>
+
+          <!-- 4. Tower Type (GBT / RTT) -->
+          <div class="form-row-group">
+            <label class="form-label" for="inpCommSiteTowerType">Tower Type</label>
+            <div class="form-input-wrap">
+              <select class="form-select-control" id="inpCommSiteTowerType">
+                <option value="GBT" selected>GBT</option>
+                <option value="RTT">RTT</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- 5. District -->
+          <div class="form-row-group">
+            <label class="form-label" for="inpCommSiteDistrict">District</label>
+            <div class="form-input-wrap">
+              <select class="form-select-control" id="inpCommSiteDistrict">
+                <option value="" selected></option>
+                <option value="Chennai">Chennai</option>
+                <option value="Kanchipuram">Kanchipuram</option>
+                <option value="Tiruvallur">Tiruvallur</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- 6. Town -->
+          <div class="form-row-group">
+            <label class="form-label" for="inpCommSiteTown">Town</label>
+            <div class="form-input-wrap">
+              <input type="text" class="form-input-control" id="inpCommSiteTown" placeholder="">
+            </div>
+          </div>
+
+          <!-- 7. Site Address -->
+          <div class="form-row-group">
+            <label class="form-label" for="inpCommSiteAddress">Site Address</label>
+            <div class="form-input-wrap">
+              <input type="text" class="form-input-control" id="inpCommSiteAddress" placeholder="">
+            </div>
+          </div>
+
+          <!-- 8. Lattitude -->
+          <div class="form-row-group">
+            <label class="form-label" for="inpCommSiteLattitude">Lattitude</label>
+            <div class="form-input-wrap">
+              <input type="text" class="form-input-control" id="inpCommSiteLattitude" placeholder="">
+            </div>
+          </div>
+
+          <!-- 9. Longtitude -->
+          <div class="form-row-group">
+            <label class="form-label" for="inpCommSiteLongtitude">Longtitude</label>
+            <div class="form-input-wrap">
+              <input type="text" class="form-input-control" id="inpCommSiteLongtitude" placeholder="">
+            </div>
+          </div>
+
+          <!-- 10. Transport Zone -->
+          <div class="form-row-group">
+            <label class="form-label" for="inpCommSiteTransportZone">Transport Zone</label>
+            <div class="form-input-wrap">
+              <select class="form-select-control" id="inpCommSiteTransportZone">
+                <option value="" selected></option>
+                <option value="A">A</option>
+                <option value="B">B</option>
+                <option value="C">C</option>
+                <option value="D">D</option>
+                <option value="E">E</option>
+                <option value="F">F</option>
+                <option value="G">G</option>
+                <option value="H">H</option>
+                <option value="I">I</option>
+                <option value="J">J</option>
+                <option value="K">K</option>
+                <option value="L">L</option>
+                <option value="M">M</option>
+                <option value="N">N</option>
+                <option value="O">O</option>
+                <option value="P">P</option>
+                <option value="Q">Q</option>
+                <option value="R">R</option>
+                <option value="S">S</option>
+                <option value="T">T</option>
+                <option value="U">U</option>
+                <option value="V">V</option>
+                <option value="W">W</option>
+                <option value="X">X</option>
+                <option value="Y">Y</option>
+                <option value="Z">Z</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- 11. Status (Green Slide Switch) -->
+          <div class="form-row-group">
+            <label class="form-label">Status</label>
+            <div class="form-input-wrap slider-wrap">
+              <label class="toggle-slide-switch">
+                <input type="checkbox" id="inpCommSiteStatusToggle" checked>
+                <span class="toggle-slide-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Submit Save Button Inside Tab Centered -->
+          <div class="form-submit-inside-wrap" style="display: flex;">
+            <button type="button" class="btn-card-submit-inside" id="btnSubmitCommercialSite" title="Save" aria-label="Save Site"
+              onclick="event.preventDefault(); event.stopPropagation(); if (typeof window.saveCommercialNewProjectSite === 'function') window.saveCommercialNewProjectSite();">
+              <img src="icons/Save.svg" alt="Save" width="34" height="34">
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
   <script src="assets/js/core/cacheManager.js?v=20261205_01"></script>
   <script src="assets/js/core/cacheInvalidation.js?v=20261205_01"></script>
   <script src="assets/js/core/requestManager.js?v=20261205_01"></script>
-  <script src="assets/js/api.js?v=20261217_01"></script>
+  <script src="assets/js/api.js?v=20261219_01"></script>
   <script src="assets/js/core/realtimeManager.js?v=20261205_01"></script>
   <script src="assets/js/module-loader.js?v=20261217_01"></script>
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
   <script src="assets/js/components/excel-filters.js?v=20261205_03"></script>
-  <script src="assets/js/home.js?v=20261218_03"></script>
+  <script src="assets/js/home.js?v=20261219_02"></script>
 </body>
 
 </html>

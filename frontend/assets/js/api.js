@@ -2670,6 +2670,12 @@
           body: JSON.stringify(details)
         });
       },
+      async saveNewProjectDetails(details) {
+        return await request('/commercial/projects/save-new-project-details', {
+          method: 'POST',
+          body: JSON.stringify(details)
+        });
+      },
       async getProjectExpenses(poNo, siteId) {
         let url = '/commercial/projects/expenses?';
         const params = [];

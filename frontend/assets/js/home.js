@@ -55285,6 +55285,133 @@ function initSideFormEvents() {
     });
   }
 
+window.saveAddSiteCardRecord = async function() {
+  if (window._savingAddSiteCard) return;
+  window._savingAddSiteCard = true;
+  try {
+    const siteCodeVal = document.getElementById('inpSiteId')?.value?.trim() || '';
+    const whIdVal = document.getElementById('inpSiteWhId')?.value?.trim() || '';
+    const siteNameVal = document.getElementById('inpSiteName')?.value?.trim() || '';
+    const towerTypeVal = document.getElementById('inpSiteTowerType')?.value?.trim() || 'GBT';
+    const districtVal = document.getElementById('inpSiteDistrict')?.value?.trim() || '';
+    const townVal = document.getElementById('inpSiteTown')?.value?.trim() || '';
+    const addressVal = document.getElementById('inpSiteAddress')?.value?.trim() || '';
+    const latVal = document.getElementById('inpSiteLattitude')?.value?.trim() || '';
+    const longVal = document.getElementById('inpSiteLongtitude')?.value?.trim() || '';
+    const transportZoneVal = document.getElementById('inpSiteTransportZone')?.value?.trim() || '';
+    const siteStatusToggle = document.getElementById('inpSiteStatusToggle');
+    const statusVal = (siteStatusToggle && siteStatusToggle.checked) ? 'Active' : 'In - Active';
+
+    if (!siteCodeVal) {
+      if (typeof showSvgErrorPopup === 'function') showSvgErrorPopup('Please enter Site ID.', 'Error Message!');
+      else showToast('Please enter Site ID');
+      return;
+    }
+    if (!siteNameVal) {
+      if (typeof showSvgErrorPopup === 'function') showSvgErrorPopup('Please enter Site Name.', 'Error Message!');
+      else showToast('Please enter Site Name');
+      return;
+    }
+
+    const commCtx = window._commercialAddSiteCustomer || null;
+    const effCustomerId = (commCtx && commCtx.customer_id)
+      ? commCtx.customer_id
+      : (typeof window.getActiveCustomerId === 'function' ? window.getActiveCustomerId() : null);
+    const effCustomerName = (commCtx && commCtx.customer_name)
+      ? commCtx.customer_name
+      : (typeof window.getActiveGbpaCustomerName === 'function' ? window.getActiveGbpaCustomerName() : null);
+
+    const payload = {
+      customer_id: effCustomerId || null,
+      customer_name: effCustomerName || null,
+      site_code: siteCodeVal,
+      site_name: siteNameVal,
+      wh_id: whIdVal || null,
+      tower_type: towerTypeVal || 'GBT',
+      district: districtVal || null,
+      town: townVal || null,
+      address: addressVal || null,
+      latitude: latVal || null,
+      longitude: longVal || null,
+      transport_zone: transportZoneVal || null,
+      status: statusVal,
+      contacts: (typeof draftSiteContacts !== 'undefined' && Array.isArray(draftSiteContacts) && draftSiteContacts.length > 0) ? draftSiteContacts : []
+    };
+
+    if (typeof NexusApi === 'undefined' || !NexusApi.indusSites) {
+      showToast('Site API client not available.');
+      return;
+    }
+
+    const existingSiteId = window._commercialExistingMasterSiteId || null;
+    if (existingSiteId && typeof NexusApi.indusSites.update === 'function') {
+      await NexusApi.indusSites.update(existingSiteId, payload);
+    } else {
+      await NexusApi.indusSites.create(payload);
+    }
+
+    const targetRow = window._commercialNewProjectSiteTargetRow || null;
+    window._commercialNewProjectSiteTargetRow = null;
+    window._commercialAddSiteCustomer = null;
+    window._commercialExistingMasterSiteId = null;
+
+    if (targetRow) {
+      // Persist Site Name onto telecom_project via authenticated NexusApi helper (without moving to PM)
+      try {
+        if (NexusApi.commercial && typeof NexusApi.commercial.saveNewProjectDetails === 'function') {
+          await NexusApi.commercial.saveNewProjectDetails({
+            id: targetRow.id,
+            poNo: targetRow.poNo || '',
+            siteId: siteCodeVal,
+            siteName: siteNameVal,
+            submitToPm: false
+          });
+        }
+      } catch (e) {
+        console.warn('Could not sync siteName to telecom_project:', e);
+      }
+
+      const normSid = siteCodeVal.trim().toLowerCase();
+      [
+        typeof commercialWorklistData !== 'undefined' ? commercialWorklistData : null,
+        typeof currentDataset !== 'undefined' ? currentDataset : null,
+        typeof filteredDataset !== 'undefined' ? filteredDataset : null
+      ].forEach(arr => {
+        if (!Array.isArray(arr)) return;
+        arr.forEach(r => {
+          if (String(r.id) === String(targetRow.id) || (normSid && String(r.siteId || '').trim().toLowerCase() === normSid)) {
+            r.siteName = siteNameVal;
+            if (districtVal) r.district = districtVal;
+            if (townVal) r.town = townVal;
+          }
+        });
+      });
+
+      if (typeof draftSiteContacts !== 'undefined') draftSiteContacts = [];
+      closeSideForm();
+      if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+      if (typeof showSvgSuccessPopup === 'function') showSvgSuccessPopup('Site saved successfully!', 'Task Completed');
+      else showToast('Site saved successfully!');
+      return;
+    }
+
+    if (typeof window.fetchIndusSites === 'function') {
+      await window.fetchIndusSites(true);
+    }
+    if (typeof draftSiteContacts !== 'undefined') draftSiteContacts = [];
+    closeSideForm();
+    if (typeof showSvgSuccessPopup === 'function') showSvgSuccessPopup('Site added successfully!', 'Task Completed');
+    else showToast('Site added successfully!');
+  } catch (err) {
+    console.error('Failed to save site:', err);
+    const errMsg = err?.detail || err?.message || 'Failed to save site details.';
+    if (typeof showSvgErrorPopup === 'function') showSvgErrorPopup(errMsg, 'Error Message!');
+    else showToast(errMsg);
+  } finally {
+    window._savingAddSiteCard = false;
+  }
+};
+
   // Submit / Save Actions
   async function handleFormSave() {
     const isCustomerCardOpen = document.getElementById('addCustomerCard') && document.getElementById('addCustomerCard').style.display === 'block';
@@ -55296,7 +55423,12 @@ function initSideFormEvents() {
     }
 
     const isSiteCardOpen = document.getElementById('addSiteCard') && document.getElementById('addSiteCard').style.display === 'block';
-    if (isSiteCardOpen || currentModule === 'indus_towers') {
+    if (isSiteCardOpen) {
+      await window.saveAddSiteCardRecord();
+      return;
+    }
+
+    if (currentModule === 'indus_towers') {
       if (typeof window.saveIndusTowersRecord === 'function') {
         await window.saveIndusTowersRecord();
       }
@@ -71558,8 +71690,9 @@ window.openCommercialPoModal = function(rowId) {
   activeCommercialPoRowId = rowId;
 
   const row = (typeof commercialWorklistData !== 'undefined' ? commercialWorklistData : []).find(r => String(r.id) === String(rowId))
-    || (typeof pmStatusDataStore !== 'undefined' ? pmStatusDataStore : []).find(r => String(r.id) === String(rowId))
-    || (typeof currentDataset !== 'undefined' ? currentDataset : []).find(r => String(r.id) === String(rowId));
+    || (typeof currentDataset !== 'undefined' ? currentDataset : []).find(r => String(r.id) === String(rowId))
+    || (typeof filteredDataset !== 'undefined' ? filteredDataset : []).find(r => String(r.id) === String(rowId))
+    || (typeof pmStatusDataStore !== 'undefined' ? pmStatusDataStore : []).find(r => String(r.id) === String(rowId));
 
   const inpProjId = document.getElementById('inpPoDetailProjectId');
   const inpDate = document.getElementById('inpPoDetailDate');
@@ -71754,28 +71887,36 @@ document.addEventListener('DOMContentLoaded', () => {
 
       let savedProj = null;
       try {
-        const resp = await fetch('/api/v1/commercial/projects/save-new-project-details', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            id: activeCommercialPoRowId,
-            poNo: row ? row.poNo : (curRow ? curRow.poNo : ''),
-            siteId: row ? row.siteId : (curRow ? curRow.siteId : ''),
-            customerName: custVal,
-            projectId: projVal,
-            poType: pTypeVal,
-            poDate: dtVal,
-            projectType: prTypeVal,
-            subProjectType: subPrTypeVal,
-            raBill: raVal,
-            submitToPm: true
-          })
-        });
-        if (!resp.ok) {
-          const errJson = await resp.json().catch(() => ({}));
-          throw new Error(errJson.detail || 'Failed to save PO details');
-        }
-        const json = await resp.json();
+        const payload = {
+          id: activeCommercialPoRowId,
+          poNo: row ? row.poNo : (curRow ? curRow.poNo : ''),
+          siteId: row ? row.siteId : (curRow ? curRow.siteId : ''),
+          customerName: custVal,
+          projectId: projVal,
+          poType: pTypeVal,
+          poDate: dtVal,
+          projectType: prTypeVal,
+          subProjectType: subPrTypeVal,
+          raBill: raVal,
+          submitToPm: true
+        };
+        const json = (typeof NexusApi !== 'undefined' && NexusApi.commercial && typeof NexusApi.commercial.saveNewProjectDetails === 'function')
+          ? await NexusApi.commercial.saveNewProjectDetails(payload)
+          : await (async () => {
+              const token = (typeof getAuthToken === 'function' ? getAuthToken() : '') || localStorage.getItem('nexus_token') || sessionStorage.getItem('nexus_token') || '';
+              const hdrs = { 'Content-Type': 'application/json' };
+              if (token) hdrs['Authorization'] = `Bearer ${token}`;
+              const resp = await fetch('/api/v1/commercial/projects/save-new-project-details', {
+                method: 'POST',
+                headers: hdrs,
+                body: JSON.stringify(payload)
+              });
+              if (!resp.ok) {
+                const errJson = await resp.json().catch(() => ({}));
+                throw new Error(errJson.detail || 'Failed to save PO details');
+              }
+              return await resp.json();
+            })();
         savedProj = json && json.project ? json.project : null;
       } catch (err) {
         if (typeof showSvgErrorPopup === 'function') {

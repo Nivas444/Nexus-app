@@ -42,6 +42,7 @@ class CommercialProjectItem(BaseModel):
     ersNo: Optional[str] = None
     projectStatus: Optional[str] = None
     status: Optional[str] = None
+    totalJmsQty: Optional[float] = None
     towerType: Optional[str] = None
     towerHeight: Optional[str] = None
     sbc: Optional[str] = None

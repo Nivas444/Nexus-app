@@ -973,11 +973,33 @@ class CommercialProjectService:
         except Exception:
             pass
 
+        # Bulk-load total JMS qty per (po_no, site_id) and site_id from `telecom_indus_po`
+        jms_qty_by_po_site: Dict[Tuple[str, str], float] = {}
+        jms_qty_by_site: Dict[str, float] = {}
+        try:
+            jms_rows = self.db.query(
+                TelecomIndusPo.po_no,
+                TelecomIndusPo.site_id,
+                TelecomIndusPo.jms_qty,
+            ).all()
+            for j_po, j_sid, j_qty in jms_rows:
+                jq = float(j_qty or 0)
+                jpk = (j_po or "").strip().lower()
+                jsk = (j_sid or "").strip().lower()
+                if jpk or jsk:
+                    jms_qty_by_po_site[(jpk, jsk)] = jms_qty_by_po_site.get((jpk, jsk), 0.0) + jq
+                if jsk:
+                    jms_qty_by_site[jsk] = jms_qty_by_site.get(jsk, 0.0) + jq
+        except Exception:
+            pass
+
         items = []
         upgradation_dirty = False
         for p in projects:
             item = self._map_project_to_item(p, today)
             pk = (p.po_no or "").strip().lower()
+            sk_for_jms = (p.site_id or "").strip().lower()
+            item.totalJmsQty = jms_qty_by_po_site.get((pk, sk_for_jms), jms_qty_by_site.get(sk_for_jms, 0.0))
             sk = (p.site_id or "").strip().lower()
             sn = (p.site_name or "").strip().lower()
             loc = (
@@ -1614,7 +1636,7 @@ class CommercialProjectService:
                     elif stat_clean.upper() == "COMPLETED":
 
                         proj.project_status = "Completed"
-                        # If project status is Completed and total jms_qty == 0, move to PM JMS with 'JMS To Be Validate'
+                        # If project status is Completed and total jms_qty > 0 for this site/PO, move to PM JMS with 'JMS To Be Validate'
                         po_lines_q = self.db.query(TelecomIndusPo)
                         if proj.po_no:
                             po_lines_q = po_lines_q.filter(func.lower(TelecomIndusPo.po_no) == proj.po_no.strip().lower())
@@ -1622,7 +1644,7 @@ class CommercialProjectService:
                             po_lines_q = po_lines_q.filter(func.lower(TelecomIndusPo.site_id) == proj.site_id.strip().lower())
                         po_lines = po_lines_q.all()
                         total_jms_qty = sum(float(l.jms_qty or 0) for l in po_lines)
-                        if abs(total_jms_qty) < 1e-9:
+                        if total_jms_qty > 0:
                             proj.current_task = "JMS To Be Validate"
                             proj.pending_with = "Project Manager"
                             for l in po_lines:
@@ -2891,22 +2913,22 @@ class CommercialProjectService:
                 continue
 
             # Only include rows that have genuinely entered the JMS workflow:
-            # - Completed project with jms_qty == 0 -> enters PM JMS as 'JMS To Be Validate'
+            # - Completed project with jms_qty > 0 -> enters PM JMS as 'JMS To Be Validate'
             # - Or explicit JMS task ('JMS To Be Validate', 'Approval Pending', 'JMS Approval Pending', 'JMS To Be Process', 'Rejected')
             #   on a project that is NOT still in active execution status (YTS / WIP / HOLD / NR / New / Survey Completed).
             is_still_active_exec = p_stat_low in ("yts", "wip", "hold", "nr", "new", "survey completed")
             has_explicit_jms_task = (not is_still_active_exec) and bool(t_low) and (
                 "jms" in t_low or "approval pending" in t_low or t_low == "rejected"
             )
-            is_completed_zero_jms = (p_stat_low == "completed" and abs(float(total_jms_qty or 0)) < 1e-9)
-            if not has_explicit_jms_task and not is_completed_zero_jms:
+            is_completed_with_jms = (p_stat_low == "completed" and float(total_jms_qty or 0) > 0)
+            if not has_explicit_jms_task and not is_completed_with_jms:
                 continue
 
             if "jms to be process" in t_low:
                 norm_task = "JMS To Be Process"
             elif "reject" in t_low:
                 norm_task = "Rejected"
-            elif "validate" in t_low or (is_completed_zero_jms and not t_low):
+            elif "validate" in t_low or (is_completed_with_jms and not t_low):
                 norm_task = "JMS To Be Validate"
             elif "approval" in t_low or "pending" in t_low:
                 norm_task = "Approval Pending"
@@ -2923,7 +2945,7 @@ class CommercialProjectService:
             elif norm_task == "JMS To Be Validate":
                 if "commercial" in pw_low:
                     pending_with = "Commercial Manager"
-                elif "project" in pw_low or is_completed_zero_jms:
+                elif "project" in pw_low or is_completed_with_jms:
                     pending_with = "Project Manager"
                 else:
                     pending_with = "Commercial Manager"

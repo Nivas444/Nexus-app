@@ -300,7 +300,15 @@ async function loadCommercialProjectsFromApi() {
       const statusKey = currentWorklistView.toUpperCase();
       currentDataset = (pmStatusDataStore || []).filter(item => {
         if (currentWorklistView === 'active_projects') {
-          return ['YTS', 'WIP', 'HOLD', 'NR'].includes(String(item.status || '').trim().toUpperCase());
+          const stUp = String(item.status || '').trim().toUpperCase();
+          if (['YTS', 'WIP', 'HOLD', 'NR'].includes(stUp)) return true;
+          if (stUp === 'COMPLETED') {
+            const jQty = parseFloat(item.totalJmsQty || 0) || 0;
+            const tLow = String(item.task || item.currentTask || '').trim().toLowerCase();
+            const hasJmsTask = tLow.includes('jms') || tLow.includes('approval pending') || tLow === 'rejected';
+            return !(jQty > 0 || hasJmsTask);
+          }
+          return false;
         }
         if (currentWorklistView === 'project_update') {
           return item.status === 'Project Update' || item.status === 'WIP' || !['YTS', 'HOLD', 'NR'].includes(item.status);
@@ -337,7 +345,11 @@ async function loadCommercialProjectsFromApi() {
       currentDataset = sortSrnByStatusOrder(worklistSrnData.map(item => normalizeWorklistSrnItem(item)));
       filteredDataset = [...currentDataset];
     } else if (currentWorklistView === 'stn') {
-      currentDataset = sortStnByStatusOrder(worklistStnData.map(item => normalizeWorklistStnItem(item)));
+      currentDataset = sortStnByStatusOrder(
+        worklistStnData
+          .map(item => normalizeWorklistStnItem(item))
+          .filter(item => String(item.status || '').trim().toLowerCase() !== 'completed')
+      );
       filteredDataset = [...currentDataset];
     }
 
@@ -11635,7 +11647,7 @@ function normalizeWorklistSrnItem(item, idx = 0) {
   }
   const rowId = (item.id !== undefined && item.id !== null && String(item.id).trim() !== '') ? String(item.id) : (item.srnNo ? String(item.srnNo) : `srn-${idx + 1}`);
   const hasQtyVal = item.qty !== undefined && item.qty !== null && String(item.qty).trim() !== '';
-  return {
+  const normalized = {
     ...item,
     id: rowId,
     status: st,
@@ -11645,6 +11657,7 @@ function normalizeWorklistSrnItem(item, idx = 0) {
     infraDescription: item.infraDescription || item.infra_description || '',
     receivedLocation: item.receivedLocation || item.received_location || '',
     receivedBy: item.receivedBy || item.received_by || '',
+    responsible: item.responsible || '',
     dispatchDate: item.dispatchDate || item.materialDispatchDate || item.material_dispatch_date || item.documentDate || '',
     materialDispatchDate: item.materialDispatchDate || item.dispatchDate || item.material_dispatch_date || item.documentDate || '',
     qty: hasQtyVal ? normalizeWorklistQtyVal(item.qty) : '',
@@ -11653,6 +11666,8 @@ function normalizeWorklistSrnItem(item, idx = 0) {
     isGreenFont: !!(item.isGreenFont || item.fontColor === 'green'),
     selected: !!item.selected
   };
+  normalized.responsible = resolveSrnResponsibleLabel(normalized);
+  return normalized;
 }
 
 let worklistSrnData = [];
@@ -11662,6 +11677,9 @@ async function loadWorklistSrnFromApi() {
     const res = await fetch('/api/v1/commercial/srn', { cache: 'no-store' });
     if (res.ok) {
       const json = await res.json();
+      if (json && json.roleNames && typeof json.roleNames === 'object') {
+        window._srnRoleNameMap = json.roleNames;
+      }
       if (Array.isArray(json.data)) {
         const existingGreenMap = new Map();
         if (Array.isArray(worklistSrnData)) {
@@ -11738,24 +11756,35 @@ function computeStnAgeingFromBoqDate(boqDateStr) {
 function resolveSrnResponsibleLabel(row) {
   if (!row) return '';
   const st = String(row.status || '').trim().toLowerCase();
+  const rn = window._srnRoleNameMap || window._stnRoleNameMap || {};
+  const pmName = rn.project_manager || '';
+  const iwhName = rn.i_warehouse_manager || '';
+  const whName = rn.warehouse_manager || '';
+  const supName = rn.supervisor || '';
+
   const savedResp = String(row.responsible || '').trim();
+  const savedLow = savedResp.toLowerCase();
+  const isGenericRole = [
+    'project manager', 'i-warehouse manager', 'i - wh manager', 'warehouse manager',
+    'wh manager', 'supervisor', 'warehouse / i-warehouse manager', 'warehouse', 'site'
+  ].includes(savedLow);
   const siteLow = String(row.siteName || row.siteId || '').trim().toLowerCase();
-  if (savedResp && savedResp.toLowerCase() !== 'warehouse' && savedResp.toLowerCase() !== 'site' && (!siteLow || savedResp.toLowerCase() !== siteLow)) {
+  if (savedResp && !isGenericRole && (!siteLow || savedLow !== siteLow)) {
     return savedResp;
   }
-  if (st === 'boq request pending' || st === 'boq pending' || st === 'document request pending') {
-    return 'Project Manager';
+  if (st === 'boq request pending' || st === 'boq pending' || st === 'document request pending' || st === 'document req pending') {
+    return pmName || 'Project Manager';
   }
-  if (st === 'document pending' || st === 'e-way bill to be process' || st === 'eway bill to be process' || st === 'e-way bill to be processed') {
-    return 'I-Warehouse Manager';
+  if (st === 'document pending' || st === 'document to be process' || st === 'document to be processed' || st === 'e-way bill to be process' || st === 'eway bill to be process' || st === 'e-way bill to be processed' || st === 'e-e-way bill to be process') {
+    return iwhName || 'I-Warehouse Manager';
   }
   if (st === 'to be complete' || st === 'to be completed') {
-    return 'Supervisor';
+    return supName || 'Supervisor';
   }
   if (st === 'to be return' || st === 'to be returned') {
-    return 'Warehouse / I-Warehouse Manager';
+    return whName || 'Warehouse Manager';
   }
-  return savedResp;
+  return isGenericRole ? '' : savedResp;
 }
 
 function resolveStnResponsibleLabel(row) {
@@ -11831,8 +11860,13 @@ async function loadWorklistStnFromApi() {
     const res = await fetch('/api/v1/commercial/stn', { cache: 'no-store' });
     if (res.ok) {
       const json = await res.json();
+      if (json && json.roleNames && typeof json.roleNames === 'object') {
+        window._stnRoleNameMap = json.roleNames;
+      }
       if (Array.isArray(json.data)) {
-        worklistStnData = json.data.map((item, idx) => normalizeWorklistStnItem(item, idx));
+        worklistStnData = json.data
+          .map((item, idx) => normalizeWorklistStnItem(item, idx))
+          .filter(item => String(item.status || '').trim().toLowerCase() !== 'completed');
         window._stnLoadedFromApi = true;
         try {
           localStorage.setItem('worklistStnData', JSON.stringify(worklistStnData));
@@ -39449,7 +39483,11 @@ function loadWorklistDataset() {
       window._stnLoadedFromApi = true;
       loadWorklistStnFromApi();
     }
-    currentDataset = sortStnByStatusOrder(worklistStnData.map(item => normalizeWorklistStnItem(item)));
+    currentDataset = sortStnByStatusOrder(
+      worklistStnData
+        .map(item => normalizeWorklistStnItem(item))
+        .filter(item => String(item.status || '').trim().toLowerCase() !== 'completed')
+    );
     filteredDataset = [...currentDataset];
     return;
   }
@@ -39493,7 +39531,15 @@ function loadWorklistDataset() {
       let statusKey = currentWorklistView.toUpperCase();
       currentDataset = (pmStatusDataStore || []).filter(item => {
         if (currentWorklistView === 'active_projects') {
-          return ['YTS', 'WIP', 'HOLD', 'NR'].includes(String(item.status || '').trim().toUpperCase());
+          const stUp = String(item.status || '').trim().toUpperCase();
+          if (['YTS', 'WIP', 'HOLD', 'NR'].includes(stUp)) return true;
+          if (stUp === 'COMPLETED') {
+            const jQty = parseFloat(item.totalJmsQty || 0) || 0;
+            const tLow = String(item.task || item.currentTask || '').trim().toLowerCase();
+            const hasJmsTask = tLow.includes('jms') || tLow.includes('approval pending') || tLow === 'rejected';
+            return !(jQty > 0 || hasJmsTask);
+          }
+          return false;
         }
         if (currentWorklistView === 'project_update') {
           return item.status === 'Project Update' || item.status === 'WIP' || !['YTS', 'HOLD', 'NR'].includes(item.status);
@@ -39587,7 +39633,11 @@ function loadWorklistDataset() {
       currentDataset = pmMaterialsDataStore.map(item => ({ ...item }));
       filteredDataset = [...currentDataset];
     } else if (currentWorklistView === 'stn') {
-      currentDataset = sortStnByStatusOrder(worklistStnData.map(item => normalizeWorklistStnItem(item)));
+      currentDataset = sortStnByStatusOrder(
+        worklistStnData
+          .map(item => normalizeWorklistStnItem(item))
+          .filter(item => String(item.status || '').trim().toLowerCase() !== 'completed')
+      );
       filteredDataset = [...currentDataset];
     } else if (currentWorklistView === 'srn') {
       currentDataset = sortSrnByStatusOrder(worklistSrnData.map(item => normalizeWorklistSrnItem(item)));
@@ -40590,7 +40640,8 @@ window.submitSrnShipToForm = async function() {
   }
 
   const savedLoc = isWarehouse ? whLoc : shipTo;
-  const savedReceivedBy = isWarehouse ? whLoc : memberName;
+  // SRN Dispatcher column always stores the assigned member name from the To Be Complete member modal
+  const savedReceivedBy = memberName;
   for (const row of targetRows) {
     row.status = 'To Be Dispatch';
     row.receivedBy = savedReceivedBy;
@@ -47339,11 +47390,11 @@ function renderWorklistTableHead() {
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['responsible'] ? 'has-active-filter' : ''}" data-filter-col="responsible" title="Filter Responsible">&#9660;</button>
             </div>
           </th>
-          <!-- 10. Received By: 22ch, left content, center header, filterable -->
+          <!-- 10. Recipient: 22ch, left content, center header, filterable -->
           <th style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
-              <span>Received By</span>
-              <button type="button" class="filter-funnel-btn ${activeColumnFilters['receivedBy'] ? 'has-active-filter' : ''}" data-filter-col="receivedBy" title="Filter Received By">&#9660;</button>
+              <span>Recipient</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['receivedBy'] ? 'has-active-filter' : ''}" data-filter-col="receivedBy" title="Filter Recipient">&#9660;</button>
             </div>
           </th>
           <!-- 11. Ageing: 10ch, center, filterable -->
@@ -47429,11 +47480,11 @@ function renderWorklistTableHead() {
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['responsible'] ? 'has-active-filter' : ''}" data-filter-col="responsible" title="Filter Responsible">&#9660;</button>
             </div>
           </th>
-          <!-- 9. Received By: 22ch, left content, center header, filterable -->
+          <!-- 9. Dispatcher: 22ch, left content, center header, filterable -->
           <th style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
-              <span>Received By</span>
-              <button type="button" class="filter-funnel-btn ${activeColumnFilters['receivedBy'] ? 'has-active-filter' : ''}" data-filter-col="receivedBy" title="Filter Received By">&#9660;</button>
+              <span>Dispatcher</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['receivedBy'] ? 'has-active-filter' : ''}" data-filter-col="receivedBy" title="Filter Dispatcher">&#9660;</button>
             </div>
           </th>
           <!-- 10. Ageing: 10ch, center, filterable -->
@@ -66101,7 +66152,7 @@ function exportToCsv() {
     }
   } else if (currentModule === 'infra_wh') {
     if (currentInfraWhSubpage === 'stn') {
-      headers = ["STN No", "STN Date", "BOQ No", "BOQ Date", "Project ID", "Site Name", "Infra Category", "Qty", "Status", "Received By", "Ageing", "Remarks"];
+      headers = ["STN No", "STN Date", "BOQ No", "BOQ Date", "Project ID", "Site Name", "Infra Category", "Qty", "Status", "Recipient", "Ageing", "Remarks"];
       rows = filteredDataset.map(r => [
         r.stnNo || '',
         r.stnDate || '',
@@ -66117,7 +66168,7 @@ function exportToCsv() {
         r.remarks || ''
       ]);
     } else if (currentInfraWhSubpage === 'srn') {
-      headers = ["SRN No", "SRN Date", "GE No", "GE Date", "BOQ No", "BOQ Date", "Project ID", "Site Name", "Infra Category", "Qty", "Status", "Received By", "Ageing", "Remarks"];
+      headers = ["SRN No", "SRN Date", "GE No", "GE Date", "BOQ No", "BOQ Date", "Project ID", "Site Name", "Infra Category", "Qty", "Status", "Dispatcher", "Ageing", "Remarks"];
       rows = filteredDataset.map(r => [
         r.srnNo || '',
         r.srnDate || '',

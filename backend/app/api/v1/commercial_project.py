@@ -4209,16 +4209,22 @@ def _build_infra_category_resolver(project_db: Session, master_db: Session):
                 if ds:
                     gbpa_code_by_desc.setdefault(ds.lower(), cd)
 
-        for ci_code, ci_cat, ci_desc, ci_st in master_db.query(
+        imap_enabled_by_desc: Dict[str, bool] = {}
+        imap_enabled_by_code: Dict[str, bool] = {}
+        imap_enabled_by_cat: Dict[str, bool] = {}
+
+        for ci_code, ci_cat, ci_desc, ci_imap, ci_st in master_db.query(
             IndusCustomerInfra.item_code,
             IndusCustomerInfra.infra_category,
             IndusCustomerInfra.infra_description,
+            IndusCustomerInfra.i_map,
             IndusCustomerInfra.status,
         ).all():
             if ci_st and str(ci_st).strip().lower() == "inactive":
                 continue
             ccat = str(ci_cat or "").strip()
             cdesc = str(ci_desc or "").strip()
+            is_imap_yes = str(ci_imap or "").strip().lower() in ("yes", "true", "1", "enabled")
             if ci_code and str(ci_code).strip():
                 ck = str(ci_code).strip().lower()
                 if ccat:
@@ -4227,11 +4233,21 @@ def _build_infra_category_resolver(project_db: Session, master_db: Session):
                     lst = infra_descs_by_code.setdefault(ck, [])
                     if cdesc not in lst:
                         lst.append(cdesc)
+                if is_imap_yes or ck not in imap_enabled_by_code:
+                    imap_enabled_by_code[ck] = bool(imap_enabled_by_code.get(ck) or is_imap_yes)
+            if cdesc:
+                dl = cdesc.lower()
+                if is_imap_yes or dl not in imap_enabled_by_desc:
+                    imap_enabled_by_desc[dl] = bool(imap_enabled_by_desc.get(dl) or is_imap_yes)
             if ccat and cdesc:
                 infra_cat_by_desc.setdefault(cdesc.lower(), ccat)
                 lst = infra_descs_by_cat.setdefault(ccat.lower(), [])
                 if cdesc not in lst:
                     lst.append(cdesc)
+            if ccat:
+                cl = ccat.lower()
+                if is_imap_yes or cl not in imap_enabled_by_cat:
+                    imap_enabled_by_cat[cl] = bool(imap_enabled_by_cat.get(cl) or is_imap_yes)
 
         for p_po, p_sid, p_code, p_desc in project_db.query(
             TelecomIndusPo.po_no,
@@ -4301,10 +4317,20 @@ def _build_infra_category_resolver(project_db: Session, master_db: Session):
         if r.infra_description and str(r.infra_description).strip():
             _add_descs([str(r.infra_description).strip()])
 
+        if desc_low and desc_low in imap_enabled_by_desc:
+            is_imap_enabled = imap_enabled_by_desc[desc_low]
+        elif code_low and code_low in imap_enabled_by_code:
+            is_imap_enabled = imap_enabled_by_code[code_low]
+        elif resolved_cat and resolved_cat.lower() in imap_enabled_by_cat:
+            is_imap_enabled = imap_enabled_by_cat[resolved_cat.lower()]
+        else:
+            is_imap_enabled = False
+
         return {
             "category": resolved_cat,
             "itemCode": code,
             "descOptions": desc_options,
+            "iMapEnabled": is_imap_enabled,
         }
 
     return _resolve_meta
@@ -4357,12 +4383,18 @@ def list_stn_infra_items(
         if resolved_resp and (r.responsible or "").strip() != resolved_resp:
             r.responsible = resolved_resp
             dirty_commit = True
+        inf_meta = resolve_infra_cat(r)
+        st_low = str(st or "").strip().lower()
+        # Rule: Completed STN rows move out of STN page; I-Map Pending rows move out if I-Map is enabled for that infra item
+        if st_low == "completed":
+            continue
+        if st_low in ("i-map pending", "imap pending", "i map pending") and inf_meta.get("iMapEnabled"):
+            continue
         ageing_str = ""
         if r.boq_date:
             from datetime import date as _date
             days_diff = max(0, (_date.today() - r.boq_date).days)
             ageing_str = f"{days_diff} Days"
-        inf_meta = resolve_infra_cat(r)
         result.append({
             "id": r.infrastructure_management_id,
             "stnNo": r.document_number or "",
@@ -4391,7 +4423,7 @@ def list_stn_infra_items(
             db.commit()
         except Exception:
             db.rollback()
-    return {"success": True, "data": result}
+    return {"success": True, "data": result, "roleNames": role_names}
 
 
 def _resolve_srn_responsible(
@@ -4400,12 +4432,11 @@ def _resolve_srn_responsible(
     project_manager_name: Optional[str] = None,
 ) -> str:
     """
-    Resolves the SRN Responsible column value strictly according to status rules:
-      - BOQ Request Pending / BOQ Pending / Document Request Pending -> Project Manager name or 'Project Manager'
-      - Document Pending -> I-Warehouse Manager name or 'I-Warehouse Manager'
-      - To Be Complete -> Supervisor name or 'Supervisor'
-      - E-Way Bill To Be Process -> I-Warehouse Manager name or 'I-Warehouse Manager'
-      - To Be Return -> Warehouse / I-Warehouse Manager name or 'Warehouse / I-Warehouse Manager'
+    Resolves the SRN Responsible column value strictly to active employee names:
+      - BOQ Request Pending / BOQ Pending / Document Request Pending -> Project Manager name
+      - Document Pending / Document To Be Process / E-Way Bill To Be Process -> I-Warehouse Manager name
+      - To Be Complete -> Supervisor name
+      - To Be Return -> Warehouse Manager name
     """
     st = str(status_val or "").strip().lower()
     rn = role_names or {}
@@ -4414,16 +4445,22 @@ def _resolve_srn_responsible(
     wh_name = rn.get("warehouse_manager") or ""
     sup_name = rn.get("supervisor") or ""
 
-    if st in ("boq request pending", "boq pending", "document request pending"):
+    if st in ("boq request pending", "boq pending", "document request pending", "document req pending"):
         return pm_name or "Project Manager"
-    if st in ("document pending", "e-way bill to be process", "eway bill to be process", "e-way bill to be processed"):
+    if st in (
+        "document pending",
+        "document to be process",
+        "document to be processed",
+        "e-way bill to be process",
+        "eway bill to be process",
+        "e-way bill to be processed",
+        "e-e-way bill to be process",
+    ):
         return iwh_name or "I-Warehouse Manager"
     if st in ("to be complete", "to be completed"):
         return sup_name or "Supervisor"
     if st in ("to be return", "to be returned"):
-        if wh_name and iwh_name and wh_name.lower() != iwh_name.lower():
-            return f"{wh_name} / {iwh_name}"
-        return wh_name or iwh_name or "Warehouse / I-Warehouse Manager"
+        return wh_name or "Warehouse Manager"
     return ""
 
 
@@ -4502,7 +4539,7 @@ def list_srn_infra_items(
             db.commit()
         except Exception:
             db.rollback()
-    return {"success": True, "data": result}
+    return {"success": True, "data": result, "roleNames": role_names}
 
 
 @router.post("/srn/boq", summary="Update BOQ details for SRN row in indus_project_infra")

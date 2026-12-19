@@ -1159,10 +1159,14 @@
   
         if (typeof NexusApi !== 'undefined' && NexusApi.indusSites) {
           try {
-            const savedSite = await NexusApi.indusSites.create(payload);
+            const existingSiteId = window._commercialExistingMasterSiteId || null;
+            const savedSite = (existingSiteId && typeof NexusApi.indusSites.update === 'function')
+              ? await NexusApi.indusSites.update(existingSiteId, payload)
+              : await NexusApi.indusSites.create(payload);
             const targetRow = window._commercialNewProjectSiteTargetRow || null;
             window._commercialNewProjectSiteTargetRow = null;
             window._commercialAddSiteCustomer = null;
+            window._commercialExistingMasterSiteId = null;
             if (targetRow) {
               // Update respective Commercial New Project row(s) matching this Site ID in DB and UI
               try {

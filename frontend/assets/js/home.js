@@ -39739,6 +39739,7 @@ window.openCommercialNewProjectAddSiteModal = async function() {
   }
 
   window._commercialNewProjectSiteTargetRow = selectedRow;
+  window._commercialExistingMasterSiteId = null;
   window.currentViewedSiteId = null;
 
   // Resolve Master customer_id for this row's Customer Name so the new site saves under the right customer
@@ -39791,6 +39792,52 @@ window.openCommercialNewProjectAddSiteModal = async function() {
   addSiteCard.classList.remove('card-dimmed-blurred');
   addSiteCard.style.display = 'block';
   overlay.style.display = 'flex';
+
+  // If the row has a Site Name (or Site ID present in Master), fetch full site info from Master and populate all fields
+  const rowSiteId = String(selectedRow.siteId || '').trim();
+  const rowSiteName = String(selectedRow.siteName || '').trim();
+  if ((rowSiteName || rowSiteId) && typeof NexusApi !== 'undefined' && NexusApi.indusSites && typeof NexusApi.indusSites.getAll === 'function') {
+    try {
+      const searchVal = rowSiteId || rowSiteName;
+      let siteList = [];
+      if (resolvedCid) {
+        const sResp = await NexusApi.indusSites.getAll({ customer_id: resolvedCid, search: searchVal, page: 1, page_size: 50 });
+        siteList = Array.isArray(sResp) ? sResp : (sResp?.items || sResp?.data || []);
+      }
+      if (siteList.length === 0) {
+        const sRespAll = await NexusApi.indusSites.getAll({ search: searchVal, page: 1, page_size: 50 });
+        siteList = Array.isArray(sRespAll) ? sRespAll : (sRespAll?.items || sRespAll?.data || []);
+      }
+      const normKey = (v) => String(v || '').trim().toLowerCase();
+      const matchedSite = siteList.find(s =>
+        (rowSiteId && normKey(s.site_code || s.siteId) === normKey(rowSiteId)) ||
+        (rowSiteName && normKey(s.site_name || s.siteName) === normKey(rowSiteName))
+      );
+      if (matchedSite) {
+        window._commercialExistingMasterSiteId = matchedSite.site_id || matchedSite.id || null;
+        window.currentViewedSiteId = window._commercialExistingMasterSiteId;
+        if (inpSiteId) inpSiteId.value = matchedSite.site_code || matchedSite.siteId || rowSiteId;
+        if (typeof _setSelectValueSafely === 'function') {
+          _setSelectValueSafely('inpSiteWhId', matchedSite.wh_id || matchedSite.whId || '');
+          _setSelectValueSafely('inpSiteTowerType', matchedSite.tower_type || matchedSite.towerType || 'GBT');
+          _setSelectValueSafely('inpSiteDistrict', matchedSite.district || '');
+          _setSelectValueSafely('inpSiteTransportZone', matchedSite.transport_zone || matchedSite.transportZone || '');
+        }
+        if (inpSiteName) inpSiteName.value = matchedSite.site_name || matchedSite.siteName || rowSiteName;
+        const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+        setVal('inpSiteTown', matchedSite.town);
+        setVal('inpSiteAddress', matchedSite.address);
+        setVal('inpSiteLattitude', matchedSite.latitude);
+        setVal('inpSiteLongtitude', matchedSite.longitude);
+        if (inpStatus) {
+          inpStatus.checked = !String(matchedSite.status || '').toLowerCase().includes('in');
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to fetch Master site info for Add Site tab:', e);
+    }
+  }
+
   if (inpSiteName && !inpSiteName.value) setTimeout(() => inpSiteName.focus(), 60);
 };
 

@@ -44540,9 +44540,9 @@ function renderWorklistToolbar() {
             <img src="icons/summation.svg" alt="Summation" width="28" height="28" style="vertical-align: middle;">
             <span id="lblJmsDetailTotalAmount" style="font-size: 16px; font-weight: 700; color: #0454e4; letter-spacing: 0.3px;">${initialTotalFormatted}</span>
           </div>
-            <div class="metric-item" style="display: flex; align-items: center; gap: 8px; margin-left: 12px; cursor: pointer;" title="Payable Amount (Open Project Expenses)" onclick="openJmsPayableExpensesModal()">
-              <img src="icons/red payment.svg" alt="Payable" width="28" height="28" style="vertical-align: middle; cursor: pointer;">
-              <span id="lblJmsDetailPayableAmount" style="font-size: 15px; font-weight: 700; color: #dc2626; letter-spacing: 0.3px; cursor: pointer; text-decoration: underline;">${formatJmsSum(window.jmsDetailPayableAmount || 0)}</span>
+            <div class="metric-item" style="display: flex; align-items: center; gap: 8px; margin-left: 12px;" title="Payable Amount (Expense + Materials)">
+              <img src="icons/red payment.svg" alt="Payable" width="28" height="28" style="vertical-align: middle;">
+              <span id="lblJmsDetailPayableAmount" style="font-size: 15px; font-weight: 700; color: #dc2626; letter-spacing: 0.3px;">${formatJmsSum(window.jmsDetailPayableAmount || 0)}</span>
             </div>
         </div>
         <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px;">
@@ -73744,50 +73744,8 @@ window.submitRemarksModal = async function() {
   }
 };
 
-window.openJmsPayableExpensesModal = async function() {
-  const overlay = document.getElementById('sideFormOverlay');
-  const panel = document.getElementById('jmsPayableExpensesPanel');
-  if (!overlay || !panel) return;
-
-  document.querySelectorAll('.side-form-card, .side-contact-popup').forEach(c => c.style.display = 'none');
-  panel.style.display = 'block';
-  overlay.style.display = 'flex';
-
-  const tbody = document.getElementById('tbodyJmsPayableExpenses');
-  if (!tbody) return;
-
-  tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; padding: 24px; color: #64748b;">Loading project expenses...</td></tr>';
-
-  const poNo = window.selectedJmsPoNo;
-  const siteId = window.selectedJmsSiteId;
-
-  if (poNo && typeof NexusApi !== 'undefined' && NexusApi.commercial?.jms?.getExpenses) {
-    try {
-      const data = await NexusApi.commercial.jms.getExpenses(poNo, siteId);
-      const expenses = (data && Array.isArray(data.expenses)) ? data.expenses : [];
-      if (expenses.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; padding: 24px; color: #64748b;">No expenses found for this PO.</td></tr>';
-        return;
-      }
-      tbody.innerHTML = expenses.map(exp => `
-        <tr style="border-bottom: 1px solid #e2e8f0;">
-          <td style="padding: 10px 8px; text-align: left; color: #1e293b; font-weight: 500;">${exp.expenseHead || 'Project Expense'}</td>
-          <td style="padding: 10px 8px; text-align: left; color: #334155;" title="${(exp.expenseName || '').replace(/"/g, '&quot;')}">${exp.expenseName || exp.requestNumber || '-'}</td>
-          <td style="padding: 10px 6px; text-align: center; color: #1e293b;">${exp.uom || 'Nos'}</td>
-          <td style="padding: 10px 6px; text-align: right; color: #1e293b;">${(exp.qty !== null && exp.qty !== undefined) ? Number(exp.qty).toFixed(2) : '1.00'}</td>
-          <td style="padding: 10px 6px; text-align: right; color: #1e293b; font-weight: 500;">${formatIndianCurrency(exp.amount || 0)}</td>
-          <td style="padding: 10px 6px; text-align: right; color: #1e293b;">${formatIndianCurrency(exp.amount || 0)}</td>
-          <td style="padding: 10px 6px; text-align: right; color: #dc2626; font-weight: 600;">${formatIndianCurrency(exp.amount || 0)}</td>
-          <td style="padding: 10px 6px; text-align: right; color: #10b981; font-weight: 600;">${formatIndianCurrency(0)}</td>
-        </tr>
-      `).join('');
-    } catch (err) {
-      console.error('Failed to load payable expenses:', err);
-      tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; padding: 24px; color: #ef4444;">Error loading expenses.</td></tr>';
-    }
-  } else {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; padding: 24px; color: #64748b;">No expenses available.</td></tr>';
-  }
+window.openJmsPayableExpensesModal = function() {
+  // Removed per user request: Red Payable icon displays summary amount only without opening a popup tab.
 };
 
 window.closeJmsPayableExpensesModal = function() {

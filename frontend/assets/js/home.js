@@ -44540,9 +44540,9 @@ function renderWorklistToolbar() {
             <img src="icons/summation.svg" alt="Summation" width="28" height="28" style="vertical-align: middle;">
             <span id="lblJmsDetailTotalAmount" style="font-size: 16px; font-weight: 700; color: #0454e4; letter-spacing: 0.3px;">${initialTotalFormatted}</span>
           </div>
-            <div class="metric-item" style="display: flex; align-items: center; gap: 8px; margin-left: 12px;" title="Payable Amount (Expense + Materials)">
-              <img src="icons/red payment.svg" alt="Payable" width="28" height="28" style="vertical-align: middle;">
-              <span id="lblJmsDetailPayableAmount" style="font-size: 15px; font-weight: 700; color: #dc2626; letter-spacing: 0.3px;">${formatJmsSum(window.jmsDetailPayableAmount || 0)}</span>
+            <div class="metric-item" style="display: flex; align-items: center; gap: 8px; margin-left: 12px; cursor: pointer;" title="Payable Amount (Open Project Expenses)" onclick="openJmsPayableExpensesModal()">
+              <img src="icons/red payment.svg" alt="Payable" width="28" height="28" style="vertical-align: middle; cursor: pointer;">
+              <span id="lblJmsDetailPayableAmount" style="font-size: 15px; font-weight: 700; color: #dc2626; letter-spacing: 0.3px; cursor: pointer; text-decoration: underline;">${formatJmsSum(window.jmsDetailPayableAmount || 0)}</span>
             </div>
         </div>
         <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px;">
@@ -73745,7 +73745,18 @@ window.submitRemarksModal = async function() {
 };
 
 window.openJmsPayableExpensesModal = function() {
-  // Removed per user request: Red Payable icon displays summary amount only without opening a popup tab.
+  const overlay = document.getElementById('sideFormOverlay');
+  const panel = document.getElementById('jmsPayableExpensesPanel');
+  if (!overlay || !panel) return;
+
+  document.querySelectorAll('.side-form-card, .side-contact-popup').forEach(c => c.style.display = 'none');
+  panel.style.display = 'block';
+  overlay.style.display = 'flex';
+
+  const tbody = document.getElementById('tbodyJmsPayableExpenses');
+  if (tbody) {
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; padding: 24px; color: #64748b;">No data available.</td></tr>';
+  }
 };
 
 window.closeJmsPayableExpensesModal = function() {

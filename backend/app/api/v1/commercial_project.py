@@ -2828,6 +2828,7 @@ def create_dpr_tasks(
 
         rec = ProjectTask(
             task_name=task_name,
+            task_type="To Be Raise" if (e_ptw or h_ptw or m_ptw or is_project_complete) else None,
             activity_date=activity_date,
             site_visit_required=site_visit_required,
             e_ptw=e_ptw,
@@ -2858,6 +2859,7 @@ def create_dpr_tasks(
             {
                 "id": r.id,
                 "taskName": r.task_name,
+                "taskType": r.task_type,
                 "activityDate": r.activity_date.isoformat() if r.activity_date else None,
                 "siteVisitRequired": bool(r.site_visit_required),
                 "ePtw": bool(r.e_ptw),
@@ -2921,6 +2923,7 @@ def list_mis_ptw_tasks(
                     "projectType": p.project_type or "",
                     "subProjectType": p.sub_project_type or "",
                     "projectId": p.project_id or "",
+                    "projectStatus": str(p.project_status or "").strip(),
                 }
                 if p_po and p_site:
                     proj_by_pair[(p_po, p_site)] = info
@@ -2931,7 +2934,12 @@ def list_mis_ptw_tasks(
     except Exception:
         pass
 
+    from datetime import datetime as _dt, timezone as _tz, timedelta as _td
+    ist_tz = _tz(_td(hours=5, minutes=30))
+    now_ist = _dt.now(ist_tz)
+
     data = []
+    dirty_commit = False
     for r in rows:
         r_po = str(r.po_no or "").strip()
         r_site = str(r.site_id or "").strip()
@@ -2942,17 +2950,48 @@ def list_mis_ptw_tasks(
             or {}
         )
         date_str = r.activity_date.strftime("%d-%m-%Y") if r.activity_date else ""
+        is_proj_completed = str(pinfo.get("projectStatus") or "").strip().lower() == "completed"
+
+        # Determine timestamp when PTW was assigned (stored in updated_at UTC -> IST)
+        ts_raw = r.updated_at or r.created_at
+        if ts_raw is not None:
+            if ts_raw.tzinfo is None:
+                assigned_ist = ts_raw.replace(tzinfo=_tz.utc).astimezone(ist_tz)
+            else:
+                assigned_ist = ts_raw.astimezone(ist_tz)
+        elif r.activity_date is not None:
+            assigned_ist = _dt(r.activity_date.year, r.activity_date.month, r.activity_date.day, 9, 0, tzinfo=ist_tz)
+        else:
+            assigned_ist = now_ist
+
+        # 6:00 PM IST cutoff for the day PTW was assigned (if assigned at/after 6 PM, cutoff is next day 6 PM)
+        cutoff_ist = assigned_ist.replace(hour=18, minute=0, second=0, microsecond=0)
+        if assigned_ist >= cutoff_ist:
+            cutoff_ist = cutoff_ist + _td(days=1)
 
         ptw_specs = [
             ("e", "E-PTW", bool(r.e_ptw), r.e_ptw_id, r.eptw_name),
             ("h", "H-PTW", bool(r.h_ptw), r.h_ptw_id, r.hptw_name),
             ("m", "M-PTW", bool(r.m_ptw), r.m_ptw_id, r.mptw_name),
         ]
+        row_task_types = []
         for ptw_key, ptw_label, enabled, ptw_id_val, ptw_name_val in ptw_specs:
             if not enabled:
                 continue
             clean_ptw_id = str(ptw_id_val or "").strip()
             clean_name = str(ptw_name_val or "").strip() or str(r.supervisor_name or "").strip()
+
+            if is_proj_completed:
+                ptw_task_label = "Document To Be Upload"
+            elif not clean_ptw_id:
+                ptw_task_label = "To Be Raise"
+            elif now_ist >= cutoff_ist:
+                ptw_task_label = "To Be Cancel"
+            else:
+                # PTW No assigned and before 6 PM cutoff (not yet Completed) -> row leaves the MIS PTW table
+                continue
+
+            row_task_types.append(ptw_task_label)
             data.append({
                 "id": f"{r.id}-{ptw_key}",
                 "taskId": r.id,
@@ -2966,8 +3005,29 @@ def list_mis_ptw_tasks(
                 "ptwType": ptw_label,
                 "ptwNumber": clean_ptw_id,
                 "ptwStatus": "Issued" if clean_ptw_id else "Pending",
+                "task": ptw_task_label,
+                "taskType": ptw_task_label,
                 "supervisor": clean_name,
             })
+
+        # Persist resolved task_type on `nexus_project.task`
+        if is_proj_completed:
+            target_task_type = "Document To Be Upload"
+        elif "To Be Cancel" in row_task_types:
+            target_task_type = "To Be Cancel"
+        elif "To Be Raise" in row_task_types:
+            target_task_type = "To Be Raise"
+        else:
+            target_task_type = None
+        if getattr(r, "task_type", None) != target_task_type:
+            r.task_type = target_task_type
+            dirty_commit = True
+
+    if dirty_commit:
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
 
     return {"success": True, "count": len(data), "data": data}
 
@@ -2979,6 +3039,7 @@ def update_mis_ptw_id(
     payload: dict,
     db: Session = Depends(get_project_db),
 ):
+    from datetime import datetime as _dt, timezone as _tz
     from app.models.commercial_project import ProjectTask
 
     rec = db.query(ProjectTask).filter(ProjectTask.id == task_id).first()
@@ -3001,6 +3062,15 @@ def update_mis_ptw_id(
     else:
         raise HTTPException(status_code=400, detail="Valid ptwType/ptwKey (E-PTW, H-PTW, or M-PTW) is required")
 
+    rec.updated_at = _dt.now(_tz.utc).replace(tzinfo=None)
+    # Keep task_type in sync when PTW ID is saved/cleared
+    has_pending_ptw = (
+        (bool(rec.e_ptw) and not str(rec.e_ptw_id or "").strip())
+        or (bool(rec.h_ptw) and not str(rec.h_ptw_id or "").strip())
+        or (bool(rec.m_ptw) and not str(rec.m_ptw_id or "").strip())
+    )
+    if str(getattr(rec, "task_type", "") or "").strip().lower() != "document to be upload":
+        rec.task_type = "To Be Raise" if has_pending_ptw else None
     db.commit()
     db.refresh(rec)
 
@@ -3011,6 +3081,7 @@ def update_mis_ptw_id(
         "ptwType": ptw_type,
         "ptwNumber": clean_id or "",
         "ptwStatus": "Issued" if clean_id else "Pending",
+        "taskType": rec.task_type or "",
     }
 
 

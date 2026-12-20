@@ -1649,6 +1649,21 @@ class CommercialProjectService:
                             proj.pending_with = "Project Manager"
                             for l in po_lines:
                                 l.jms_status = "Not Approved"
+                        # Sync MIS PTW task_type to 'Document To Be Upload' for this Completed project
+                        try:
+                            from app.models.commercial_project import ProjectTask
+                            from sqlalchemy import or_ as _or
+                            ptw_tq = self.db.query(ProjectTask).filter(
+                                _or(ProjectTask.e_ptw.is_(True), ProjectTask.h_ptw.is_(True), ProjectTask.m_ptw.is_(True))
+                            )
+                            if proj.po_no:
+                                ptw_tq = ptw_tq.filter(func.lower(func.trim(ProjectTask.po_no)) == proj.po_no.strip().lower())
+                            if proj.site_id:
+                                ptw_tq = ptw_tq.filter(func.lower(func.trim(ProjectTask.site_id)) == proj.site_id.strip().lower())
+                            for pt_rec in ptw_tq.all():
+                                pt_rec.task_type = "Document To Be Upload"
+                        except Exception:
+                            pass
 
                     else:
 

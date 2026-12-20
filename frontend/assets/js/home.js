@@ -1249,7 +1249,6 @@ window.loadMisWorklistFromApi = async function(forceRefresh = false) {
 };
 
 window.misPtwSelectedRowIds = window.misPtwSelectedRowIds || new Set();
-window.misPtwEditingMode = false;
 
 window.toggleMisPtwRowSelect = function(rowId) {
   const key = String(rowId || '');
@@ -1257,41 +1256,32 @@ window.toggleMisPtwRowSelect = function(rowId) {
   if (!(window.misPtwSelectedRowIds instanceof Set)) {
     window.misPtwSelectedRowIds = new Set();
   }
-  if (window.misPtwSelectedRowIds.has(key)) {
-    window.misPtwSelectedRowIds.delete(key);
-  } else {
+  const willSelect = !window.misPtwSelectedRowIds.has(key);
+  if (willSelect) {
     window.misPtwSelectedRowIds.add(key);
-  }
-  if (window.misPtwSelectedRowIds.size === 0) {
-    window.misPtwEditingMode = false;
+  } else {
+    window.misPtwSelectedRowIds.delete(key);
   }
   if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
   if (typeof renderWorklistTableBody === 'function') renderWorklistTableBody();
+  if (willSelect) {
+    const row = (window.misPtwDataStore || []).find(r => String(r.id) === key);
+    if (row) {
+      const inp = document.getElementById(`inpMisPtwId_${row.taskId || row.id || ''}_${row.ptwKey || 'e'}`);
+      if (inp) setTimeout(() => inp.focus(), 30);
+    }
+  }
 };
 
-window.toggleMisPtwEditOrSave = async function() {
+window.saveSelectedMisPtwRows = async function() {
   if (!(window.misPtwSelectedRowIds instanceof Set) || window.misPtwSelectedRowIds.size === 0) {
     if (typeof showToast === 'function') showToast('Please select a row first.');
     return;
   }
-  if (!window.misPtwEditingMode) {
-    window.misPtwEditingMode = true;
-    if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
-    if (typeof renderWorklistTableBody === 'function') renderWorklistTableBody();
-    const firstKey = Array.from(window.misPtwSelectedRowIds)[0];
-    const firstRow = (window.misPtwDataStore || []).find(r => String(r.id) === firstKey);
-    if (firstRow) {
-      const inp = document.getElementById(`inpMisPtwId_${firstRow.taskId || firstRow.id || ''}_${firstRow.ptwKey || 'e'}`);
-      if (inp) setTimeout(() => inp.focus(), 30);
-    }
-    return;
-  }
 
-  // Save all selected rows currently being edited
   const selectedIds = Array.from(window.misPtwSelectedRowIds);
   const rowsToSave = (window.misPtwDataStore || []).filter(r => selectedIds.includes(String(r.id)) && r.taskId && r.ptwKey);
   if (rowsToSave.length === 0) {
-    window.misPtwEditingMode = false;
     window.misPtwSelectedRowIds.clear();
     if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
     if (typeof renderWorklistTableBody === 'function') renderWorklistTableBody();
@@ -1304,6 +1294,7 @@ window.toggleMisPtwEditOrSave = async function() {
 
   try {
     let savedCount = 0;
+    const savedRowIds = new Set();
     for (const r of rowsToSave) {
       const inputId = `inpMisPtwId_${r.taskId || r.id || ''}_${r.ptwKey || 'e'}`;
       const inp = document.getElementById(inputId);
@@ -1321,9 +1312,15 @@ window.toggleMisPtwEditOrSave = async function() {
       r.ptwNumber = json.ptwNumber || '';
       r.ptwNo = json.ptwNumber || '';
       r.ptwStatus = json.ptwStatus || (ptwVal ? 'Issued' : 'Pending');
+      if (ptwVal) {
+        savedRowIds.add(String(r.id));
+      }
       savedCount++;
     }
-    window.misPtwEditingMode = false;
+    // Remove saved rows (with PTW number entered) from MIS PTW table immediately
+    if (savedRowIds.size > 0 && Array.isArray(window.misPtwDataStore)) {
+      window.misPtwDataStore = window.misPtwDataStore.filter(r => !savedRowIds.has(String(r.id)));
+    }
     window.misPtwSelectedRowIds.clear();
     if (typeof loadWorklistDataset === 'function') loadWorklistDataset();
     if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
@@ -1339,6 +1336,7 @@ window.toggleMisPtwEditOrSave = async function() {
     else if (typeof showToast === 'function') showToast(err.message || 'Failed to save PTW ID.');
   }
 };
+window.toggleMisPtwEditOrSave = window.saveSelectedMisPtwRows;
 
 window.saveMisPtwNumber = async function(taskId, ptwKey, inputId) {
   const inp = document.getElementById(inputId);
@@ -4673,7 +4671,7 @@ async function loadJmsDetailFromApi(poNo, siteId) {
 
           return {
             id: item.id,
-            lineNo: String(item.lineNo || ((lIdx + 1) * 10)),
+            lineNo: item.isAddedItem ? '' : String(item.lineNo || ''),
             itemCode: item.itemCode || '',
             itemName: item.itemName || '',
             uom: item.uom || 'Nos',
@@ -4689,7 +4687,8 @@ async function loadJmsDetailFromApi(poNo, siteId) {
             rawAmount: amtVal,
             jmsStatus: jmsStatus,
             highlighted: isAppr,
-            selected: false
+            selected: false,
+            isAddedItem: Boolean(item.isAddedItem)
           };
         });
         filteredDataset = [...currentDataset];
@@ -43687,20 +43686,19 @@ function renderWorklistToolbar() {
     toolbar.style.boxSizing = 'border-box';
     const isPtwView = (currentWorklistView !== 'qa');
     const hasSelectedPtw = isPtwView && (window.misPtwSelectedRowIds instanceof Set) && window.misPtwSelectedRowIds.size > 0;
-    const isEditingPtw = hasSelectedPtw && Boolean(window.misPtwEditingMode);
     toolbar.innerHTML = `
       <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px; min-height: 36px;"></div>
       <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto; min-height: 36px;">
         ${hasSelectedPtw ? `
-        <button type="button" class="toolbar-icon-btn" id="btnMisPtwEditSave" title="${isEditingPtw ? 'Save' : 'Edit'}" aria-label="${isEditingPtw ? 'Save' : 'Edit'}"
+        <button type="button" class="toolbar-icon-btn" id="btnMisPtwSave" title="Save" aria-label="Save"
           style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
-          onclick="if(typeof window.toggleMisPtwEditOrSave==='function'){window.toggleMisPtwEditOrSave();}">
-          <img src="${isEditingPtw ? 'icons/Save.svg' : 'icons/Edit.svg'}" alt="${isEditingPtw ? 'Save' : 'Edit'}" width="28" height="28">
+          onclick="if(typeof window.saveSelectedMisPtwRows==='function'){window.saveSelectedMisPtwRows();}">
+          <img src="icons/Save.svg" alt="Save" width="28" height="28">
         </button>
         ` : ''}
         <button type="button" class="toolbar-icon-btn" id="btnMisRefresh" title="Refresh"
           style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
-          onclick="if(typeof window.loadMisWorklistFromApi==='function'){window.misPtwEditingMode=false; if(window.misPtwSelectedRowIds) window.misPtwSelectedRowIds.clear(); window.loadMisWorklistFromApi(true);}else{handlePageRefresh();}">
+          onclick="if(typeof window.loadMisWorklistFromApi==='function'){if(window.misPtwSelectedRowIds) window.misPtwSelectedRowIds.clear(); window.loadMisWorklistFromApi(true);}else{handlePageRefresh();}">
           <img src="icons/Refresh.svg" alt="Refresh" width="28" height="28">
         </button>
       </div>
@@ -44542,11 +44540,11 @@ function renderWorklistToolbar() {
           <button type="button" class="toolbar-icon-btn btn-csv-action" id="btnJmsDetailCsvDownload" data-tooltip="Download CSV" aria-label="Download CSV" style="cursor: pointer;" onclick="exportJmsDetailToCsv()">
             <img src="icons/CSV download.svg" alt="Download CSV" class="toolbar-icon-img" width="28" height="28">
           </button>
-          <button type="button" class="toolbar-icon-btn" id="btnJmsDetailPoFilter" data-tooltip="PO Filter" aria-label="PO Filter" style="cursor: pointer; display: ${hasPoDiff ? 'inline-flex' : 'none'};" onclick="openJmsPoReconciliationModal()">
-            <img src="icons/po filter.svg" alt="PO Filter" class="toolbar-icon-img" width="28" height="28">
+          <button type="button" class="toolbar-icon-btn" id="btnJmsDetailPoFilter" data-tooltip="PO Amendment" aria-label="PO Amendment" style="cursor: pointer; display: ${hasPoDiff ? 'inline-flex' : 'none'};" onclick="openJmsPoReconciliationModal()">
+            <img src="icons/po filter.svg" alt="PO Amendment" class="toolbar-icon-img" width="28" height="28">
           </button>
-          <button type="button" class="toolbar-icon-btn" id="btnJmsDetailMaterialFilter" data-tooltip="Material Filter" aria-label="Material Filter" style="cursor: pointer; display: ${hasMatDiff ? 'inline-flex' : 'none'};" onclick="openJmsMaterialReconciliationModal()">
-            <img src="icons/po filter.svg" alt="Material Filter" class="toolbar-icon-img" width="28" height="28" style="filter: invert(32%) sepia(98%) saturate(1831%) hue-rotate(209deg) brightness(96%) contrast(97%);">
+          <button type="button" class="toolbar-icon-btn" id="btnJmsDetailMaterialFilter" data-tooltip="Material Amendment" aria-label="Material Amendment" style="cursor: pointer; display: ${hasMatDiff ? 'inline-flex' : 'none'};" onclick="openJmsMaterialReconciliationModal()">
+            <img src="icons/po filter.svg" alt="Material Amendment" class="toolbar-icon-img" width="28" height="28" style="filter: invert(32%) sepia(98%) saturate(1831%) hue-rotate(209deg) brightness(96%) contrast(97%);">
           </button>
           <button type="button" class="toolbar-icon-btn" id="btnJmsDetailDoc" data-tooltip="Documents" aria-label="Documents" style="cursor: pointer;" onclick="openJmsDocumentsModal()">
             <img src="icons/red doc.svg" alt="Documents" class="toolbar-icon-img" width="28" height="28">
@@ -45861,7 +45859,8 @@ function renderWorklistTableHead() {
           <th style="width: 18ch; ${thStyle}"><span>Sub-Project Type</span></th>
           <th style="width: 12ch; ${thStyle}"><span>PTW Type</span></th>
           <th style="width: 18ch; ${thStyle}"><span>PTW No</span></th>
-          <th style="width: 18ch; ${thStyle}"><span>PTW Status</span></th>
+          <th style="width: 16ch; ${thStyle}"><span>PTW Status</span></th>
+          <th style="width: 22ch; ${thStyle}"><span>Task</span></th>
           <th style="width: 18ch; ${thStyle}"><span>Supervisor</span></th>
         </tr>
       `;
@@ -47920,7 +47919,7 @@ function renderWorklistTableHead() {
       const jmsParentHdr = (typeof commercialJmsData !== 'undefined' ? commercialJmsData : []).find(r =>
         String(r.id) === String(selectedJmsRowId) || (r.poNo && r.poNo === window.selectedJmsPoNo)
       );
-      const jmsTaskHdr = String(window.selectedJmsParentTask || (jmsParentHdr && jmsParentHdr.task) || (jmsRoleHdr === 'Project Manager' ? 'Approval Pending' : '')).trim().toLowerCase();
+      const jmsTaskHdr = String(window.selectedJmsParentTask || (jmsParentHdr && jmsParentHdr.task) || 'JMS To Be Validate').trim().toLowerCase();
       const hideJmsSelectCol = (jmsTaskHdr.includes('approval') || jmsTaskHdr.includes('pending'));
       thead.innerHTML = `
         <tr class="master-view-header">
@@ -48814,7 +48813,7 @@ function applyFiltersAndRender() {
     const rows = Array.isArray(currentDataset) ? currentDataset : [];
     filteredDataset = rows;
     const isQa = (currentWorklistView === 'qa');
-    const colSpan = isQa ? 9 : 11;
+    const colSpan = isQa ? 9 : 12;
     if (rows.length === 0) {
       tbody.innerHTML = `
         <tr>
@@ -48848,13 +48847,15 @@ function applyFiltersAndRender() {
         const safePtwVal = String(r.ptwNumber || r.ptwNo || '').replace(/"/g, '&quot;');
         const inputId = `inpMisPtwId_${r.taskId || r.id || ''}_${r.ptwKey || 'e'}`;
         const hasTaskLink = Boolean(r.taskId && r.ptwKey);
-        const isEditingThisRow = isSelected && Boolean(window.misPtwEditingMode) && hasTaskLink;
+        const isEditingThisRow = isSelected && hasTaskLink;
         return `
         <tr data-row-id="${rowIdStr}">
-          <td style="text-align: center !important; padding: 10px 8px;">
-            <input type="checkbox" ${isSelected ? 'checked' : ''}
-              onclick="event.stopPropagation(); toggleMisPtwRowSelect('${safeRowId}');"
-              style="width: 16px; height: 16px; cursor: pointer; accent-color: #00cba0;">
+          <td style="text-align: center !important; padding: 10px 8px; cursor: pointer;" onclick="event.stopPropagation(); toggleMisPtwRowSelect('${safeRowId}');">
+            <div class="circular-radio-btn"
+              style="width: 18px; height: 18px; border-radius: 50%; border: 2px solid ${isSelected ? '#008744' : '#94a3b8'}; background: ${isSelected ? '#008744' : '#ffffff'}; margin: 0 auto; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.15s ease;"
+              title="${isSelected ? 'Unselect' : 'Select'}">
+              ${isSelected ? '<div style="width: 6px; height: 6px; border-radius: 50%; background: #ffffff;"></div>' : ''}
+            </div>
           </td>
           <td style="text-align: center !important; padding: 10px 8px;">${r.date || ''}</td>
           <td style="text-align: left !important; padding: 10px 12px; font-weight: 500;">${r.siteName || ''}</td>
@@ -48866,11 +48867,13 @@ function applyFiltersAndRender() {
           <td style="text-align: center !important; padding: ${isEditingThisRow ? '6px 8px' : '10px 8px'};">
             ${isEditingThisRow ? `
               <input type="text" id="${inputId}" value="${safePtwVal}" placeholder="Enter PTW ID"
-                onkeydown="if(event.key==='Enter'){event.preventDefault(); toggleMisPtwEditOrSave();}"
+                onclick="event.stopPropagation();"
+                onkeydown="if(event.key==='Enter'){event.preventDefault(); saveSelectedMisPtwRows();}"
                 style="width: 130px; height: 30px; padding: 2px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.85rem; color: #0f172a; text-align: center; outline: none; box-sizing: border-box;">
             ` : (r.ptwNumber || r.ptwNo || '')}
           </td>
           <td style="text-align: center !important; padding: 10px 8px;">${r.ptwStatus || ''}</td>
+          <td style="text-align: center !important; padding: 10px 8px;">${r.task || ''}</td>
           <td style="text-align: left !important; padding: 10px 10px;">${r.supervisor || r.updateBy || ''}</td>
         </tr>
       `;
@@ -51524,7 +51527,7 @@ function applyFiltersAndRender() {
       const parentRow = (typeof commercialJmsData !== 'undefined' ? commercialJmsData : []).find(r => 
         String(r.id) === String(selectedJmsRowId) || (r.poNo && r.poNo === window.selectedJmsPoNo)
       );
-      const currentTaskStr = String(window.selectedJmsParentTask || (parentRow && parentRow.task) || (currentRole === 'Project Manager' ? 'Approval Pending' : '')).trim().toLowerCase();
+      const currentTaskStr = String(window.selectedJmsParentTask || (parentRow && parentRow.task) || 'JMS To Be Validate').trim().toLowerCase();
       const isApprovalPending = currentTaskStr.includes('pending') || currentTaskStr.includes('approval');
       const isRejected = currentTaskStr.includes('reject');
       const hideJmsSelectCol = isApprovalPending;
@@ -51559,8 +51562,8 @@ function applyFiltersAndRender() {
         const isChecked = Boolean(row.selected);
         const isRowEditable = Boolean(typeof isJmsDetailEditMode !== 'undefined' && isJmsDetailEditMode && (row.selected || isAppr));
         
-        const rawNum = row.rawQty !== undefined ? parseFloat(row.rawQty) : (parseFloat(row.qty) || 20);
-        const formattedQty = isNaN(rawNum) ? '20.00' : rawNum.toFixed(2);
+        const rawNum = row.rawQty !== undefined ? parseFloat(row.rawQty) : (parseFloat(row.qty) || 0);
+        const formattedQty = isNaN(rawNum) ? '0.00' : rawNum.toFixed(2);
 
         const qtyCellHtml = isRowEditable
           ? `<input type="number" step="0.01" min="0" value="${formattedQty}" onchange="updateJmsDetailRowQty('${row.id}', this.value)" style="width: 76px; height: 28px; text-align: right; border: 1.5px solid #0454e4; border-radius: 4px; padding: 2px 6px; font-weight: 600; font-size: 0.9rem; outline: none; background: #ffffff; color: #000000; box-shadow: none;">`
@@ -72697,10 +72700,12 @@ function getDefaultPoReconData(key) {
 
 function getPoReconData(rowId) {
   if (typeof currentDataset !== 'undefined' && Array.isArray(currentDataset) && currentDataset.length > 0) {
+    // PO Amendment rule: PO Qty - JMS Qty < 0
     return currentDataset.filter(r => {
       const q = Number(r.rawQty !== undefined ? r.rawQty : r.qty) || 0;
       const pq = Number(r.poQty) || 0;
-      return (r.poDifference !== undefined ? r.poDifference > 0 : q > pq);
+      const diff = (r.poDifference !== undefined && r.poDifference !== null) ? Number(r.poDifference) : (pq - q);
+      return diff < 0;
     }).map(r => {
       const q = Number(r.rawQty !== undefined ? r.rawQty : r.qty) || 0;
       const pq = Number(r.poQty) || 0;
@@ -72724,7 +72729,7 @@ function getPoReconData(rowId) {
   if (!jmsPoReconMap[key]) {
     jmsPoReconMap[key] = getDefaultPoReconData(key);
   }
-  return jmsPoReconMap[key].filter(r => (Number(r.poDifferenceQty) > 0));
+  return jmsPoReconMap[key].filter(r => (Number(r.poDifferenceQty) < 0));
 }
 
 window.openJmsPoReconciliationModal = function() {
@@ -72832,7 +72837,7 @@ window.renderPoReconciliationTable = function() {
   if (data.length === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="8" style="text-align: center; padding: 36px; color: #64748b; font-size: 0.95rem;">No PO reconciliation discrepancies found.</td>
+        <td colspan="8" style="text-align: center; padding: 36px; color: #64748b; font-size: 0.95rem;">No PO amendment items found.</td>
       </tr>
     `;
     return;
@@ -72926,13 +72931,16 @@ function getDefaultMaterialReconData(key) {
 
 function getMaterialReconData(rowId) {
   if (typeof currentDataset !== 'undefined' && Array.isArray(currentDataset) && currentDataset.length > 0) {
+    // Material Amendment rule: JMS - Net = Difference (< 0 triggers Material Amendment)
     return currentDataset.filter(r => {
       const q = Number(r.rawQty !== undefined ? r.rawQty : r.qty) || 0;
-      const mq = Number(r.netMaterialQty !== undefined ? r.netMaterialQty : (r.poQty || 0));
-      return (r.materialDifference !== undefined ? r.materialDifference > 0 : q > mq);
+      const mq = Number(r.netMaterialQty !== undefined ? r.netMaterialQty : q);
+      const diff = (r.materialDifference !== undefined && r.materialDifference !== null) ? Number(r.materialDifference) : (q - mq);
+      return diff < 0;
     }).map(r => {
       const q = Number(r.rawQty !== undefined ? r.rawQty : r.qty) || 0;
-      const mq = Number(r.netMaterialQty !== undefined ? r.netMaterialQty : (r.poQty || 0));
+      const mq = Number(r.netMaterialQty !== undefined ? r.netMaterialQty : q);
+      const diff = (r.materialDifference !== undefined && r.materialDifference !== null) ? Number(r.materialDifference) : (q - mq);
       const rate = (r.rawRate !== undefined && !isNaN(Number(r.rawRate))) ? Number(r.rawRate) : (parseFloat(String(r.rate).replace(/[^0-9.-]+/g, '')) || 0);
       return {
         id: r.id,
@@ -72943,8 +72951,8 @@ function getMaterialReconData(rowId) {
         uom: r.uom,
         rate: rate,
         jmsQty: q,
-        materialShortageQty: Math.max(0, q - mq),
-        materialDifferenceQty: q - mq,
+        materialShortageQty: diff,
+        materialDifferenceQty: diff,
         poQty: Number(r.poQty) || 0,
         amount: r.rawAmount !== undefined ? r.rawAmount : (q * rate)
       };
@@ -72954,7 +72962,7 @@ function getMaterialReconData(rowId) {
   if (!jmsMaterialReconMap[key]) {
     jmsMaterialReconMap[key] = getDefaultMaterialReconData(key);
   }
-  return jmsMaterialReconMap[key].filter(r => (Number(r.materialDifferenceQty) > 0));
+  return jmsMaterialReconMap[key].filter(r => (Number(r.materialDifferenceQty) < 0));
 }
 
 window.openJmsMaterialReconciliationModal = function() {
@@ -73008,8 +73016,8 @@ window.updateMaterialReconJmsQty = async function(rowId, val) {
     row.amount = formatJmsSum(amt);
 
     const poQ = Number(row.poQty) || 0;
-    const matQ = Number(row.netMaterialQty !== undefined ? row.netMaterialQty : poQ);
-    row.poDifference = num - poQ;
+    const matQ = Number(row.netMaterialQty !== undefined ? row.netMaterialQty : num);
+    row.poDifference = poQ - num;
     row.materialDifference = num - matQ;
 
     const isValidateTask = (String(window.selectedJmsParentTask || '').trim().toLowerCase() === 'jms to be validate');
@@ -73062,7 +73070,7 @@ window.renderMaterialReconciliationTable = function() {
   if (data.length === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="8" style="text-align: center; padding: 36px; color: #64748b; font-size: 0.95rem;">No material shortage discrepancies found.</td>
+        <td colspan="8" style="text-align: center; padding: 36px; color: #64748b; font-size: 0.95rem;">No material amendment items found.</td>
       </tr>
     `;
     return;

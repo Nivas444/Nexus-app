@@ -465,6 +465,7 @@ class ProjectTask(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
     task_name = Column(Text, nullable=True)
+    task_type = Column(Text, nullable=True)
     activity_date = Column(Date, nullable=True)
     site_visit_required = Column(Boolean, nullable=True, default=False)
     e_ptw = Column(Boolean, nullable=True, default=False)

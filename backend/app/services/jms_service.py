@@ -97,6 +97,31 @@ class JmsService:
             po_no, site_id, include_expense_sum=True
         )
         
+        # Query ProjectMaterial rows for this PO / site to compute:
+        # 1) total_material_amount (Materials page summation) for the red Payable icon (Expense + Materials)
+        # 2) net_qty per material/item for Material Amendment (JMS - Net = Difference < 0)
+        from app.models.commercial_project import ProjectMaterial
+        total_material_amount = Decimal("0.00")
+        mat_net_by_key: Dict[str, Decimal] = {}
+        try:
+            mq = self.project_db.query(ProjectMaterial).filter(ProjectMaterial.po_no == po_no)
+            if site_id:
+                mq = mq.filter(ProjectMaterial.site_id == site_id)
+            mat_rows = mq.all()
+            for m in mat_rows:
+                disp_q = Decimal(str(m.dispatched_qty or 0))
+                mrn_q = Decimal(str(m.mrn_qty or 0))
+                net_q = Decimal(str(m.net_qty)) if m.net_qty is not None else (disp_q - mrn_q)
+                m_rate = Decimal(str(m.rate or 0))
+                m_amt = Decimal(str(m.amount)) if m.amount is not None else (net_q * m_rate)
+                total_material_amount += m_amt
+                for raw_k in (m.materials_name, m.materials_description):
+                    k = str(raw_k or "").strip().lower()
+                    if k:
+                        mat_net_by_key[k] = mat_net_by_key.get(k, Decimal("0")) + net_q
+        except Exception:
+            pass
+
         # Query line items for this PO (and site if provided)
         lines_query = self.project_db.query(TelecomIndusPo).filter(TelecomIndusPo.po_no == po_no)
         if site_id:
@@ -161,8 +186,25 @@ class JmsService:
             else:
                 jms_amount = po_rate * jms_qty
 
-            # net_material_qty defaults to po_qty if not set
-            net_material_qty = Decimal(str(r.net_material_qty or po_qty))
+            # Resolve net_material_qty from ProjectMaterial (Materials page) when matched;
+            # Material Amendment rule: JMS - Net = Difference (< 0 triggers Material Amendment)
+            desc_key = str(r.item_description or "").strip().lower()
+            matched_net = (
+                mat_net_by_key.get(code_key)
+                if code_key and code_key in mat_net_by_key
+                else (mat_net_by_key.get(desc_key) if desc_key and desc_key in mat_net_by_key else None)
+            )
+            if matched_net is None and desc_key:
+                for mk, mv in mat_net_by_key.items():
+                    if mk and (mk in desc_key or desc_key in mk):
+                        matched_net = mv
+                        break
+            if matched_net is not None:
+                net_material_qty = matched_net
+            elif r.net_material_qty is not None:
+                net_material_qty = Decimal(str(r.net_material_qty))
+            else:
+                net_material_qty = jms_qty
 
             po_diff = po_qty - jms_qty
             mat_diff = jms_qty - net_material_qty
@@ -180,7 +222,7 @@ class JmsService:
                 rate=float(po_rate),
                 poQty=float(po_qty),
                 jmsQty=float(jms_qty),
-                amount=0.0 if is_added_item else float(jms_amount),
+                amount=float(jms_amount),
                 netMaterialQty=float(net_material_qty),
                 poDifference=float(po_diff),
                 materialDifference=float(mat_diff),
@@ -261,10 +303,17 @@ class JmsService:
         raw_status = (proj.project_status or "").strip().lower() if proj else ""
         if "reject" in raw_task or "reject" in raw_status:
             task = "Rejected"
-        elif "pending" in raw_task or "approval" in raw_task or "pending" in raw_status or "approval" in raw_status:
+        elif "validate" in raw_task:
+            task = "JMS To Be Validate"
+        elif raw_task == "jms to be process":
+            task = "JMS To Be Process"
+        elif "pending" in raw_task or "approval" in raw_task:
             task = "Approval Pending"
         else:
-            task = "JMS to be validate"
+            task = "JMS To Be Validate"
+
+        # Red payable icon = Expense summation + Materials summation of this project
+        combined_payable_amount = total_expense_amount + total_material_amount
 
         return JmsPoDetailResponse(
             poNo=po_no,
@@ -277,7 +326,7 @@ class JmsService:
             poType=po_type,
             task=task,
             totalJmsAmount=float(total_jms_amount),
-            totalExpenseAmount=float(total_expense_amount),
+            totalExpenseAmount=float(combined_payable_amount),
             lineItems=line_items,
             canSubmit=can_submit
         )
@@ -599,36 +648,32 @@ class JmsService:
                 detail=f"Line item '{item_code}' already exists for PO '{po_no}' and Site '{site_id}'."
             )
 
-        # Calculate next line number
-        count = self.project_db.query(TelecomIndusPo).filter(
-            TelecomIndusPo.po_no == po_no,
-            TelecomIndusPo.site_id == site_id
-        ).count()
-        next_line_no = (count + 1) * 10
-
-        dec_qty = Decimal(str(max(0.01, qty)))
+        # Manually added line items from JMS subpage:
+        # - Stored in PO No tab as red ('Project Added') with no line_number and po_qty = 0
+        # - Shown in JMS subpage with no lineNo and qty = 0 in normal font color
         dec_rate = Decimal(str(gbpa_item.rate or 0))
-        dec_amount = dec_qty * dec_rate
+        dec_zero = Decimal("0")
 
         new_entry = TelecomIndusPo(
             company_name=proj.company_name if proj else "Nexus",
             customer_name=proj.customer_name if proj else (gbpa_item.customer_name or "Indus Towers Ltd"),
             po_no=po_no,
             site_id=site_id,
-            line_number=str(next_line_no),
+            line_number=None,
             hsn_sac=gbpa_item.hsn_sac,
             hsn_sac_code=gbpa_item.hsn_sac_code,
             item_code=gbpa_item.item_code,
             item_description=gbpa_item.item_description or gbpa_item.item_name,
             uom=gbpa_item.uom or "Nos",
-            po_qty=dec_qty,
+            po_qty=dec_zero,
             po_rate=dec_rate,
-            po_amount=dec_amount,
-            po_total_amount=dec_amount,
-            jms_qty=dec_qty,
-            jms_amount=dec_amount,
-            net_material_qty=dec_qty,
-            jms_status="Not Approved"
+            po_amount=None,
+            po_total_amount=dec_zero,
+            jms_qty=dec_zero,
+            jms_amount=dec_zero,
+            net_material_qty=dec_zero,
+            jms_status="Not Approved",
+            po_amendment_type="Project Added",
         )
 
         self.project_db.add(new_entry)
@@ -637,20 +682,21 @@ class JmsService:
 
         return JmsLineItem(
             id=new_entry.project_po_line_item_id,
-            lineNo=str(new_entry.line_number),
+            lineNo="",
             itemCode=new_entry.item_code or "",
             itemName=new_entry.item_description or "",
             uom=new_entry.uom or "Nos",
             rate=float(dec_rate),
-            poQty=float(dec_qty),
-            jmsQty=float(dec_qty),
-            amount=float(dec_amount),
-            netMaterialQty=float(dec_qty),
+            poQty=0.0,
+            jmsQty=0.0,
+            amount=0.0,
+            netMaterialQty=0.0,
             poDifference=0.0,
             materialDifference=0.0,
             jmsStatus="Not Approved",
             highlighted=False,
-            selected=False
+            selected=False,
+            isAddedItem=True,
         )
 
     def submit_jms_to_pm(self, po_no: str, site_id: Optional[str] = None) -> Dict[str, Any]:

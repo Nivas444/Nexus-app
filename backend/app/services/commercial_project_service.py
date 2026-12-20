@@ -3175,27 +3175,42 @@ class CommercialProjectService:
 
             if t_low in ["pending with indus", "approval pending"]:
                 task_display = "Approval Pending"
-                status_display = "Under Review"
             elif t_low == "rejected":
                 task_display = "Rejected"
-                status_display = "Rejected"
             elif p.po_amendment_completion_status:
                 task_display = f"Amendment {p.po_amendment_completion_status}"
-                status_display = "Amended"
             elif "approved" in t_low or "completed" in t_low:
                 task_display = task_raw
-                status_display = "Approved"
             else:
                 task_display = "To Be Submit"
-                status_display = p.po_status or "Amend Requested"
 
+            # PO Status column strictly contains only 'Open' or 'Closed' (linked to telecom_project.po_status)
+            raw_po_st = str(p.po_status or "").strip().lower()
+            status_display = "Closed" if raw_po_st in ("closed", "finally closed") else "Open"
 
+            # Compute PO Amend total amount from telecom_indus_po line items for this PO/site
+            amend_amt_val = 0.0
+            try:
+                po_lines_for_amt = self.db.query(TelecomIndusPo).filter(
+                    func.lower(func.trim(TelecomIndusPo.po_no)) == po_key
+                )
+                if site_key:
+                    po_lines_for_amt = po_lines_for_amt.filter(
+                        func.lower(func.trim(TelecomIndusPo.site_id)) == site_key
+                    )
+                for li_a in po_lines_for_amt.all():
+                    lr = float(li_a.po_rate or 0)
+                    lpq = float(li_a.po_qty or 0)
+                    ljq = float(li_a.jms_qty if li_a.jms_qty is not None else lpq)
+                    ldiff = lpq - ljq
+                    aq = float(li_a.po_amendment_qty) if (li_a.po_amendment_qty is not None and float(li_a.po_amendment_qty) > 0) else (abs(ldiff) if ldiff < 0 else ljq)
+                    amend_amt_val += lr * aq
+            except Exception:
+                amend_amt_val = float(p.po_amount or 0)
+            if amend_amt_val <= 0 and p.po_amount is not None:
+                amend_amt_val = float(p.po_amount)
 
-
-
-
-
-            formatted_amount = f"₹ {float(p.po_amount):,.2f}" if p.po_amount is not None else "₹ 0.00"
+            formatted_amount = f"{amend_amt_val:,.2f}"
 
 
 
@@ -3247,7 +3262,7 @@ class CommercialProjectService:
 
 
 
-                poAmount=float(p.po_amount) if p.po_amount is not None else 0.0,
+                poAmount=amend_amt_val,
 
 
 
@@ -3665,127 +3680,49 @@ class CommercialProjectService:
 
 
 
-        exp_subquery = (
+        # Match expenses linked by po_no OR site_id with spent amount > 0
+        all_exps = self.db.query(
+            ProjectExpense.po_no,
+            ProjectExpense.site_id,
+            ProjectExpense.amount,
+        ).all()
+        exp_sum_by_po: Dict[str, float] = {}
+        exp_sum_by_site: Dict[str, float] = {}
+        for e_po, e_sid, e_amt in all_exps:
+            val = float(e_amt or 0)
+            if val <= 0:
+                continue
+            epk = str(e_po or "").strip().lower()
+            esk = str(e_sid or "").strip().lower()
+            if epk:
+                exp_sum_by_po[epk] = exp_sum_by_po.get(epk, 0.0) + val
+            if esk:
+                exp_sum_by_site[esk] = exp_sum_by_site.get(esk, 0.0) + val
 
-
-
-            self.db.query(
-
-
-
-                ProjectExpense.po_no.label("exp_po_no"),
-
-
-
-                func.sum(func.coalesce(ProjectExpense.amount, 0)).label("spent_amount"),
-
-
-
-                func.count(ProjectExpense.expense_management_id).label("exp_count")
-
-
-
-            )
-
-
-
+        closed_no_wcc_projects = (
+            self.db.query(TelecomProject)
             .filter(
-
-
-
-                ProjectExpense.po_no.isnot(None),
-
-
-
-                func.trim(ProjectExpense.po_no) != ""
-
-
-
-            )
-
-
-
-            .group_by(ProjectExpense.po_no)
-
-
-
-            .having(func.sum(func.coalesce(ProjectExpense.amount, 0)) > 0)
-
-
-
-            .subquery()
-
-
-
-        )
-
-
-
-
-
-
-
-        query = (
-
-
-
-            self.db.query(
-
-
-
-                TelecomProject,
-
-
-
-                exp_subquery.c.spent_amount
-
-
-
-            )
-
-
-
-            .join(exp_subquery, exp_subquery.c.exp_po_no == TelecomProject.po_no)
-
-
-
-            .filter(
-
-
-
                 func.trim(func.lower(TelecomProject.po_status)).in_(["closed", "finally closed"]),
-
-
-
                 or_(TelecomProject.wcc_no.is_(None), func.trim(TelecomProject.wcc_no) == ""),
-
-
-
                 TelecomProject.wcc_submission_date.is_(None),
-
-
-
-                TelecomProject.wcc_approved_date.is_(None)
-
-
-
+                TelecomProject.wcc_approved_date.is_(None),
             )
-
-
-
             .order_by(TelecomProject.project_id.asc())
-
-
-
+            .all()
         )
 
-
-
-
-
-
-
-        rows = query.all()
+        rows = []
+        for proj in closed_no_wcc_projects:
+            t_low = str(proj.current_task or "").strip().lower()
+            if any(k in t_low for k in ("wcc", "invoice", "receivable")):
+                continue
+            pk = str(proj.po_no or "").strip().lower()
+            sk = str(proj.site_id or "").strip().lower()
+            spent = exp_sum_by_po.get(pk, 0.0)
+            if spent <= 0 and sk:
+                spent = exp_sum_by_site.get(sk, 0.0)
+            if spent > 0:
+                rows.append((proj, spent))
 
 
 

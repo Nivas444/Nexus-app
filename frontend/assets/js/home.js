@@ -5123,6 +5123,14 @@ window.handleJmsDetailSubmitClick = async function() {
       return;
     }
 
+    // Stage 2 -> Stage 3: Commercial clicks Submit on 'JMS To Be Validate' -> open Select Work Type tab first
+    if (currentRole !== 'Project Manager' && taskStr === 'jms to be validate') {
+      if (typeof openJmsSelectWorkTypeModal === 'function') {
+        openJmsSelectWorkTypeModal();
+        return;
+      }
+    }
+
     if (poNo && typeof NexusApi !== 'undefined' && NexusApi.commercial?.jms?.submitJms) {
       try {
         await NexusApi.commercial.jms.submitJms(poNo, siteId);
@@ -5423,11 +5431,13 @@ async function loadCommercialPoAmendFromApi() {
           if (String(taskVal).trim().toLowerCase() === 'po amend to be submit') {
             taskVal = "To Be Submit";
           }
+          const rawPoSt = String(live.poStatus || '').trim().toLowerCase();
+          const normPoStatus = (rawPoSt === 'closed' || rawPoSt === 'finally closed') ? 'Closed' : 'Open';
           return {
             id: live.id || `poamend-live-${idx + 1}`,
             date: live.date || "",
             poNo: live.poNo || "",
-            poStatus: live.poStatus || "Amend Requested",
+            poStatus: normPoStatus,
             projectId: live.projectId || "",
             siteId: live.siteId || "",
             siteName: live.siteName || "",
@@ -5435,7 +5445,7 @@ async function loadCommercialPoAmendFromApi() {
             subProjectType: live.subProjectType || "",
             task: taskVal,
             ageing: live.ageing || "0 Days",
-            amount: live.amount || (typeof formatIndianCurrency === 'function' ? formatIndianCurrency(rawAmt) : "0.00"),
+            amount: formatJmsSum(rawAmt),
             rawAmount: rawAmt,
             poAmendmentRefId: live.poAmendmentRefId || null,
             poRevNo: live.poRevNo || null,
@@ -7275,29 +7285,29 @@ async function loadPoAmendDetailFromApi(poNo, siteId) {
         const parentRow = (typeof commercialPoAmendData !== 'undefined' ? commercialPoAmendData : []).find(
           r => r.poNo === poNo || String(r.id) === String(selectedPoAmendRowId)
         );
-        const isParentToBeSubmit = (parentRow && String(parentRow.task).toLowerCase().includes('to be submit')) ||
-                                    (window.currentPoAmendParentTask && String(window.currentPoAmendParentTask).toLowerCase().includes('to be submit'));
-        const isParentRejected = (parentRow && String(parentRow.task).toLowerCase().includes('reject')) ||
-                                  (window.currentPoAmendParentTask && String(window.currentPoAmendParentTask).toLowerCase().includes('reject'));
+        const resTaskLow = String(res.task || '').trim().toLowerCase();
+        const isBackendApprovalPending = resTaskLow.includes('pending') || resTaskLow.includes('approval');
+        const isBackendRejected = resTaskLow.includes('reject');
+        const isParentToBeSubmit = !isBackendApprovalPending && !isBackendRejected && (
+          (parentRow && String(parentRow.task).toLowerCase().includes('to be submit')) ||
+          (window.currentPoAmendParentTask && String(window.currentPoAmendParentTask).toLowerCase().includes('to be submit'))
+        );
+        const isParentRejected = isBackendRejected ||
+          (parentRow && String(parentRow.task).toLowerCase().includes('reject')) ||
+          (window.currentPoAmendParentTask && String(window.currentPoAmendParentTask).toLowerCase().includes('reject'));
 
-        // If this row has task 'To Be Submit', preserve that task and subpage type.
-        // Merely opening or viewing the subpage and going back must NOT change the row's task status.
-        if (isParentToBeSubmit) {
-          window.currentPoAmendParentTask = 'To Be Submit';
-          currentPoAmendSubpageType = 'to_be_submit';
-        } else if (isParentRejected || (res.task && String(res.task).toLowerCase().includes('reject'))) {
+        if (isBackendApprovalPending) {
+          window.currentPoAmendParentTask = 'Approval Pending';
+          currentPoAmendSubpageType = 'pending_with_indus';
+        } else if (isParentRejected) {
           window.currentPoAmendParentTask = 'Rejected';
           currentPoAmendSubpageType = 'rejected';
+        } else if (isParentToBeSubmit) {
+          window.currentPoAmendParentTask = 'To Be Submit';
+          currentPoAmendSubpageType = 'to_be_submit';
         } else if (res.task) {
           window.currentPoAmendParentTask = res.task;
-          const taskStr = String(res.task).toLowerCase().trim();
-          if (taskStr.includes('reject')) {
-            currentPoAmendSubpageType = 'rejected';
-          } else if (taskStr.includes('pending')) {
-            currentPoAmendSubpageType = 'pending_with_indus';
-          } else {
-            currentPoAmendSubpageType = 'to_be_submit';
-          }
+          currentPoAmendSubpageType = 'to_be_submit';
         }
 
         if (res.hasMergedDocument !== undefined) {
@@ -8075,31 +8085,36 @@ window.submitPoAmendIdModal = async function() {
     closePoAmendIdModal();
 
     const submittedRefId = refId;
-    const succMsg = `PO Amendment (${submittedRefId}) submitted successfully!`;
+    const succMsg = `PO Amendment (${submittedRefId}) submitted successfully! Status changed to Approval Pending.`;
 
-    // Row task and status update ONLY when the user clicks Continue in the task completion popup
+    // Immediately update task to 'Approval Pending' (preserving Open/Closed poStatus)
+    const keepPoStatus = (parentRow && String(parentRow.poStatus || '').trim().toLowerCase() === 'closed') ? 'Closed' : 'Open';
+    if (parentRow) {
+      parentRow.task = 'Approval Pending';
+      parentRow.poStatus = keepPoStatus;
+      parentRow.poAmendmentRefId = submittedRefId;
+    }
+    window.currentPoAmendParentTask = 'Approval Pending';
+    currentPoAmendSubpageType = 'pending_with_indus';
+    window.currentPoAmendRefId = submittedRefId;
+
+    if (typeof commercialPoAmendData !== 'undefined') {
+      const pIdx = commercialPoAmendData.findIndex(r => r.poNo === poNo || String(r.id) === String(selectedPoAmendRowId));
+      if (pIdx !== -1) {
+        commercialPoAmendData[pIdx].task = 'Approval Pending';
+        commercialPoAmendData[pIdx].poStatus = (String(commercialPoAmendData[pIdx].poStatus || '').trim().toLowerCase() === 'closed') ? 'Closed' : 'Open';
+        commercialPoAmendData[pIdx].poAmendmentRefId = submittedRefId;
+      }
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('commercialPoAmendData', JSON.stringify(commercialPoAmendData));
+      }
+    }
+
     const onContinueTaskCompletion = () => {
-      if (parentRow) {
-        parentRow.task = 'Approval Pending';
-        parentRow.poStatus = 'Under Review';
-        parentRow.poAmendmentRefId = submittedRefId;
-      }
-      window.currentPoAmendParentTask = 'Approval Pending';
-      window.currentPoAmendRefId = submittedRefId;
-
-      if (typeof commercialPoAmendData !== 'undefined') {
-        const pIdx = commercialPoAmendData.findIndex(r => r.poNo === poNo || String(r.id) === String(selectedPoAmendRowId));
-        if (pIdx !== -1) {
-          commercialPoAmendData[pIdx].task = 'Approval Pending';
-          commercialPoAmendData[pIdx].poStatus = 'Under Review';
-          commercialPoAmendData[pIdx].poAmendmentRefId = submittedRefId;
-        }
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem('commercialPoAmendData', JSON.stringify(commercialPoAmendData));
-        }
-      }
-
       backToPoAmendList();
+      if (typeof loadCommercialPoAmendFromApi === 'function') {
+        loadCommercialPoAmendFromApi().catch(() => {});
+      }
     };
 
     if (typeof showSvgSuccessPopup === 'function') {
@@ -8228,7 +8243,7 @@ window.submitPoAmendStatusModal = async function() {
                 ...removed,
                 id: `wcc-${Date.now()}`,
                 task: 'WCC to be submit',
-                poStatus: 'WCC Requested'
+                poStatus: (String(removed.poStatus || '').trim().toLowerCase() === 'closed') ? 'Closed' : 'Open'
               });
             }
             if (typeof localStorage !== 'undefined') {
@@ -51819,7 +51834,7 @@ function applyFiltersAndRender() {
             </tr>
           `;
         }
-      } else if (allHighlighted) {
+      } else if (allHighlighted || currentDataset.some(r => r.selected)) {
         rowsHtml += `
           <tr id="rowPoAmendDetailSubmitAction" style="background: transparent; border: none !important;">
             <td colspan="9" style="text-align: center; padding: 24px 0 16px 0; border: none !important; border-bottom: none !important; border-top: none !important; background: transparent !important;">
@@ -73416,62 +73431,25 @@ window.submitWorkTypeSelection = async function() {
           }
         }
 
-        // Determine destination: "po_amend", "wcc", or "mixed"
-        const isPoAmend = res.destination === 'po_amend' || res.destination === 'mixed' || (res.task && res.task.toLowerCase().includes('amend'));
-        const isWcc = res.destination === 'wcc' || res.destination === 'mixed' || (res.task && res.task.toLowerCase().includes('wcc'));
-        const targetTask = res.task || (res.destination === 'po_amend' ? 'To Be Submit' : 'WCC to be submit');
-        const targetStatus = res.status || targetTask;
+        // Stage 2 -> Stage 3: Select Works moves row to Project Login JMS ('Approval Pending')
+        const targetTask = (res && res.task) ? res.task : 'Approval Pending';
+        window.selectedJmsParentTask = targetTask;
+        window._commercialJmsLoadedFromApi = false;
 
-        // Update in commercialWorklistData (New Project)
         if (typeof commercialWorklistData !== 'undefined' && Array.isArray(commercialWorklistData)) {
           const npRow = commercialWorklistData.find(r => r.poNo === poNo || String(r.id) === String(selectedJmsRowId));
           if (npRow) {
             npRow.task = targetTask;
             npRow.current_task = targetTask;
-            npRow.poStatus = targetStatus;
+            npRow.pendingWith = 'Project Manager';
           }
         }
-
-        // Update in commercialPoAmendData and commercialWccData
-        if (isPoAmend && typeof commercialPoAmendData !== 'undefined') {
-          const existingAmend = commercialPoAmendData.find(r => r.poNo === poNo || String(r.id) === String(selectedJmsRowId));
-          if (existingAmend) {
-            existingAmend.task = 'To Be Submit';
-            existingAmend.poStatus = 'To Be Submit';
-          } else {
-            commercialPoAmendData.unshift({
-              id: `poamend-${Date.now()}`,
-              poNo: poNo,
-              siteId: siteId || '',
-              task: 'To Be Submit',
-              poStatus: 'To Be Submit',
-              date: new Date().toLocaleDateString('en-GB')
-            });
-          }
-        }
-        if (isWcc && typeof commercialWccData !== 'undefined') {
-          const existingWcc = commercialWccData.find(r => r.poNo === poNo || String(r.id) === String(selectedJmsRowId));
-          if (existingWcc) {
-            existingWcc.task = 'WCC to be submit';
-          } else {
-            commercialWccData.unshift({
-              id: `wcc-${Date.now()}`,
-              poNo: poNo,
-              siteId: siteId || '',
-              task: 'WCC to be submit',
-              date: new Date().toLocaleDateString('en-GB')
-            });
-          }
-        }
-
-        if (typeof syncCommercialPoAmendDataWithNewProject === 'function') syncCommercialPoAmendDataWithNewProject();
-        if (typeof syncCommercialWccDataWithNewProject === 'function') syncCommercialWccDataWithNewProject();
 
         if (typeof loadCommercialProjectsFromApi === 'function') {
           await loadCommercialProjectsFromApi();
         }
 
-        const successMsg = `Moved to ${isPoAmend ? 'PO Amend' : 'WCC'} with status '${targetTask}'. 3-Page WCC merged PDF generated successfully!`;
+        const successMsg = `Moved to Project Login JMS with status '${targetTask}'. 3-Page WCC merged PDF generated successfully!`;
         if (typeof showSvgSuccessPopup === 'function') {
           showSvgSuccessPopup(successMsg, 'Task Completed');
         } else {

@@ -4759,56 +4759,14 @@ class WccPdfService:
         proj.jms_merged_document = final_merged_pdf
         proj.jms_merged_documents = final_merged_pdf
 
-        if not proj.wcc_no:
-            proj.wcc_no = f"WCC-{po_no}"
-        proj.wcc_submission_date = date.today()
-
-        # Route to PO Amend or WCC based on PO material difference
-        lines = self.project_db.query(TelecomIndusPo).filter(
-            TelecomIndusPo.po_no == po_no,
-            TelecomIndusPo.site_id == actual_site_id
-        ).all()
-
-        has_po_amend = False
-        has_wcc = False
-        for l in lines:
-            p_qty = Decimal(str(l.po_qty or 0))
-            j_qty = Decimal(str(l.jms_qty if l.jms_qty is not None else p_qty))
-            p_diff = p_qty - j_qty
-
-            # Priority 1: Negative PO Difference (PO Qty - JMS Qty < 0) routes to PO Amend
-            if p_diff < Decimal("0"):
-                has_po_amend = True
-                l.po_amendment_type = "To Be Submit"
-                l.po_amendment_qty = abs(p_diff)
-            # Priority 2: Non-zero JMS Qty (and not negative PO Diff) routes to WCC
-            elif j_qty != Decimal("0"):
-                has_wcc = True
-                l.po_amendment_type = "WCC to be submit"
-                l.po_amendment_qty = Decimal("0.00")
-            else:
-                # PO Difference >= 0 and JMS Qty == 0 -> Not routed to WCC or PO Amend
-                l.po_amendment_type = None
-                l.po_amendment_qty = Decimal("0.00")
-
-        if has_po_amend and has_wcc:
-            destination = "mixed"
-            proj.current_task = "WCC to be submit / To Be Submit"
-            proj.project_status = "WCC to be submit / To Be Submit"
-            proj.po_status = "To Be Submit"
-        elif has_po_amend:
-            destination = "po_amend"
-            proj.current_task = "To Be Submit"
-            proj.project_status = "To Be Submit"
-            proj.po_status = "To Be Submit"
-        elif has_wcc:
-            destination = "wcc"
-            proj.current_task = "WCC to be submit"
-            proj.project_status = "WCC to be submit"
-        else:
-            destination = "wcc"
-            proj.current_task = "WCC to be submit"
-            proj.project_status = "WCC to be submit"
+        # After Commercial submits Select Work Type in 'JMS To Be Validate':
+        # Move to Project Login -> JMS with task 'Approval Pending' (do NOT set wcc_no or overwrite po_status)
+        destination = "pm_jms"
+        proj.current_task = "Approval Pending"
+        proj.project_status = "Approval Pending"
+        proj.pending_with = "Project Manager"
+        if str(proj.po_status or "").strip().lower() != "closed":
+            proj.po_status = "Open"
 
         self.project_db.commit()
         self.project_db.refresh(wcc_merged_doc)
@@ -4820,7 +4778,7 @@ class WccPdfService:
 
         return {
             "success": True,
-            "message": f"Select Works submitted successfully. Routed to {'PO Amend' if destination == 'po_amend' else 'WCC'} with status '{proj.current_task}'. 3-Page WCC & merged PDF generated ({total_pages} pages).",
+            "message": f"Select Works submitted successfully. Moved to Project Login JMS with status 'Approval Pending'. 3-Page WCC & merged PDF generated ({total_pages} pages).",
             "poNo": po_no,
             "siteId": actual_site_id,
             "projectId": proj.project_code or f"PRJ-{proj.project_id}",

@@ -4577,6 +4577,7 @@ function getJmsDetailItems(rowId) {
 
 window.openJmsDetailPage = function(rowId) {
   selectedJmsRowId = rowId;
+  window.jmsDetailPayableAmount = 0;
   const parentInDataset = (typeof currentDataset !== 'undefined' && Array.isArray(currentDataset))
     ? currentDataset.find(r => String(r.id) === String(rowId))
     : null;
@@ -4720,11 +4721,18 @@ async function loadJmsDetailFromApi(poNo, siteId) {
         if (totalEl) {
           totalEl.textContent = formatJmsSum(res.totalJmsAmount || 0);
         }
+        window.jmsDetailPayableAmount = Number(res.totalExpenseAmount) || 0;
         const payEl = document.getElementById('lblJmsDetailPayableAmount');
         if (payEl) {
-          payEl.textContent = formatJmsSum(res.totalExpenseAmount || 0);
+          payEl.textContent = formatJmsSum(window.jmsDetailPayableAmount);
         }
 
+        if (typeof renderWorklistToolbar === 'function') {
+          renderWorklistToolbar();
+        }
+        if (typeof renderWorklistTableHeader === 'function') {
+          renderWorklistTableHeader();
+        }
         if (typeof applyFiltersAndRender === 'function') {
           applyFiltersAndRender();
         }
@@ -39701,11 +39709,15 @@ function loadWorklistDataset() {
         try { window.selectedJmsParentTask = sessionStorage.getItem('selectedJmsParentTask'); } catch(e) {}
       }
       if (role === 'Project Manager') {
-        const rawT = String(window.selectedJmsParentTask || '').toLowerCase();
-        if (!rawT.includes('reject')) {
+        const rawT = String(window.selectedJmsParentTask || '').trim().toLowerCase();
+        if (rawT.includes('reject')) {
+          window.selectedJmsParentTask = 'Rejected';
+        } else if (rawT.includes('validate')) {
+          window.selectedJmsParentTask = 'JMS To Be Validate';
+        } else if (rawT.includes('pending') || rawT.includes('approval')) {
           window.selectedJmsParentTask = 'Approval Pending';
         } else {
-          window.selectedJmsParentTask = 'Rejected';
+          window.selectedJmsParentTask = 'JMS To Be Validate';
         }
       }
       const parentId = selectedJmsRowId || (currentDataset && currentDataset[0] ? currentDataset[0].id : (commercialJmsData && commercialJmsData[0] ? commercialJmsData[0].id : 'jms-1'));
@@ -44530,7 +44542,7 @@ function renderWorklistToolbar() {
           </div>
             <div class="metric-item" style="display: flex; align-items: center; gap: 8px; margin-left: 12px; cursor: pointer;" title="Payable Amount (Open Project Expenses)" onclick="openJmsPayableExpensesModal()">
               <img src="icons/red payment.svg" alt="Payable" width="28" height="28" style="vertical-align: middle; cursor: pointer;">
-              <span id="lblJmsDetailPayableAmount" style="font-size: 15px; font-weight: 700; color: #dc2626; letter-spacing: 0.3px; cursor: pointer; text-decoration: underline;">0.00</span>
+              <span id="lblJmsDetailPayableAmount" style="font-size: 15px; font-weight: 700; color: #dc2626; letter-spacing: 0.3px; cursor: pointer; text-decoration: underline;">${formatJmsSum(window.jmsDetailPayableAmount || 0)}</span>
             </div>
         </div>
         <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px;">

@@ -61,11 +61,16 @@ class JmsService:
 
         cols = [TelecomProject, has_amend_expr, has_jms_expr]
         if include_expense_sum:
-            exp_subq = self.project_db.query(
-                func.coalesce(func.sum(ProjectExpense.amount), 0)
-            ).filter(ProjectExpense.po_no == po_no)
-            if site_id:
-                exp_subq = exp_subq.filter(ProjectExpense.site_id == site_id)
+            # Match Projects Module -> Expense page summation icon:
+            # SUM(COALESCE(approved_amount, amount, 0)) where po_no == po_no OR site_id == site_id
+            exp_val_expr = func.coalesce(ProjectExpense.approved_amount, ProjectExpense.amount, 0)
+            exp_subq = self.project_db.query(func.coalesce(func.sum(exp_val_expr), 0))
+            if po_no and site_id:
+                exp_subq = exp_subq.filter(or_(ProjectExpense.po_no == str(po_no).strip(), ProjectExpense.site_id == str(site_id).strip()))
+            elif po_no:
+                exp_subq = exp_subq.filter(ProjectExpense.po_no == str(po_no).strip())
+            elif site_id:
+                exp_subq = exp_subq.filter(ProjectExpense.site_id == str(site_id).strip())
             cols.append(exp_subq.scalar_subquery().label("total_exp"))
 
         query = self.project_db.query(*cols).filter(TelecomProject.po_no == po_no)
@@ -75,11 +80,14 @@ class JmsService:
         if not row:
             exp_val = Decimal("0")
             if include_expense_sum:
-                exp_q = self.project_db.query(
-                    func.coalesce(func.sum(ProjectExpense.amount), 0)
-                ).filter(ProjectExpense.po_no == po_no)
-                if site_id:
-                    exp_q = exp_q.filter(ProjectExpense.site_id == site_id)
+                exp_val_expr = func.coalesce(ProjectExpense.approved_amount, ProjectExpense.amount, 0)
+                exp_q = self.project_db.query(func.coalesce(func.sum(exp_val_expr), 0))
+                if po_no and site_id:
+                    exp_q = exp_q.filter(or_(ProjectExpense.po_no == str(po_no).strip(), ProjectExpense.site_id == str(site_id).strip()))
+                elif po_no:
+                    exp_q = exp_q.filter(ProjectExpense.po_no == str(po_no).strip())
+                elif site_id:
+                    exp_q = exp_q.filter(ProjectExpense.site_id == str(site_id).strip())
                 exp_val = Decimal(str(exp_q.scalar() or 0))
             return None, False, False, exp_val
 
@@ -104,9 +112,13 @@ class JmsService:
         total_material_amount = Decimal("0.00")
         mat_net_by_key: Dict[str, Decimal] = {}
         try:
-            mq = self.project_db.query(ProjectMaterial).filter(ProjectMaterial.po_no == po_no)
-            if site_id:
-                mq = mq.filter(ProjectMaterial.site_id == site_id)
+            mq = self.project_db.query(ProjectMaterial)
+            if po_no and site_id:
+                mq = mq.filter(or_(ProjectMaterial.po_no == str(po_no).strip(), ProjectMaterial.site_id == str(site_id).strip()))
+            elif po_no:
+                mq = mq.filter(ProjectMaterial.po_no == str(po_no).strip())
+            elif site_id:
+                mq = mq.filter(ProjectMaterial.site_id == str(site_id).strip())
             mat_rows = mq.all()
             for m in mat_rows:
                 disp_q = Decimal(str(m.dispatched_qty or 0))

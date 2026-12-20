@@ -1248,6 +1248,98 @@ window.loadMisWorklistFromApi = async function(forceRefresh = false) {
   }
 };
 
+window.misPtwSelectedRowIds = window.misPtwSelectedRowIds || new Set();
+window.misPtwEditingMode = false;
+
+window.toggleMisPtwRowSelect = function(rowId) {
+  const key = String(rowId || '');
+  if (!key) return;
+  if (!(window.misPtwSelectedRowIds instanceof Set)) {
+    window.misPtwSelectedRowIds = new Set();
+  }
+  if (window.misPtwSelectedRowIds.has(key)) {
+    window.misPtwSelectedRowIds.delete(key);
+  } else {
+    window.misPtwSelectedRowIds.add(key);
+  }
+  if (window.misPtwSelectedRowIds.size === 0) {
+    window.misPtwEditingMode = false;
+  }
+  if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
+  if (typeof renderWorklistTableBody === 'function') renderWorklistTableBody();
+};
+
+window.toggleMisPtwEditOrSave = async function() {
+  if (!(window.misPtwSelectedRowIds instanceof Set) || window.misPtwSelectedRowIds.size === 0) {
+    if (typeof showToast === 'function') showToast('Please select a row first.');
+    return;
+  }
+  if (!window.misPtwEditingMode) {
+    window.misPtwEditingMode = true;
+    if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
+    if (typeof renderWorklistTableBody === 'function') renderWorklistTableBody();
+    const firstKey = Array.from(window.misPtwSelectedRowIds)[0];
+    const firstRow = (window.misPtwDataStore || []).find(r => String(r.id) === firstKey);
+    if (firstRow) {
+      const inp = document.getElementById(`inpMisPtwId_${firstRow.taskId || firstRow.id || ''}_${firstRow.ptwKey || 'e'}`);
+      if (inp) setTimeout(() => inp.focus(), 30);
+    }
+    return;
+  }
+
+  // Save all selected rows currently being edited
+  const selectedIds = Array.from(window.misPtwSelectedRowIds);
+  const rowsToSave = (window.misPtwDataStore || []).filter(r => selectedIds.includes(String(r.id)) && r.taskId && r.ptwKey);
+  if (rowsToSave.length === 0) {
+    window.misPtwEditingMode = false;
+    window.misPtwSelectedRowIds.clear();
+    if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
+    if (typeof renderWorklistTableBody === 'function') renderWorklistTableBody();
+    return;
+  }
+
+  const token = localStorage.getItem('nexus_access_token') || sessionStorage.getItem('nexus_access_token') || '';
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  try {
+    let savedCount = 0;
+    for (const r of rowsToSave) {
+      const inputId = `inpMisPtwId_${r.taskId || r.id || ''}_${r.ptwKey || 'e'}`;
+      const inp = document.getElementById(inputId);
+      const ptwVal = inp ? String(inp.value || '').trim() : String(r.ptwNumber || r.ptwNo || '').trim();
+      const res = await fetch(`/api/v1/commercial/mis/ptw/${encodeURIComponent(r.taskId)}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ ptwKey: r.ptwKey, ptwType: r.ptwType || '', ptwId: ptwVal })
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.detail || `Failed to save PTW ID (${res.status})`);
+      }
+      const json = await res.json();
+      r.ptwNumber = json.ptwNumber || '';
+      r.ptwNo = json.ptwNumber || '';
+      r.ptwStatus = json.ptwStatus || (ptwVal ? 'Issued' : 'Pending');
+      savedCount++;
+    }
+    window.misPtwEditingMode = false;
+    window.misPtwSelectedRowIds.clear();
+    if (typeof loadWorklistDataset === 'function') loadWorklistDataset();
+    if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
+    if (typeof renderWorklistTableBody === 'function') renderWorklistTableBody();
+    if (typeof showSvgSuccessPopup === 'function') {
+      showSvgSuccessPopup(`PTW details saved successfully (${savedCount} row${savedCount === 1 ? '' : 's'})!`, 'Task Completed');
+    } else if (typeof showToast === 'function') {
+      showToast('PTW ID saved successfully.');
+    }
+  } catch (err) {
+    console.error('Error saving MIS PTW ID:', err);
+    if (typeof showSvgErrorPopup === 'function') showSvgErrorPopup(err.message || 'Failed to save PTW ID.', 'Error Message!');
+    else if (typeof showToast === 'function') showToast(err.message || 'Failed to save PTW ID.');
+  }
+};
+
 window.saveMisPtwNumber = async function(taskId, ptwKey, inputId) {
   const inp = document.getElementById(inputId);
   const ptwVal = inp ? String(inp.value || '').trim() : '';
@@ -43593,12 +43685,22 @@ function renderWorklistToolbar() {
     toolbar.style.height = '52px';
     toolbar.style.minHeight = '52px';
     toolbar.style.boxSizing = 'border-box';
+    const isPtwView = (currentWorklistView !== 'qa');
+    const hasSelectedPtw = isPtwView && (window.misPtwSelectedRowIds instanceof Set) && window.misPtwSelectedRowIds.size > 0;
+    const isEditingPtw = hasSelectedPtw && Boolean(window.misPtwEditingMode);
     toolbar.innerHTML = `
       <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px; min-height: 36px;"></div>
       <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto; min-height: 36px;">
+        ${hasSelectedPtw ? `
+        <button type="button" class="toolbar-icon-btn" id="btnMisPtwEditSave" title="${isEditingPtw ? 'Save' : 'Edit'}" aria-label="${isEditingPtw ? 'Save' : 'Edit'}"
+          style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
+          onclick="if(typeof window.toggleMisPtwEditOrSave==='function'){window.toggleMisPtwEditOrSave();}">
+          <img src="${isEditingPtw ? 'icons/Save.svg' : 'icons/Edit.svg'}" alt="${isEditingPtw ? 'Save' : 'Edit'}" width="28" height="28">
+        </button>
+        ` : ''}
         <button type="button" class="toolbar-icon-btn" id="btnMisRefresh" title="Refresh"
           style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
-          onclick="if(typeof window.loadMisWorklistFromApi==='function'){window.loadMisWorklistFromApi(true);}else{handlePageRefresh();}">
+          onclick="if(typeof window.loadMisWorklistFromApi==='function'){window.misPtwEditingMode=false; if(window.misPtwSelectedRowIds) window.misPtwSelectedRowIds.clear(); window.loadMisWorklistFromApi(true);}else{handlePageRefresh();}">
           <img src="icons/Refresh.svg" alt="Refresh" width="28" height="28">
         </button>
       </div>
@@ -45750,6 +45852,7 @@ function renderWorklistTableHead() {
     } else {
       thead.innerHTML = `
         <tr class="master-view-header">
+          <th style="width: 8ch; ${thStyle}"><span>Select</span></th>
           <th style="width: 12ch; ${thStyle}"><span>Date</span></th>
           <th style="width: 22ch; ${thStyle}"><span>Site Name</span></th>
           <th style="width: 14ch; ${thStyle}"><span>Site ID</span></th>
@@ -48711,7 +48814,7 @@ function applyFiltersAndRender() {
     const rows = Array.isArray(currentDataset) ? currentDataset : [];
     filteredDataset = rows;
     const isQa = (currentWorklistView === 'qa');
-    const colSpan = isQa ? 9 : 10;
+    const colSpan = isQa ? 9 : 11;
     if (rows.length === 0) {
       tbody.innerHTML = `
         <tr>
@@ -48737,13 +48840,22 @@ function applyFiltersAndRender() {
         </tr>
       `).join('');
     } else {
+      const selSet = (window.misPtwSelectedRowIds instanceof Set) ? window.misPtwSelectedRowIds : new Set();
       tbody.innerHTML = rows.map(r => {
+        const rowIdStr = String(r.id || '');
+        const safeRowId = rowIdStr.replace(/'/g, "\\'");
+        const isSelected = selSet.has(rowIdStr);
         const safePtwVal = String(r.ptwNumber || r.ptwNo || '').replace(/"/g, '&quot;');
         const inputId = `inpMisPtwId_${r.taskId || r.id || ''}_${r.ptwKey || 'e'}`;
         const hasTaskLink = Boolean(r.taskId && r.ptwKey);
-        const statusColor = (String(r.ptwStatus || '').toLowerCase() === 'issued') ? '#16a34a' : '#d97706';
+        const isEditingThisRow = isSelected && Boolean(window.misPtwEditingMode) && hasTaskLink;
         return `
-        <tr data-row-id="${r.id || ''}">
+        <tr data-row-id="${rowIdStr}">
+          <td style="text-align: center !important; padding: 10px 8px;">
+            <input type="checkbox" ${isSelected ? 'checked' : ''}
+              onclick="event.stopPropagation(); toggleMisPtwRowSelect('${safeRowId}');"
+              style="width: 16px; height: 16px; cursor: pointer; accent-color: #00cba0;">
+          </td>
           <td style="text-align: center !important; padding: 10px 8px;">${r.date || ''}</td>
           <td style="text-align: left !important; padding: 10px 12px; font-weight: 500;">${r.siteName || ''}</td>
           <td style="text-align: center !important; padding: 10px 8px;">${r.siteId || ''}</td>
@@ -48751,20 +48863,14 @@ function applyFiltersAndRender() {
           <td style="text-align: center !important; padding: 10px 8px;">${r.projectType || ''}</td>
           <td style="text-align: left !important; padding: 10px 10px;">${r.subProjectType || ''}</td>
           <td style="text-align: center !important; padding: 10px 8px; font-weight: 600;">${r.ptwType || ''}</td>
-          <td style="text-align: center !important; padding: 6px 8px;">
-            ${hasTaskLink ? `
-              <div style="display: inline-flex; align-items: center; gap: 6px; width: 100%; justify-content: center;">
-                <input type="text" id="${inputId}" value="${safePtwVal}" placeholder="Enter PTW ID"
-                  onkeydown="if(event.key==='Enter'){event.preventDefault(); saveMisPtwNumber(${Number(r.taskId)}, '${r.ptwKey}', '${inputId}');}"
-                  style="width: 120px; height: 30px; padding: 2px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.85rem; color: #0f172a; text-align: center; outline: none; box-sizing: border-box;">
-                <button type="button" onclick="saveMisPtwNumber(${Number(r.taskId)}, '${r.ptwKey}', '${inputId}')" title="Save PTW ID" aria-label="Save PTW ID"
-                  style="background: transparent; border: none; padding: 2px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;">
-                  <img src="icons/Save.svg" alt="Save" style="width: 18px; height: 18px; display: block;">
-                </button>
-              </div>
+          <td style="text-align: center !important; padding: ${isEditingThisRow ? '6px 8px' : '10px 8px'};">
+            ${isEditingThisRow ? `
+              <input type="text" id="${inputId}" value="${safePtwVal}" placeholder="Enter PTW ID"
+                onkeydown="if(event.key==='Enter'){event.preventDefault(); toggleMisPtwEditOrSave();}"
+                style="width: 130px; height: 30px; padding: 2px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.85rem; color: #0f172a; text-align: center; outline: none; box-sizing: border-box;">
             ` : (r.ptwNumber || r.ptwNo || '')}
           </td>
-          <td style="text-align: center !important; padding: 10px 8px; font-weight: 600; color: ${statusColor};">${r.ptwStatus || ''}</td>
+          <td style="text-align: center !important; padding: 10px 8px;">${r.ptwStatus || ''}</td>
           <td style="text-align: left !important; padding: 10px 10px;">${r.supervisor || r.updateBy || ''}</td>
         </tr>
       `;

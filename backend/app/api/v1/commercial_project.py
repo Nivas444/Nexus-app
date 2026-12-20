@@ -2036,6 +2036,94 @@ def list_dpr_records(
                 "hStagSupervisor": r.h_stag_supervisor or "",
                 "cPtwSupervisor": r.c_ptw_supervisor or ""
             })
+
+    # Include 'Project to be complete' tasks from `nexus_project.task` so DPR shows
+    # Date, PTW Type, PTW No (from MIS PTW page), and Supervisor in Update column.
+    if (po_no and po_no.strip()) or (site_id and site_id.strip()):
+        from sqlalchemy import func
+        from app.models.commercial_project import ProjectTask
+
+        tq = db.query(ProjectTask).filter(
+            func.lower(func.trim(ProjectTask.task_name)) == "project to be complete"
+        )
+        if po_no and po_no.strip():
+            tq = tq.filter(func.lower(func.trim(ProjectTask.po_no)) == po_no.strip().lower())
+        if site_id and site_id.strip():
+            tq = tq.filter(func.lower(func.trim(ProjectTask.site_id)) == site_id.strip().lower())
+        task_rows = tq.order_by(ProjectTask.id.asc()).all()
+
+        existing_by_date_type = {}
+        for d_item in data:
+            key = (str(d_item.get("date") or "").strip(), str(d_item.get("ptwType") or "").strip().upper())
+            if key[0] and key[1]:
+                existing_by_date_type[key] = d_item
+
+        for t in task_rows:
+            date_str = t.activity_date.strftime("%d/%m/%Y") if t.activity_date else ""
+            ptw_specs = [
+                ("e", "E-PTW", bool(t.e_ptw), t.e_ptw_id, t.eptw_name),
+                ("h", "H-PTW", bool(t.h_ptw), t.h_ptw_id, t.hptw_name),
+                ("m", "M-PTW", bool(t.m_ptw), t.m_ptw_id, t.mptw_name),
+            ]
+            enabled_specs = [s for s in ptw_specs if s[2]]
+            if not enabled_specs:
+                enabled_specs = [("none", "", True, None, t.supervisor_name)]
+
+            for ptw_key, ptw_label, _en, ptw_id_val, ptw_name_val in enabled_specs:
+                clean_ptw_id = str(ptw_id_val or "").strip()
+                clean_sup = str(ptw_name_val or "").strip() or str(t.supervisor_name or "").strip()
+                ptw_stat = ("Issued" if clean_ptw_id else "Pending") if ptw_label else ""
+
+                match_key = (date_str, ptw_label.upper())
+                if ptw_label and match_key in existing_by_date_type:
+                    target = existing_by_date_type[match_key]
+                    if clean_ptw_id:
+                        target["ptwNo"] = clean_ptw_id
+                        target["ptwNumber"] = clean_ptw_id
+                        target["ptwStatus"] = "Issued"
+                    if clean_sup:
+                        target["updateBy"] = clean_sup
+                        target["supervisor"] = clean_sup
+                        target["teamLeader"] = clean_sup
+                    continue
+
+                data.append({
+                    "id": f"task-{t.id}-{ptw_key}",
+                    "taskId": t.id,
+                    "ptwKey": ptw_key,
+                    "poNo": t.po_no or "",
+                    "siteId": t.site_id or "",
+                    "siteName": "",
+                    "projectCode": project_code or "",
+                    "projectId": project_code or "",
+                    "date": date_str,
+                    "ptwDate": date_str,
+                    "requestDate": date_str,
+                    "stage": "",
+                    "activity": "",
+                    "startPhoto": "",
+                    "endPhoto": "",
+                    "status": "",
+                    "ptwStatus": ptw_stat,
+                    "ptwType": ptw_label,
+                    "ptwNo": clean_ptw_id,
+                    "ptwNumber": clean_ptw_id,
+                    "updateBy": clean_sup,
+                    "photo": "",
+                    "projectType": "",
+                    "subProjectType": "",
+                    "supervisor": clean_sup,
+                    "teamLeader": clean_sup,
+                    "auditEngineer": "",
+                    "auditEngineerName": "",
+                    "auditEngineerContactNumber": "",
+                    "mobileNumber": "",
+                    "imapOffer": "",
+                    "checkIn": "",
+                    "checkOut": "",
+                    "taskname": "",
+                })
+
     return {"success": True, "count": len(data), "data": data}
 
 

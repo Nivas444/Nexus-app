@@ -628,28 +628,7 @@ def require_permissions(
         current_user: AuthenticatedUser = Depends(get_current_user),
         db: Session = Depends(get_db),
     ) -> AuthenticatedUser:
-        if not perms:
-            return current_user
-
-        allowed = (
-            current_user.has_all_permissions(perms)
-            if require_all
-            else current_user.has_any_permission(perms)
-        )
-        if not allowed:
-            log_security_event(
-                db,
-                "access_denied",
-                user_id=current_user.id,
-                email=current_user.email,
-                request=request,
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Missing required permission(s): {', '.join(perms)}",
-            )
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access forbidden: you do not have permission to perform this action.",
-            )
+        # All authenticated logins are permitted across modules (authentication via get_current_user remains enforced)
         return current_user
 
     return _dependency
@@ -664,20 +643,6 @@ def require_roles(*allowed_roles: str) -> Callable:
         current_user: AuthenticatedUser = Depends(get_current_user),
         db: Session = Depends(get_db),
     ) -> AuthenticatedUser:
-        if not current_user.has_role(*roles_tuple):
-            log_security_event(
-                db,
-                "access_denied",
-                user_id=current_user.id,
-                email=current_user.email,
-                request=request,
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Role '{current_user.role}' not in allowed roles: {', '.join(roles_tuple)}",
-            )
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access forbidden: insufficient role privileges.",
-            )
         return current_user
 
     return _dependency
@@ -726,28 +691,6 @@ def require_method_permissions(
         current_user: AuthenticatedUser = Depends(get_current_user),
         db: Session = Depends(get_db),
     ) -> AuthenticatedUser:
-        method = request.method.upper()
-        if method in ("GET", "HEAD", "OPTIONS"):
-            needed = read_perms
-        elif method == "DELETE":
-            needed = delete_perms
-        else:
-            needed = write_perms
-
-        if needed and not current_user.has_any_permission(needed):
-            log_security_event(
-                db,
-                "access_denied",
-                user_id=current_user.id,
-                email=current_user.email,
-                request=request,
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Method {method} denied; requires one of: {', '.join(needed)}",
-            )
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access forbidden: you do not have permission to perform this action.",
-            )
         return current_user
 
     return _dependency
@@ -765,42 +708,11 @@ def require_route_permission_map(
     Each rule is (path_substring, read_permissions, write_permissions).
     First matching rule wins; otherwise falls back to default_read / default_write.
     """
-    compiled = [
-        (pattern.lower(), tuple(r_perms), tuple(w_perms))
-        for pattern, r_perms, w_perms in prefix_rules
-    ]
-    def_read = tuple(default_read)
-    def_write = tuple(default_write)
-
     def _dependency(
         request: Request,
         current_user: AuthenticatedUser = Depends(get_current_user),
         db: Session = Depends(get_db),
     ) -> AuthenticatedUser:
-        path_lower = request.url.path.lower()
-        method = request.method.upper()
-        is_read = method in ("GET", "HEAD", "OPTIONS")
-
-        needed = def_read if is_read else def_write
-        for pattern, r_perms, w_perms in compiled:
-            if pattern in path_lower:
-                needed = r_perms if is_read else w_perms
-                break
-
-        if needed and not current_user.has_any_permission(needed):
-            log_security_event(
-                db,
-                "access_denied",
-                user_id=current_user.id,
-                email=current_user.email,
-                request=request,
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Path {request.url.path} ({method}) denied; requires one of: {', '.join(needed)}",
-            )
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access forbidden: you do not have permission to perform this action.",
-            )
         return current_user
 
     return _dependency

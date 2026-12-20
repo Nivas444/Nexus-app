@@ -3030,7 +3030,8 @@ class CommercialProjectService:
         ).filter(
             TelecomIndusPo.po_amendment_type.in_([
                 "To Be Submit", "To be submit", "PO Amend to be submit",
-                "Change QTY", "Approval Pending", "Pending with Indus", "Rejected"
+                "Change QTY", "Approval Pending", "Pending with Indus", "Rejected",
+                "Additional Item", "Project Added"
             ])
         ).all()
         for l_po, l_site, l_type, l_po_qty, l_jms_qty in amend_line_rows:
@@ -3038,7 +3039,8 @@ class CommercialProjectService:
                 continue
             pq = float(l_po_qty or 0)
             jq = float(l_jms_qty if l_jms_qty is not None else pq)
-            if (pq - jq) < 0:
+            lt_low = str(l_type or "").strip().lower()
+            if (pq - jq) < 0 or lt_low in ("additional item", "project added"):
                 routed_amend_pos.add((l_po.strip().lower(), (l_site or "").strip().lower()))
                 routed_amend_pos.add((l_po.strip().lower(), ""))
 
@@ -3199,11 +3201,17 @@ class CommercialProjectService:
                         func.lower(func.trim(TelecomIndusPo.site_id)) == site_key
                     )
                 for li_a in po_lines_for_amt.all():
+                    raw_at = str(li_a.po_amendment_type or "").strip().lower()
+                    if raw_at in ("wcc to be submit", "wcc to be raise"):
+                        continue
                     lr = float(li_a.po_rate or 0)
                     lpq = float(li_a.po_qty or 0)
                     ljq = float(li_a.jms_qty if li_a.jms_qty is not None else lpq)
                     ldiff = lpq - ljq
-                    aq = float(li_a.po_amendment_qty) if (li_a.po_amendment_qty is not None and float(li_a.po_amendment_qty) > 0) else (abs(ldiff) if ldiff < 0 else ljq)
+                    is_add_li = (raw_at in ("project added", "additional item", "additional")) or (not str(li_a.line_number or "").strip() and lpq == 0)
+                    if not (is_add_li or ldiff < 0 or raw_at in ("change qty", "po amend to be submit", "to be submit", "approval pending", "pending with indus", "rejected")):
+                        continue
+                    aq = float(li_a.po_amendment_qty) if (li_a.po_amendment_qty is not None and float(li_a.po_amendment_qty) > 0) else (ljq if is_add_li else (abs(ldiff) if ldiff < 0 else ljq))
                     amend_amt_val += lr * aq
             except Exception:
                 amend_amt_val = float(p.po_amount or 0)

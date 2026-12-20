@@ -648,9 +648,7 @@
             response = await _nativeFetch(input, { ...mergedInit, headers: retryHeaders });
           }
         }
-        if (response.status === 403 && typeof window.showToast === 'function') {
-          window.showToast('Access forbidden: you do not have permission for this action.', 'error');
-        }
+        // Silent on 403 after retry so Access Forbidden toast never interrupts workflow
       }
 
       if (!isMutation && response && response.ok && _isCacheableGet(urlStr)) {

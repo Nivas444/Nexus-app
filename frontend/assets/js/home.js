@@ -51703,15 +51703,9 @@ function applyFiltersAndRender() {
         const isAdditional = (row.amendmentType || '').toLowerCase().includes('additional');
 
         let lineNoCellHtml = row.lineNo || '';
-        if (isToBeSubmitTask && isAdditional) {
+        if (isAdditional && !isRejectedTask) {
           lineNoCellHtml = `
-            <button type="button" onclick="copyPoAmendItemCode('${(row.itemCode || '').replace(/'/g, "\\'")}'); event.stopPropagation();" title="Copy Item Code: ${row.itemCode || ''}" style="background: none; border: none; cursor: pointer; padding: 2px; display: inline-flex; align-items: center; justify-content: center;">
-              <img src="icons/Copy (1).svg" alt="Copy Item Code" width="18" height="18">
-            </button>
-          `;
-        } else if (isAdditional && !isRejectedTask) {
-          lineNoCellHtml = `
-            <input type="text" class="po-amend-line-input" value="${row.lineNo || ''}" onclick="event.stopPropagation();" onchange="updatePoAmendDetailLineNo('${row.id}', this.value, this)" onblur="updatePoAmendDetailLineNo('${row.id}', this.value, this)" style="width: 58px; text-align: center; border: 1.5px solid #00cba0; border-radius: 4px; padding: 3px 4px; font-size: 0.9rem; font-family: inherit; font-weight: 600; background: #ffffff; color: #0f172a; outline: none;" />
+            <input type="text" class="po-amend-line-input" value="${row.lineNo || ''}" placeholder="Line No" onclick="event.stopPropagation();" onchange="updatePoAmendDetailLineNo('${row.id}', this.value, this)" onblur="updatePoAmendDetailLineNo('${row.id}', this.value, this)" style="width: 64px; text-align: center; border: 1.5px solid #00cba0; border-radius: 4px; padding: 3px 4px; font-size: 0.9rem; font-family: inherit; font-weight: 600; background: #ffffff; color: #0f172a; outline: none;" />
           `;
         }
 

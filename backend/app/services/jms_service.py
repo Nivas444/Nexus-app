@@ -1065,16 +1065,31 @@ class JmsService:
 
                 # Calculate PO Difference = PO Qty - JMS Qty
                 po_diff = po_qty - jms_qty
+                raw_amend_t = str(item.po_amendment_type or "").strip().lower()
+                is_additional = (
+                    raw_amend_t in ("project added", "additional item", "additional")
+                    or (not str(item.line_number or "").strip() and po_qty == Decimal("0"))
+                )
 
-                # Smoothly move ALL rows from 'JMS To Be Process' directly to PO Amend ('To Be Submit')
-                # without splitting on PO Qty - JMS Qty; after PO Amend it moves to WCC.
-                destination = "po_amend"
-                task_status = "To Be Submit"
-                item.po_amendment_type = "To Be Submit"
-                item.po_amendment_qty = abs(po_diff) if po_diff < Decimal("0") else jms_qty
-                amend_type = "Change QTY"
-                amend_qty = float(item.po_amendment_qty)
-                po_amend_count += 1
+                # Line-item split routing from 'JMS To Be Process':
+                # - Additional items OR (PO Qty - JMS Qty < 0) -> PO Amend ('Additional Item' / 'To Be Submit')
+                # - Non-additional items with (PO Qty - JMS Qty >= 0) -> WCC ('WCC to be submit')
+                if is_additional or po_diff < Decimal("0"):
+                    destination = "po_amend"
+                    task_status = "To Be Submit"
+                    item.po_amendment_type = "Additional Item" if is_additional else "To Be Submit"
+                    item.po_amendment_qty = jms_qty if is_additional else abs(po_diff)
+                    amend_type = "Additional Item" if is_additional else "Change QTY"
+                    amend_qty = float(item.po_amendment_qty)
+                    po_amend_count += 1
+                else:
+                    destination = "wcc"
+                    task_status = "WCC to be submit"
+                    item.po_amendment_type = "WCC to be submit"
+                    item.po_amendment_qty = Decimal("0.00")
+                    amend_type = None
+                    amend_qty = None
+                    wcc_count += 1
 
                 routed_items.append(JmsRoutedItem(
                     lineItemId=item.project_po_line_item_id,
@@ -1093,9 +1108,20 @@ class JmsService:
                     amount=float(jms_amount)
                 ))
 
-            # Move project smoothly to PO Amend with task 'To Be Submit' and keep po_status strictly Open/Closed
-            proj.current_task = "To Be Submit"
-            proj.project_status = "To Be Submit"
+            # Project-level routing:
+            # - Mixed (some lines -> PO Amend, some -> WCC): 'WCC to be submit / To Be Submit'
+            # - All PO Amend: 'To Be Submit'
+            # - All WCC (no additional items and all po_qty >= jms_qty): 'WCC to be submit'
+            if po_amend_count > 0 and wcc_count > 0:
+                proj.current_task = "WCC to be submit / To Be Submit"
+                proj.project_status = "WCC to be submit / To Be Submit"
+            elif po_amend_count > 0:
+                proj.current_task = "To Be Submit"
+                proj.project_status = "To Be Submit"
+            else:
+                proj.current_task = "WCC to be submit"
+                proj.project_status = "WCC to be submit"
+
             if str(proj.po_status or "").strip().lower() != "closed":
                 proj.po_status = "Open"
 
@@ -1106,7 +1132,7 @@ class JmsService:
                 success=True,
                 poNo=po_no,
                 siteId=proj.site_id,
-                message=f"Successfully moved {len(routed_items)} line item(s) to PO Amend (To Be Submit).",
+                message=f"Successfully routed {len(routed_items)} line item(s): {po_amend_count} to PO Amend, {wcc_count} to WCC.",
                 projectTask=proj.current_task,
                 projectStatus=proj.project_status or "",
                 wccCount=wcc_count,
@@ -1249,17 +1275,27 @@ class JmsService:
             jms_amt = Decimal(str(r.jms_amount if r.jms_amount is not None else (po_rate * jms_qty)))
             total_jms_amount += jms_amt
 
+            raw_amend_t = str(r.po_amendment_type or "").strip().lower()
+            # Never show WCC-routed lines inside PO Amend subpage
+            if raw_amend_t in ("wcc to be submit", "wcc to be raise"):
+                continue
+
+            is_additional = (
+                raw_amend_t in ("project added", "additional item", "additional")
+                or (not str(r.line_number or "").strip() and po_qty == Decimal("0"))
+            )
             is_amend = (
-                (r.po_amendment_type in ["Change QTY", "PO Amend to be submit", "To Be Submit", "To be submit", "Approval Pending", "Pending with Indus", "Rejected", "Project Added"])
-                or (proj and (proj.current_task or "").strip().lower() in ["to be submit", "po amend to be submit", "po to be amend", "approval pending", "pending with indus", "rejected", "wcc to be submit / to be submit", "wcc to be submit / po amend to be submit", "wcc to be raise / po to be amend"])
+                is_additional
+                or (po_diff < Decimal("0"))
+                or (r.po_amendment_type in ["Change QTY", "PO Amend to be submit", "To Be Submit", "To be submit", "Approval Pending", "Pending with Indus", "Rejected", "Additional Item", "Project Added"])
             )
             if is_amend:
-                amend_qty_dec = Decimal(str(r.po_amendment_qty)) if (r.po_amendment_qty is not None and Decimal(str(r.po_amendment_qty)) > 0) else (abs(po_diff) if po_diff < Decimal("0") else jms_qty)
+                amend_qty_dec = Decimal(str(r.po_amendment_qty)) if (r.po_amendment_qty is not None and Decimal(str(r.po_amendment_qty)) > 0) else (jms_qty if is_additional else (abs(po_diff) if po_diff < Decimal("0") else jms_qty))
                 line_amt = po_rate * amend_qty_dec
                 total_amend_amount += line_amt
                 amend_items.append(PoAmendLineItem(
                     id=r.project_po_line_item_id,
-                    amendmentType="Additional" if (str(r.po_amendment_type or "").strip().lower() == "project added" or not r.line_number) else "Change QTY",
+                    amendmentType="Additional Item" if is_additional else "Change QTY",
                     lineNo=str(r.line_number or ""),
                     itemCode=r.item_code or "",
                     itemName=r.item_description or r.item_code or "",

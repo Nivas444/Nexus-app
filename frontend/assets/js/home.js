@@ -41017,10 +41017,7 @@ window.openAddStnSrnModal = async function(docType) {
   overlay.style.display = 'flex';
 
   try {
-    const baseUrl = (typeof NexusApi !== 'undefined' && NexusApi.BASE_URL) ? NexusApi.BASE_URL : 'http://127.0.0.1:8000/api/v1';
-    const token = (typeof NexusApi !== 'undefined' && NexusApi.getToken) ? NexusApi.getToken() : localStorage.getItem('nexus_access_token');
-    const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
-    const resp = await fetch(`${baseUrl}/commercial/stn-srn/options?doc_type=${encodeURIComponent(window._addStnSrnDocType)}`, { headers });
+    const resp = await fetch(`/api/v1/commercial/stn-srn/options?doc_type=${encodeURIComponent(window._addStnSrnDocType)}`, { cache: 'no-store' });
     const data = await resp.json();
     if (!resp.ok || !data || !data.success) {
       throw new Error((data && data.detail) || 'Failed to load PO/Site/Infra options');
@@ -41145,14 +41142,9 @@ window.submitAddStnSrnForm = async function() {
   if (btnSave) btnSave.disabled = true;
 
   try {
-    const baseUrl = (typeof NexusApi !== 'undefined' && NexusApi.BASE_URL) ? NexusApi.BASE_URL : 'http://127.0.0.1:8000/api/v1';
-    const token = (typeof NexusApi !== 'undefined' && NexusApi.getToken) ? NexusApi.getToken() : localStorage.getItem('nexus_access_token');
-    const headers = { 'Content-Type': 'application/json' };
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-
-    const resp = await fetch(`${baseUrl}/commercial/stn-srn/add`, {
+    const resp = await fetch('/api/v1/commercial/stn-srn/add', {
       method: 'POST',
-      headers,
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         docType: dt,
         poNo,
@@ -44496,12 +44488,11 @@ function renderWorklistToolbar() {
       ? (currentDataset || []).some(r => r.selected && r.status === 'Dispatched')
       : (currentDataset || []).some(r => r.selected && (r.status === 'To Be Complete' || r.status === 'To Be Completed'));
     toolbar.innerHTML = `
-      <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;">
+      <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;"></div>
+      <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto;">
         <button type="button" class="toolbar-icon-btn btn-add-action" id="btnWorklist${isStn ? 'Stn' : 'Srn'}Add" data-tooltip="Add ${isStn ? 'STN' : 'SRN'}" title="Add ${isStn ? 'STN' : 'SRN'}" aria-label="Add ${isStn ? 'STN' : 'SRN'}" style="cursor: pointer; background: transparent; border: none; padding: 2px; display: inline-flex; align-items: center; justify-content: center;" onclick="openAddStnSrnModal('${isStn ? 'STN' : 'SRN'}')">
           <img src="icons/Add.svg" alt="Add" class="toolbar-icon-img" width="28" height="28">
         </button>
-      </div>
-      <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto;">
         ${hasStnBoqRequestSelected ? `
         <button type="button" class="toolbar-icon-btn btn-mail-action" id="btnWorklistStnMail" data-tooltip="Send BOQ Request Mail" title="Send BOQ Request Mail" aria-label="Send BOQ Request Mail" style="cursor: pointer; display: inline-flex; align-items: center; justify-content: center;" onclick="sendStnBoqRequestMail()">
           <img src="icons/mail.svg" alt="Mail" class="toolbar-icon-img" width="28" height="28">

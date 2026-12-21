@@ -1,0 +1,30 @@
+
+name: Deploy Nexus ERP to AWS Lightsail
+
+on:
+  push:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy to Lightsail
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.LIGHTSAIL_HOST }}
+          username: ${{ secrets.LIGHTSAIL_USER }}
+          key: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          port: 22
+          script: |
+            set -e
+            cd /opt/nexus-erp/source
+            git pull origin main
+            sudo systemctl restart nexus-erp
+            sleep 5
+            sudo systemctl is-active --quiet nexus-erp
+            curl -fsS http://127.0.0.1/api/health

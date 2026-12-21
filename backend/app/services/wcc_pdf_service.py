@@ -1841,9 +1841,12 @@ class WccPdfService:
                 if os.path.exists(fb):
                     target_path = fb
                 else:
-                    raise FileNotFoundError(f"Replacement site photo path '{p}' is missing or invalid.")
-            with open(target_path, "rb") as f:
-                img_bytes_list.append(f.read())
+                    target_path = None
+            if target_path and os.path.exists(target_path):
+                with open(target_path, "rb") as f:
+                    img_bytes_list.append(f.read())
+            else:
+                img_bytes_list.append(None)
 
         assets = master_assets or self._get_master_company_assets()
         seal_date_str = date.today().strftime("%d/%m/%Y")
@@ -1906,6 +1909,9 @@ class WccPdfService:
             img_box_y = card_y + pad
             img_box_w = col_w - 2 * pad
             img_box_h = card_h - 2 * pad
+
+            if not p_bytes:
+                continue
 
             try:
                 if Image is not None:
@@ -2695,7 +2701,7 @@ class WccPdfService:
             tpl_buf.seek(0)
 
             tpl_reader = PdfReader(tpl_buf)
-            tpl_page = tpl_reader.pages[0]
+            out_page = writer.add_page(tpl_reader.pages[0])
 
             src_w = float(src_page.mediabox.width)
             src_h = float(src_page.mediabox.height)
@@ -2710,10 +2716,7 @@ class WccPdfService:
                 y_off = target_y - float(src_page.mediabox.bottom) * scale
 
                 tx = Transformation().scale(scale).translate(x_off, y_off)
-                src_page.add_transformation(tx)
-                tpl_page.merge_page(src_page)
-
-            writer.add_page(tpl_page)
+                out_page.merge_transformed_page(src_page, tx)
 
         out_buf = io.BytesIO()
         writer.write(out_buf)

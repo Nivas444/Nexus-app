@@ -6174,6 +6174,71 @@
           </div>
         </div>
 
+        <!-- Add STN / SRN Modal Tab (Project Login) -->
+        <div class="side-form-card" id="modalAddStnSrn"
+          style="display: none; width: 540px !important; max-width: 96vw; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 1050; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); background: #ffffff; border-radius: 12px; overflow: hidden;">
+          <div class="side-form-header" style="position: relative; padding: 0 16px 0 0; border-bottom: none; display: flex; justify-content: space-between; align-items: center; height: 52px; margin-bottom: 12px;">
+            <div class="side-form-title-badge" id="lblAddStnSrnTitle"
+              style="background-color: #00cba0; color: #ffffff; font-weight: 700; font-size: 1.05rem; padding: 0 45px 0 20px; clip-path: polygon(0 0, 100% 0, calc(100% - 40px) 100%, 0 100%); height: 52px; display: flex; align-items: center; margin: 0; white-space: nowrap;">
+              Add STN
+            </div>
+            <div class="side-header-top-icons" style="margin-left: auto; display: flex; align-items: center; gap: 12px;">
+              <button type="button" class="toolbar-icon-btn" id="btnSaveAddStnSrn" onclick="submitAddStnSrnForm()"
+                title="Save" aria-label="Save"
+                style="background: transparent; border: none; cursor: pointer; padding: 2px; display: inline-flex; align-items: center; justify-content: center;">
+                <img src="icons/Save.svg" alt="Save" width="28" height="28" style="display: block;">
+              </button>
+              <button type="button" class="side-form-close-btn" id="btnCloseAddStnSrnModal" onclick="closeAddStnSrnModal()"
+                aria-label="Close" style="color: #ef4444; font-size: 32px; font-weight: 700; line-height: 1; cursor: pointer; background: transparent; border: none; padding: 0;">&times;</button>
+            </div>
+          </div>
+          <div class="side-form-body" style="padding: 16px 24px 24px 24px; display: flex; flex-direction: column; gap: 16px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label for="selAddStnSrnPoNo" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 155px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">PO No <span style="color: #ef4444;">*</span></label>
+              <div style="flex: 1; position: relative;">
+                <select id="selAddStnSrnPoNo" class="form-input-control" onchange="onAddStnSrnPoChange()"
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #1e293b; outline: none; background: #ffffff; box-sizing: border-box;">
+                  <option value="">Select PO No</option>
+                </select>
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label for="selAddStnSrnSiteId" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 155px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">Site ID <span style="color: #ef4444;">*</span></label>
+              <div style="flex: 1; position: relative;">
+                <select id="selAddStnSrnSiteId" class="form-input-control" onchange="onAddStnSrnSiteChange()"
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #1e293b; outline: none; background: #ffffff; box-sizing: border-box;">
+                  <option value="">Select Site ID</option>
+                </select>
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label for="selAddStnSrnInfraCategory" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 155px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">Infra Category <span style="color: #ef4444;">*</span></label>
+              <div style="flex: 1; position: relative;">
+                <select id="selAddStnSrnInfraCategory" class="form-input-control" onchange="onAddStnSrnCategoryChange()"
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #1e293b; outline: none; background: #ffffff; box-sizing: border-box;">
+                  <option value="">Select Infra Category</option>
+                </select>
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label for="selAddStnSrnInfraDescription" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 155px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">Infra Description <span style="color: #ef4444;">*</span></label>
+              <div style="flex: 1; position: relative;">
+                <select id="selAddStnSrnInfraDescription" class="form-input-control"
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #1e293b; outline: none; background: #ffffff; box-sizing: border-box;">
+                  <option value="">Select Infra Description</option>
+                </select>
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+              <label for="txtAddStnSrnQty" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; min-width: 155px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;">Qty <span style="color: #ef4444;">*</span></label>
+              <div style="flex: 1; position: relative;">
+                <input type="number" step="any" min="0" class="form-input-control" id="txtAddStnSrnQty" placeholder="Enter Qty"
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #1e293b; outline: none; box-sizing: border-box;">
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- Add BOQ Modal Tab (STN Project Manager) -->
         <div class="side-form-card" id="modalAddStnBoq"
           style="display: none; width: 520px !important; max-width: 96vw; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 1050; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); background: #ffffff; border-radius: 12px; overflow: hidden;">
@@ -18098,7 +18163,7 @@
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
   <script src="assets/js/components/excel-filters.js?v=20261205_03"></script>
-  <script src="assets/js/home.js?v=20261220_08"></script>
+  <script src="assets/js/home.js?v=20261221_03"></script>
 </body>
 
 </html>

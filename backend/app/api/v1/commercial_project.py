@@ -4701,6 +4701,260 @@ def list_srn_infra_items(
     return {"success": True, "data": result, "roleNames": role_names}
 
 
+@router.get("/stn-srn/options", summary="Cascading dropdown options (PO No -> Site ID -> Infra Category -> Infra Description) for Add STN/SRN")
+def get_stn_srn_add_options(
+    doc_type: Optional[str] = Query(None, description="Optional document type: STN or SRN"),
+    db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
+):
+    from app.models.commercial_project import IndusProjectInfra, TelecomProject, TelecomIndusPo
+    from app.models.indus_gbpa import IndusCustomerGbpa
+    from app.models.indus_gbpa_infra import IndusCustomerGbpaInfra
+    from app.models.indus_infra import IndusCustomerInfra
+
+    # 1. PO No -> allocated Site IDs from telecom_project (and telecom_indus_po fallback)
+    sites_by_po: Dict[str, List[Dict[str, str]]] = {}
+    seen_po_site = set()
+
+    for tp_po, tp_sid, tp_sname, tp_code in db.query(
+        TelecomProject.po_no,
+        TelecomProject.site_id,
+        TelecomProject.site_name,
+        TelecomProject.project_code,
+    ).all():
+        po_s = str(tp_po or "").strip()
+        sid_s = str(tp_sid or "").strip()
+        if not po_s:
+            continue
+        sites_by_po.setdefault(po_s, [])
+        if sid_s:
+            k = (po_s.lower(), sid_s.lower())
+            if k not in seen_po_site:
+                seen_po_site.add(k)
+                sites_by_po[po_s].append({
+                    "siteId": sid_s,
+                    "siteName": str(tp_sname or "").strip(),
+                    "projectCode": str(tp_code or "").strip(),
+                })
+
+    # Also include any PO/Site pairs present in telecom_indus_po that might not have been added yet
+    po_item_codes_by_po_site: Dict[tuple, set] = {}
+    for p_po, p_sid, p_code in db.query(
+        TelecomIndusPo.po_no,
+        TelecomIndusPo.site_id,
+        TelecomIndusPo.item_code,
+    ).all():
+        po_s = str(p_po or "").strip()
+        sid_s = str(p_sid or "").strip()
+        if not po_s:
+            continue
+        sites_by_po.setdefault(po_s, [])
+        if sid_s:
+            k = (po_s.lower(), sid_s.lower())
+            if k not in seen_po_site:
+                seen_po_site.add(k)
+                sites_by_po[po_s].append({"siteId": sid_s, "siteName": "", "projectCode": ""})
+            if p_code and str(p_code).strip():
+                po_item_codes_by_po_site.setdefault(k, set()).add(str(p_code).strip().lower())
+
+    po_list = sorted(sites_by_po.keys())
+    for po_k in sites_by_po:
+        sites_by_po[po_k].sort(key=lambda x: x["siteId"])
+
+    # 2. Build Master DB item_code -> (infra_category, [infra_descriptions]) lookups
+    gbpa_names_by_code: Dict[str, List[str]] = {}
+    gbpa_infra_by_name: Dict[str, List[tuple]] = {}
+    cust_infra_by_code: Dict[str, List[tuple]] = {}
+
+    try:
+        for g_code, g_name, g_st in master_db.query(
+            IndusCustomerGbpa.item_code,
+            IndusCustomerGbpa.item_name,
+            IndusCustomerGbpa.status,
+        ).all():
+            if g_st and str(g_st).strip().lower() == "inactive":
+                continue
+            cd = str(g_code or "").strip().lower()
+            nm = str(g_name or "").strip().lower()
+            if cd and nm:
+                lst = gbpa_names_by_code.setdefault(cd, [])
+                if nm not in lst:
+                    lst.append(nm)
+
+        for gi_name, gi_cat, gi_desc, gi_st in master_db.query(
+            IndusCustomerGbpaInfra.item_name,
+            IndusCustomerGbpaInfra.infra_category,
+            IndusCustomerGbpaInfra.infra_description,
+            IndusCustomerGbpaInfra.status,
+        ).all():
+            if gi_st and str(gi_st).strip().lower() == "inactive":
+                continue
+            nm = str(gi_name or "").strip().lower()
+            cat = str(gi_cat or "").strip()
+            desc = str(gi_desc or "").strip()
+            if nm and (cat or desc):
+                gbpa_infra_by_name.setdefault(nm, []).append((cat, desc))
+
+        for ci_code, ci_cat, ci_desc, ci_st in master_db.query(
+            IndusCustomerInfra.item_code,
+            IndusCustomerInfra.infra_category,
+            IndusCustomerInfra.infra_description,
+            IndusCustomerInfra.status,
+        ).all():
+            if ci_st and str(ci_st).strip().lower() == "inactive":
+                continue
+            cd = str(ci_code or "").strip().lower()
+            cat = str(ci_cat or "").strip()
+            desc = str(ci_desc or "").strip()
+            if cd and (cat or desc):
+                cust_infra_by_code.setdefault(cd, []).append((cat, desc))
+    except Exception:
+        pass
+
+    # 3. Collect per-(po_no, site_id) infra categories and their respective descriptions
+    resolve_infra_cat = _build_infra_category_resolver(db, master_db)
+    # key: (po_lower, site_lower) -> { cat_lower: { "category": display_cat, "descriptions": [str], "_seen_d": set } }
+    site_cat_map: Dict[tuple, Dict[str, Dict[str, Any]]] = {}
+
+    def _add_cat_desc(po_l: str, sid_l: str, cat_val: str, descs: List[str]):
+        c_clean = str(cat_val or "").strip()
+        if not c_clean:
+            return
+        c_low = c_clean.lower()
+        per_site = site_cat_map.setdefault((po_l, sid_l), {})
+        entry = per_site.get(c_low)
+        if not entry:
+            entry = {"category": c_clean, "descriptions": [], "_seen_d": set()}
+            per_site[c_low] = entry
+        for d in descs or []:
+            d_clean = str(d or "").strip()
+            if d_clean and d_clean.lower() not in entry["_seen_d"]:
+                entry["_seen_d"].add(d_clean.lower())
+                entry["descriptions"].append(d_clean)
+
+    # 3a. From existing indus_project_infra rows for each site
+    for r in db.query(IndusProjectInfra).all():
+        po_l = str(r.po_no or "").strip().lower()
+        sid_l = str(r.site_id or "").strip().lower()
+        if not po_l or not sid_l:
+            continue
+        meta = resolve_infra_cat(r)
+        descs = list(meta.get("descOptions") or [])
+        if r.infra_description and str(r.infra_description).strip():
+            descs.append(str(r.infra_description).strip())
+        _add_cat_desc(po_l, sid_l, meta.get("category") or r.infra_category or "", descs)
+
+    # 3b. From telecom_indus_po item codes allocated to each site mapped to Master Infra/GBPA Infra
+    for (po_l, sid_l), code_set in po_item_codes_by_po_site.items():
+        for cd in code_set:
+            for ci_cat, ci_desc in cust_infra_by_code.get(cd, []):
+                _add_cat_desc(po_l, sid_l, ci_cat, [ci_desc] if ci_desc else [])
+            for nm in gbpa_names_by_code.get(cd, []):
+                for gi_cat, gi_desc in gbpa_infra_by_name.get(nm, []):
+                    _add_cat_desc(po_l, sid_l, gi_cat, [gi_desc] if gi_desc else [])
+
+    # Serialize keyed by exact "poNo||siteId" strings present in sites_by_po
+    infra_by_po_site: Dict[str, Dict[str, Any]] = {}
+    for po_s, s_list in sites_by_po.items():
+        for s_obj in s_list:
+            sid_s = s_obj["siteId"]
+            per_site = site_cat_map.get((po_s.lower(), sid_s.lower()), {})
+            cats_out = []
+            for entry in sorted(per_site.values(), key=lambda x: x["category"].lower()):
+                cats_out.append({
+                    "category": entry["category"],
+                    "descriptions": sorted(entry["descriptions"], key=lambda s: s.lower()),
+                })
+            infra_by_po_site[f"{po_s}||{sid_s}"] = {"categories": cats_out}
+
+    return {
+        "success": True,
+        "poList": po_list,
+        "sitesByPo": sites_by_po,
+        "infraByPoSite": infra_by_po_site,
+    }
+
+
+@router.post("/stn-srn/add", summary="Add a new STN or SRN row in indus_project_infra with status BOQ Request Pending")
+def add_stn_srn_infra_item(
+    payload: dict,
+    db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
+):
+    from app.models.commercial_project import IndusProjectInfra, TelecomProject
+    from sqlalchemy import func
+
+    doc_type = str(payload.get("docType") or payload.get("doc_type") or "").strip().upper()
+    if doc_type not in ("STN", "SRN"):
+        raise HTTPException(status_code=400, detail="docType must be STN or SRN.")
+
+    po_no = str(payload.get("poNo") or payload.get("po_no") or "").strip()
+    site_id = str(payload.get("siteId") or payload.get("site_id") or "").strip()
+    infra_category = str(payload.get("infraCategory") or payload.get("infra_category") or "").strip()
+    infra_description = str(payload.get("infraDescription") or payload.get("infra_description") or "").strip()
+    qty_raw = payload.get("qty")
+
+    if not po_no or not site_id or not infra_category or not infra_description:
+        raise HTTPException(status_code=400, detail="PO No, Site ID, Infra Category, and Infra Description are required.")
+
+    try:
+        qty_val = float(qty_raw)
+        if qty_val <= 0:
+            raise ValueError("Qty must be greater than 0")
+    except Exception:
+        raise HTTPException(status_code=400, detail="Valid positive Qty is required.")
+
+    # Lookup project metadata for customer_name and project_manager
+    proj = (
+        db.query(TelecomProject)
+        .filter(
+            func.lower(func.trim(TelecomProject.po_no)) == po_no.lower(),
+            func.lower(func.trim(TelecomProject.site_id)) == site_id.lower(),
+        )
+        .first()
+    )
+    if not proj:
+        proj = (
+            db.query(TelecomProject)
+            .filter(func.lower(func.trim(TelecomProject.po_no)) == po_no.lower())
+            .first()
+        )
+
+    role_names = _build_stn_role_name_map(master_db)
+    pm_name = getattr(proj, "project_manager", None) if proj else None
+    initial_status = "BOQ Request Pending"
+    if doc_type == "STN":
+        resolved_resp = _resolve_stn_responsible(initial_status, role_names, pm_name, has_ship_to=False)
+    else:
+        resolved_resp = _resolve_srn_responsible(initial_status, role_names, pm_name)
+
+    new_row = IndusProjectInfra(
+        company_name="Nexus",
+        customer_name=(proj.customer_name if proj and proj.customer_name else "Indus Towers Ltd"),
+        po_no=po_no,
+        site_id=site_id,
+        document_type=doc_type,
+        infra_type=doc_type,
+        infra_category=infra_category,
+        infra_description=infra_description,
+        qty=qty_val,
+        status=initial_status,
+        responsible=resolved_resp,
+        boq_number=None,
+        boq_date=None,
+    )
+    db.add(new_row)
+    db.commit()
+    db.refresh(new_row)
+
+    return {
+        "success": True,
+        "id": new_row.infrastructure_management_id,
+        "docType": doc_type,
+        "status": initial_status,
+    }
+
+
 @router.post("/srn/boq", summary="Update BOQ details for SRN row in indus_project_infra")
 def update_srn_boq_details(
     payload: dict,

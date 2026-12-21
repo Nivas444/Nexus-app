@@ -2864,7 +2864,7 @@ class CommercialProjectService:
                     TRIM(po_no) AS po_no,
                     TRIM(site_id) AS site_id,
                     MAX(customer_name) AS customer_name,
-                    COALESCE(SUM(COALESCE(po_total_amount, po_amount, 0)), 0) AS total_amount,
+                    COALESCE(SUM(COALESCE(jms_amount, COALESCE(po_rate, 0) * COALESCE(jms_qty, po_qty, 0))), 0) AS total_amount,
                     COALESCE(SUM(COALESCE(jms_qty, 0)), 0) AS total_jms_qty,
                     COUNT(*) AS line_count,
                     MIN(created_at) AS first_created_at

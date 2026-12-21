@@ -4717,9 +4717,14 @@ async function loadJmsDetailFromApi(poNo, siteId) {
           sessionStorage.setItem('selectedJmsParentTask', String(window.selectedJmsParentTask || ''));
         } catch(e) {}
 
+        const subpageTotalAmt = Number(res.totalJmsAmount || 0);
+        if (parentRow) {
+          parentRow.rawAmount = subpageTotalAmt;
+          parentRow.amount = typeof formatIndianCurrency === 'function' ? formatIndianCurrency(subpageTotalAmt) : String(subpageTotalAmt);
+        }
         const totalEl = document.getElementById('lblJmsDetailTotalAmount');
         if (totalEl) {
-          totalEl.textContent = formatJmsSum(res.totalJmsAmount || 0);
+          totalEl.textContent = formatJmsSum(subpageTotalAmt);
         }
         window.jmsDetailPayableAmount = Number(res.totalExpenseAmount) || 0;
         const payEl = document.getElementById('lblJmsDetailPayableAmount');
@@ -4891,10 +4896,22 @@ window.updateJmsDetailRowQty = async function(rowId, val) {
       row.jmsStatus = 'Not Approved';
     }
     
-    // Update dynamic summation in toolbar
+    // Update dynamic summation in toolbar and sync outer JMS parent row
+    const updatedSubpageSum = calculateJmsTotalSum(currentDataset);
     const totalAmountEl = document.getElementById('lblJmsDetailTotalAmount');
     if (totalAmountEl) {
-      totalAmountEl.textContent = formatJmsSum(calculateJmsTotalSum(currentDataset));
+      totalAmountEl.textContent = formatJmsSum(updatedSubpageSum);
+    }
+    if (typeof commercialJmsData !== 'undefined' && Array.isArray(commercialJmsData)) {
+      const pRow = commercialJmsData.find(r =>
+        (selectedJmsRowId && String(r.id) === String(selectedJmsRowId)) ||
+        (window.selectedJmsPoNo && String(r.poNo || '').trim() === String(window.selectedJmsPoNo).trim() &&
+          (!window.selectedJmsSiteId || String(r.siteId || '').trim() === String(window.selectedJmsSiteId).trim()))
+      );
+      if (pRow) {
+        pRow.rawAmount = updatedSubpageSum;
+        pRow.amount = typeof formatIndianCurrency === 'function' ? formatIndianCurrency(updatedSubpageSum) : String(updatedSubpageSum);
+      }
     }
     if (typeof updateJmsDetailActionIcons === 'function') {
       updateJmsDetailActionIcons();
@@ -40953,6 +40970,223 @@ window.closeAddStnBoqModal = function() {
   window._pendingBoqStnRows = null;
 };
 
+// ============================================================================
+// ADD STN / SRN MODAL (Project Login -> Top-Left '+' Icon)
+// ============================================================================
+window._addStnSrnDocType = 'STN';
+window._addStnSrnOptionsCache = null;
+
+function _escapeStnSrnOpt(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+window.openAddStnSrnModal = async function(docType) {
+  const dt = String(docType || (currentWorklistView === 'srn' ? 'SRN' : 'STN')).toUpperCase();
+  window._addStnSrnDocType = dt === 'SRN' ? 'SRN' : 'STN';
+
+  const overlay = document.getElementById('sideFormOverlay');
+  const modal = document.getElementById('modalAddStnSrn');
+  if (!modal || !overlay) return;
+
+  const titleEl = document.getElementById('lblAddStnSrnTitle');
+  if (titleEl) {
+    titleEl.textContent = window._addStnSrnDocType === 'SRN' ? 'Add SRN' : 'Add STN';
+  }
+
+  const selPo = document.getElementById('selAddStnSrnPoNo');
+  const selSite = document.getElementById('selAddStnSrnSiteId');
+  const selCat = document.getElementById('selAddStnSrnInfraCategory');
+  const selDesc = document.getElementById('selAddStnSrnInfraDescription');
+  const txtQty = document.getElementById('txtAddStnSrnQty');
+
+  if (selPo) selPo.innerHTML = '<option value="">Loading PO Nos...</option>';
+  if (selSite) selSite.innerHTML = '<option value="">Select Site ID</option>';
+  if (selCat) selCat.innerHTML = '<option value="">Select Infra Category</option>';
+  if (selDesc) selDesc.innerHTML = '<option value="">Select Infra Description</option>';
+  if (txtQty) txtQty.value = '';
+
+  const cards = overlay.querySelectorAll('.side-form-card, .side-contact-popup');
+  cards.forEach(card => {
+    if (card.id !== 'modalAddStnSrn') card.style.display = 'none';
+  });
+  modal.style.display = 'block';
+  overlay.style.display = 'flex';
+
+  try {
+    const baseUrl = (typeof NexusApi !== 'undefined' && NexusApi.BASE_URL) ? NexusApi.BASE_URL : 'http://127.0.0.1:8000/api/v1';
+    const token = (typeof NexusApi !== 'undefined' && NexusApi.getToken) ? NexusApi.getToken() : localStorage.getItem('nexus_access_token');
+    const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
+    const resp = await fetch(`${baseUrl}/commercial/stn-srn/options?doc_type=${encodeURIComponent(window._addStnSrnDocType)}`, { headers });
+    const data = await resp.json();
+    if (!resp.ok || !data || !data.success) {
+      throw new Error((data && data.detail) || 'Failed to load PO/Site/Infra options');
+    }
+    window._addStnSrnOptionsCache = data;
+    const poList = Array.isArray(data.poList) ? data.poList : [];
+    if (selPo) {
+      selPo.innerHTML = '<option value="">Select PO No</option>' +
+        poList.map(po => `<option value="${_escapeStnSrnOpt(po)}">${_escapeStnSrnOpt(po)}</option>`).join('');
+    }
+  } catch (err) {
+    console.error('Error loading Add STN/SRN options:', err);
+    if (selPo) selPo.innerHTML = '<option value="">Select PO No</option>';
+    if (typeof showToast === 'function') showToast('Failed to load PO/Site/Infra options.');
+  }
+};
+
+window.closeAddStnSrnModal = function() {
+  const modal = document.getElementById('modalAddStnSrn');
+  const overlay = document.getElementById('sideFormOverlay');
+  if (modal) modal.style.display = 'none';
+  if (overlay) overlay.style.display = 'none';
+};
+
+window.onAddStnSrnPoChange = function() {
+  const selPo = document.getElementById('selAddStnSrnPoNo');
+  const selSite = document.getElementById('selAddStnSrnSiteId');
+  const selCat = document.getElementById('selAddStnSrnInfraCategory');
+  const selDesc = document.getElementById('selAddStnSrnInfraDescription');
+
+  const poNo = selPo ? selPo.value : '';
+  if (selSite) selSite.innerHTML = '<option value="">Select Site ID</option>';
+  if (selCat) selCat.innerHTML = '<option value="">Select Infra Category</option>';
+  if (selDesc) selDesc.innerHTML = '<option value="">Select Infra Description</option>';
+
+  const cache = window._addStnSrnOptionsCache;
+  if (!poNo || !cache || !cache.sitesByPo) return;
+
+  const sites = Array.isArray(cache.sitesByPo[poNo]) ? cache.sitesByPo[poNo] : [];
+  if (selSite) {
+    selSite.innerHTML = '<option value="">Select Site ID</option>' +
+      sites.map(s => {
+        const label = s.siteName ? `${s.siteId} - ${s.siteName}` : s.siteId;
+        return `<option value="${_escapeStnSrnOpt(s.siteId)}">${_escapeStnSrnOpt(label)}</option>`;
+      }).join('');
+    if (sites.length === 1) {
+      selSite.value = sites[0].siteId;
+      window.onAddStnSrnSiteChange();
+    }
+  }
+};
+
+window.onAddStnSrnSiteChange = function() {
+  const selPo = document.getElementById('selAddStnSrnPoNo');
+  const selSite = document.getElementById('selAddStnSrnSiteId');
+  const selCat = document.getElementById('selAddStnSrnInfraCategory');
+  const selDesc = document.getElementById('selAddStnSrnInfraDescription');
+
+  const poNo = selPo ? selPo.value : '';
+  const siteId = selSite ? selSite.value : '';
+  if (selCat) selCat.innerHTML = '<option value="">Select Infra Category</option>';
+  if (selDesc) selDesc.innerHTML = '<option value="">Select Infra Description</option>';
+
+  const cache = window._addStnSrnOptionsCache;
+  if (!poNo || !siteId || !cache || !cache.infraByPoSite) return;
+
+  const siteEntry = cache.infraByPoSite[`${poNo}||${siteId}`];
+  const cats = (siteEntry && Array.isArray(siteEntry.categories)) ? siteEntry.categories : [];
+  if (selCat) {
+    selCat.innerHTML = '<option value="">Select Infra Category</option>' +
+      cats.map(c => `<option value="${_escapeStnSrnOpt(c.category)}">${_escapeStnSrnOpt(c.category)}</option>`).join('');
+    if (cats.length === 1) {
+      selCat.value = cats[0].category;
+      window.onAddStnSrnCategoryChange();
+    }
+  }
+};
+
+window.onAddStnSrnCategoryChange = function() {
+  const selPo = document.getElementById('selAddStnSrnPoNo');
+  const selSite = document.getElementById('selAddStnSrnSiteId');
+  const selCat = document.getElementById('selAddStnSrnInfraCategory');
+  const selDesc = document.getElementById('selAddStnSrnInfraDescription');
+
+  const poNo = selPo ? selPo.value : '';
+  const siteId = selSite ? selSite.value : '';
+  const catVal = selCat ? selCat.value : '';
+  if (selDesc) selDesc.innerHTML = '<option value="">Select Infra Description</option>';
+
+  const cache = window._addStnSrnOptionsCache;
+  if (!poNo || !siteId || !catVal || !cache || !cache.infraByPoSite) return;
+
+  const siteEntry = cache.infraByPoSite[`${poNo}||${siteId}`];
+  const cats = (siteEntry && Array.isArray(siteEntry.categories)) ? siteEntry.categories : [];
+  const matched = cats.find(c => String(c.category) === String(catVal));
+  const descs = (matched && Array.isArray(matched.descriptions)) ? matched.descriptions : [];
+  if (selDesc) {
+    selDesc.innerHTML = '<option value="">Select Infra Description</option>' +
+      descs.map(d => `<option value="${_escapeStnSrnOpt(d)}">${_escapeStnSrnOpt(d)}</option>`).join('');
+    if (descs.length === 1) {
+      selDesc.value = descs[0];
+    }
+  }
+};
+
+window.submitAddStnSrnForm = async function() {
+  const dt = window._addStnSrnDocType === 'SRN' ? 'SRN' : 'STN';
+  const poNo = (document.getElementById('selAddStnSrnPoNo')?.value || '').trim();
+  const siteId = (document.getElementById('selAddStnSrnSiteId')?.value || '').trim();
+  const infraCategory = (document.getElementById('selAddStnSrnInfraCategory')?.value || '').trim();
+  const infraDescription = (document.getElementById('selAddStnSrnInfraDescription')?.value || '').trim();
+  const qtyRaw = (document.getElementById('txtAddStnSrnQty')?.value || '').trim();
+  const qtyNum = parseFloat(qtyRaw);
+
+  if (!poNo) { if (typeof showToast === 'function') showToast('Please select PO No.'); return; }
+  if (!siteId) { if (typeof showToast === 'function') showToast('Please select Site ID.'); return; }
+  if (!infraCategory) { if (typeof showToast === 'function') showToast('Please select Infra Category.'); return; }
+  if (!infraDescription) { if (typeof showToast === 'function') showToast('Please select Infra Description.'); return; }
+  if (!qtyRaw || isNaN(qtyNum) || qtyNum <= 0) { if (typeof showToast === 'function') showToast('Please enter a valid positive Qty.'); return; }
+
+  const btnSave = document.getElementById('btnSaveAddStnSrn');
+  if (btnSave) btnSave.disabled = true;
+
+  try {
+    const baseUrl = (typeof NexusApi !== 'undefined' && NexusApi.BASE_URL) ? NexusApi.BASE_URL : 'http://127.0.0.1:8000/api/v1';
+    const token = (typeof NexusApi !== 'undefined' && NexusApi.getToken) ? NexusApi.getToken() : localStorage.getItem('nexus_access_token');
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    const resp = await fetch(`${baseUrl}/commercial/stn-srn/add`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        docType: dt,
+        poNo,
+        siteId,
+        infraCategory,
+        infraDescription,
+        qty: qtyNum
+      })
+    });
+    const res = await resp.json();
+    if (!resp.ok || !res || !res.success) {
+      throw new Error((res && res.detail) || `Failed to save ${dt} item`);
+    }
+
+    window.closeAddStnSrnModal();
+    if (typeof showToast === 'function') {
+      showToast(`${dt} entry added with status BOQ Request Pending.`);
+    }
+
+    if (dt === 'STN' && typeof loadWorklistStnFromApi === 'function') {
+      await loadWorklistStnFromApi();
+    } else if (dt === 'SRN' && typeof loadWorklistSrnFromApi === 'function') {
+      await loadWorklistSrnFromApi();
+    }
+  } catch (err) {
+    console.error(`Error saving Add ${dt} form:`, err);
+    if (typeof showToast === 'function') {
+      showToast(err.message || `Failed to save ${dt} entry.`);
+    }
+  } finally {
+    if (btnSave) btnSave.disabled = false;
+  }
+};
+
 window.submitAddStnBoqForm = async function() {
   const txtNo = document.getElementById('txtStnBoqNo');
   const txtDate = document.getElementById('txtStnBoqDate');
@@ -44262,7 +44496,11 @@ function renderWorklistToolbar() {
       ? (currentDataset || []).some(r => r.selected && r.status === 'Dispatched')
       : (currentDataset || []).some(r => r.selected && (r.status === 'To Be Complete' || r.status === 'To Be Completed'));
     toolbar.innerHTML = `
-      <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;"></div>
+      <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;">
+        <button type="button" class="toolbar-icon-btn btn-add-action" id="btnWorklist${isStn ? 'Stn' : 'Srn'}Add" data-tooltip="Add ${isStn ? 'STN' : 'SRN'}" title="Add ${isStn ? 'STN' : 'SRN'}" aria-label="Add ${isStn ? 'STN' : 'SRN'}" style="cursor: pointer; background: transparent; border: none; padding: 2px; display: inline-flex; align-items: center; justify-content: center;" onclick="openAddStnSrnModal('${isStn ? 'STN' : 'SRN'}')">
+          <img src="icons/Add.svg" alt="Add" class="toolbar-icon-img" width="28" height="28">
+        </button>
+      </div>
       <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto;">
         ${hasStnBoqRequestSelected ? `
         <button type="button" class="toolbar-icon-btn btn-mail-action" id="btnWorklistStnMail" data-tooltip="Send BOQ Request Mail" title="Send BOQ Request Mail" aria-label="Send BOQ Request Mail" style="cursor: pointer; display: inline-flex; align-items: center; justify-content: center;" onclick="sendStnBoqRequestMail()">
@@ -53532,7 +53770,39 @@ function applyFiltersAndRender() {
           expandedDprRows.push(row);
         }
       });
-      tbody.innerHTML = expandedDprRows.map(row => `
+      const resolveDprPhotoSrc = (rawVal) => {
+        const s = String(rawVal || '').trim();
+        if (!s) return '';
+        if (s.toLowerCase().startsWith('file://')) return '';
+        if (s.startsWith('data:image/')) {
+          const commaIdx = s.indexOf(',');
+          if (commaIdx !== -1) {
+            const b64 = s.slice(commaIdx + 1).trim();
+            if (b64.startsWith('iVBOR')) return `data:image/png;base64,${b64}`;
+            if (b64.startsWith('/9j/')) return `data:image/jpeg;base64,${b64}`;
+            if (b64.startsWith('R0lGOD')) return `data:image/gif;base64,${b64}`;
+            if (b64.startsWith('UklGR')) return `data:image/webp;base64,${b64}`;
+          }
+          return s;
+        }
+        if (s.startsWith('http://') || s.startsWith('https://') || s.startsWith('/')) return s;
+        if (s.startsWith('iVBOR')) return `data:image/png;base64,${s}`;
+        if (s.startsWith('/9j/')) return `data:image/jpeg;base64,${s}`;
+        if (s.startsWith('R0lGOD')) return `data:image/gif;base64,${s}`;
+        if (s.startsWith('UklGR')) return `data:image/webp;base64,${s}`;
+        if (/^[A-Za-z0-9+/=\s]{64,}$/.test(s)) return `data:image/jpeg;base64,${s.replace(/\s+/g, '')}`;
+        return '';
+      };
+      window._dprRowPhotoMap = {};
+      tbody.innerHTML = expandedDprRows.map((row, idx) => {
+        const rowKey = String(row.id || `dpr-${idx}`);
+        const photoSrc = resolveDprPhotoSrc(row.photo || row.photoStart || row.startPhoto || row.endPhoto || '');
+        if (photoSrc) window._dprRowPhotoMap[rowKey] = photoSrc;
+        const safeRowKey = rowKey.replace(/'/g, "\\'");
+        const photoCellHtml = photoSrc
+          ? `<img src="${photoSrc.replace(/"/g, '&quot;')}" alt="DPR Photo" onclick="openDprRowPhotoLightbox('${safeRowKey}')" style="width: 38px; height: 38px; object-fit: cover; border-radius: 5px; border: 1px solid #cbd5e1; cursor: pointer; display: block; margin: 0 auto;" title="Click to view / download photo">`
+          : '';
+        return `
         <tr class="projects-data-row" data-row-id="${row.id}">
           <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.date || ''}</td>
           <td style="width: 40ch; min-width: 40ch; max-width: 40ch; text-align: left !important; padding: 10px 14px;">
@@ -53546,10 +53816,11 @@ function applyFiltersAndRender() {
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 14px;">${row.checkIn || ''}</td>
           <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; padding: 10px 14px;">${row.checkOut || ''}</td>
           ` : ''}
-          <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 14px;">${row.photo || row.photoStart || row.startPhoto || ''}</td>
+          <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 6px 8px; overflow: hidden; vertical-align: middle;">${photoCellHtml}</td>
           <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; padding: 10px 14px; border-left: 1px solid #e2e8f0;">${row.updateBy || row.teamLeader || row.supervisor || ''}</td>
         </tr>
-      `).join('');
+      `;
+      }).join('');
     } else if (currentProjectsView === 'project_infra') {
       tbody.innerHTML = filteredDataset.map(row => {
         const safeId = String(row.id || '').replace(/'/g, "\\'");
@@ -67103,6 +67374,34 @@ function renderDprSurveyReportTable() {
     `;
   }).join('');
 }
+
+window.openDprRowPhotoLightbox = function(rowKey) {
+  const src = (window._dprRowPhotoMap && window._dprRowPhotoMap[String(rowKey)]) ? window._dprRowPhotoMap[String(rowKey)] : '';
+  if (!src) return;
+  const ext = src.startsWith('data:image/png') ? 'png' : 'jpg';
+  window._activeDprSurveyPhoto = { data: src, name: `dpr_photo_${rowKey}.${ext}` };
+
+  let lb = document.getElementById('dprSurveyDirectImageLightbox');
+  if (!lb) {
+    lb = document.createElement('div');
+    lb.id = 'dprSurveyDirectImageLightbox';
+    lb.style.cssText = 'position: fixed; inset: 0; z-index: 30000; background: rgba(15, 23, 42, 0.82); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px;';
+    lb.addEventListener('click', (e) => {
+      if (e.target === lb) lb.style.display = 'none';
+    });
+    lb.innerHTML = `
+      <div style="display: flex; align-items: center; gap: 12px;">
+        <button type="button" onclick="downloadDprSurveyPhoto()" style="background: #00cba0; color: #ffffff; border: none; border-radius: 8px; padding: 8px 18px; font-weight: 600; font-size: 0.92rem; cursor: pointer;">Download</button>
+        <button type="button" onclick="document.getElementById('dprSurveyDirectImageLightbox').style.display='none'" aria-label="Close" style="background: #ef4444; color: #ffffff; border: none; border-radius: 50%; width: 34px; height: 34px; font-size: 22px; font-weight: 700; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;">&times;</button>
+      </div>
+      <img id="imgDprSurveyDirectLightbox" src="" alt="DPR Photo" style="max-width: 90vw; max-height: 82vh; object-fit: contain; border-radius: 8px; background: #ffffff; box-shadow: 0 20px 50px rgba(0,0,0,0.45);">
+    `;
+    document.body.appendChild(lb);
+  }
+  const imgEl = document.getElementById('imgDprSurveyDirectLightbox');
+  if (imgEl) imgEl.src = src;
+  lb.style.display = 'flex';
+};
 
 window.openDprSurveyImageLightbox = function(itemId) {
   const item = (dprSurveyReportData || []).find(it => Number(it.id) === Number(itemId));

@@ -297,7 +297,7 @@ def download_jms_document(
     file_info = service.get_document_file(document_id)
     return Response(
         content=file_info["bytes"],
-        media_type="application/pdf",
+        media_type=file_info.get("mediaType", "application/pdf"),
         headers={
             "Content-Disposition": f'attachment; filename="{file_info["fileName"]}"',
             "Access-Control-Expose-Headers": "Content-Disposition"

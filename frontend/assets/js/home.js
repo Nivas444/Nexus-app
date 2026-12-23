@@ -44796,6 +44796,11 @@ function renderWorklistToolbar() {
           <button type="button" class="toolbar-icon-btn btn-csv-action" id="btnJmsDetailCsvDownload" data-tooltip="Download CSV" aria-label="Download CSV" style="cursor: pointer;" onclick="exportJmsDetailToCsv()">
             <img src="icons/CSV download.svg" alt="Download CSV" class="toolbar-icon-img" width="28" height="28">
           </button>
+          ${role === 'Project Manager' ? `
+          <button type="button" class="toolbar-icon-btn btn-pdf-action" id="btnJmsDetailPdfDownload" data-tooltip="Download Generated PDF" title="Download Generated PDF" aria-label="Download PDF" style="cursor: pointer;" onclick="downloadJmsDetailGeneratedPdf()">
+            <img src="icons/PDF Download.svg" alt="Download PDF" class="toolbar-icon-img" width="28" height="28">
+          </button>
+          ` : ''}
           <button type="button" class="toolbar-icon-btn" id="btnJmsDetailPoFilter" data-tooltip="PO Amendment" aria-label="PO Amendment" style="cursor: pointer; display: ${hasPoDiff ? 'inline-flex' : 'none'};" onclick="openJmsPoReconciliationModal()">
             <img src="icons/po filter.svg" alt="PO Amendment" class="toolbar-icon-img" width="28" height="28">
           </button>
@@ -72659,13 +72664,63 @@ window.renderJmsDocumentsTable = function() {
   }).join('');
 };
 
+window.downloadJmsDetailGeneratedPdf = async function() {
+  const parentRow = (typeof commercialJmsData !== 'undefined' && Array.isArray(commercialJmsData))
+    ? commercialJmsData.find(r => String(r.id) === String(selectedJmsRowId))
+    : null;
+  const poNo = (window.selectedJmsPoNo || (parentRow && parentRow.poNo) || '').trim();
+  const siteId = (window.selectedJmsSiteId || (parentRow && parentRow.siteId) || '').trim();
+  if (!poNo) {
+    showToast('PO Number not found for PDF download.');
+    return;
+  }
+  const url = `/api/v1/commercial/jms/pdf/download?po_no=${encodeURIComponent(poNo)}${siteId ? '&site_id=' + encodeURIComponent(siteId) : ''}`;
+  try {
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) {
+      let errMsg = `Generated PDF not available yet for PO #${poNo}.`;
+      try {
+        const errJson = await res.json();
+        if (errJson && errJson.detail) errMsg = errJson.detail;
+      } catch (_) {}
+      showToast(errMsg);
+      return;
+    }
+    const blob = await res.blob();
+    if (!blob || blob.size === 0) {
+      showToast('Downloaded PDF is empty.');
+      return;
+    }
+    let fileName = `WCC_Merged_${poNo}.pdf`;
+    const disp = res.headers.get('Content-Disposition') || '';
+    const match = disp.match(/filename="?([^"]+)"?/i);
+    if (match && match[1]) fileName = match[1];
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objUrl;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(objUrl), 10000);
+    showToast(`Downloaded ${fileName}`);
+  } catch (err) {
+    console.error('Failed to download JMS generated PDF:', err);
+    showToast((err && err.message) || 'Failed to download generated PDF.');
+  }
+};
+
 window.downloadJmsDocument = async function(docId, docName) {
   const safeName = docName || 'Document.pdf';
-  if (typeof docId === 'number' || !isNaN(Number(docId))) {
+  if (typeof docId === 'number' || (docId !== null && docId !== undefined && !isNaN(Number(docId)))) {
     try {
-      const res = await fetch(`/api/v1/commercial/jms/documents/${docId}/download`);
+      const res = await fetch(`/api/v1/commercial/jms/documents/${encodeURIComponent(docId)}/download`, { cache: 'no-store' });
       if (res.ok) {
         const blob = await res.blob();
+        if (!blob || blob.size === 0) {
+          showToast(`Document "${safeName}" is empty in database.`);
+          return;
+        }
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -72673,25 +72728,24 @@ window.downloadJmsDocument = async function(docId, docName) {
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-        URL.revokeObjectURL(url);
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
         showToast(`Downloaded ${safeName}`);
         return;
       }
+      let errMsg = `Could not download "${safeName}" from database.`;
+      try {
+        const errJson = await res.json();
+        if (errJson && errJson.detail) errMsg = errJson.detail;
+      } catch (_) {}
+      showToast(errMsg);
+      return;
     } catch (err) {
-      console.warn('Error downloading document from DB:', err);
+      console.error('Error downloading document from DB:', err);
+      showToast((err && err.message) || `Error downloading "${safeName}".`);
+      return;
     }
   }
-  const samplePdfContent = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R/Resources<<>>>>endobj\nxref\n0 4\n0000000000 65535 f\n0000000010 00000 n\n0000000053 00000 n\n0000000102 00000 n\ntrailer<</Size 4/Root 1 0 R>>\nstartxref\n178\n%%EOF";
-  const blob = new Blob([samplePdfContent], { type: 'application/pdf' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = safeName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-  showToast(`Downloaded ${safeName}`);
+  showToast(`Document "${safeName}" is not yet saved in database.`);
 };
 
 window.toggleJmsDocumentSelect = function(docId) {

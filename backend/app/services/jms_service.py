@@ -919,25 +919,75 @@ class JmsService:
             ProjectDocument.project_document_id == doc_id
         ).first()
 
-        if not doc or not doc.documents:
+        if not doc:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Document file for ID #{doc_id} not found."
+                detail=f"Document with ID #{doc_id} not found."
             )
 
+        raw_bytes: Optional[bytes] = None
+        media_type = "application/pdf"
         content = doc.documents
-        if content.startswith("data:application/pdf;base64,"):
-            b64_str = content.split(",", 1)[1]
-            raw_bytes = base64.b64decode(b64_str)
-        else:
-            try:
-                raw_bytes = base64.b64decode(content)
-            except Exception:
-                raw_bytes = content.encode("utf-8")
+
+        if content:
+            if isinstance(content, (bytes, bytearray, memoryview)):
+                raw_bytes = bytes(content)
+            else:
+                s_content = str(content).strip()
+                if s_content.startswith("data:") and ";base64," in s_content:
+                    header_part, b64_str = s_content.split(";base64,", 1)
+                    mime_part = header_part[5:].strip()
+                    if mime_part:
+                        media_type = mime_part
+                    raw_bytes = base64.b64decode(b64_str)
+                elif s_content:
+                    try:
+                        raw_bytes = base64.b64decode(s_content)
+                    except Exception:
+                        raw_bytes = s_content.encode("utf-8")
+
+        # Fallback for WCC Merged Document / WCC Certificate stored as binary in telecom_project
+        if not raw_bytes:
+            doc_num_low = str(doc.document_number or "").strip().lower()
+            doc_name_low = str(doc.document_name or "").strip().lower()
+            if doc.po_no and ("wcc" in doc_num_low or "wcc" in doc_name_low or "jms" in doc_num_low):
+                proj_q = self.project_db.query(TelecomProject).filter(TelecomProject.po_no == doc.po_no)
+                if doc.site_id:
+                    proj_q = proj_q.filter(TelecomProject.site_id == doc.site_id)
+                proj = proj_q.first() or self.project_db.query(TelecomProject).filter(TelecomProject.po_no == doc.po_no).first()
+                if "certificate" in doc_num_low and proj:
+                    try:
+                        from app.services.wcc_pdf_service import WccPdfService
+                        raw_bytes = WccPdfService(self.project_db).generate_three_page_wcc_pdf(doc.po_no, doc.site_id)
+                    except Exception:
+                        raw_bytes = None
+                if not raw_bytes and proj:
+                    blob = (
+                        proj.po_amendment_merged_document
+                        or proj.po_amendment_merged_documents
+                        or proj.jms_merged_document
+                        or proj.jms_merged_documents
+                    )
+                    if blob:
+                        raw_bytes = bytes(blob) if isinstance(blob, memoryview) else blob
+
+        if not raw_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Document file for ID #{doc_id} not found in database."
+            )
+
+        if raw_bytes.startswith(b"%PDF-"):
+            media_type = "application/pdf"
+        elif raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+            media_type = "image/png"
+        elif raw_bytes.startswith(b"\xff\xd8\xff"):
+            media_type = "image/jpeg"
 
         return {
             "fileName": doc.document_name or "document.pdf",
-            "bytes": raw_bytes
+            "bytes": raw_bytes,
+            "mediaType": media_type
         }
 
     # ==========================================

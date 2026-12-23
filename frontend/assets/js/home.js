@@ -8931,7 +8931,7 @@ async function loadWccDetailFromApi(poNo, siteId) {
               rawAmount: amtVal,
               task: item.task || 'WCC to be raise',
               selected: false,
-              highlighted: Boolean(res.hasMergedDocument),
+              highlighted: false,
               isEditing: false
             };
           });
@@ -9717,16 +9717,35 @@ window.submitWccModal = async function() {
 window.copyWccFieldValue = function(inputId) {
   const el = document.getElementById(inputId);
   const text = el ? (el.value || el.textContent || '').trim() : '';
-  if (text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(() => {
-        showToast(`Copied: ${text}`);
-      }).catch(() => {
-        showToast(`Copied: ${text}`);
-      });
-    } else {
-      showToast(`Copied: ${text}`);
+  if (!text) return;
+
+  const fallbackCopy = (val) => {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = val;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, val.length);
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast(ok ? `Copied: ${val}` : `Unable to copy: ${val}`);
+    } catch (_) {
+      showToast(`Unable to copy: ${val}`);
     }
+  };
+
+  if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(() => {
+      showToast(`Copied: ${text}`);
+    }).catch(() => {
+      fallbackCopy(text);
+    });
+  } else {
+    fallbackCopy(text);
   }
 };
 

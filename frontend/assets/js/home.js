@@ -72674,7 +72674,7 @@ window.downloadJmsDetailGeneratedPdf = async function() {
     showToast('PO Number not found for PDF download.');
     return;
   }
-  const url = `/api/v1/commercial/jms/pdf/download?po_no=${encodeURIComponent(poNo)}${siteId ? '&site_id=' + encodeURIComponent(siteId) : ''}`;
+  const url = `/api/v1/commercial/jms/pdf/download?po_no=${encodeURIComponent(poNo)}${siteId ? '&site_id=' + encodeURIComponent(siteId) : ''}&doc_type=pm_jms`;
   try {
     const res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) {

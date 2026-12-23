@@ -576,7 +576,20 @@ def download_generated_pdf(
     pdf_bytes: Optional[bytes] = None
     file_name = f"WCC_Merged_{po_no}.pdf"
 
-    if (doc_type or "").lower() == "jms":
+    if (doc_type or "").lower() == "pm_jms":
+        file_name = f"JMS_{po_no}.pdf"
+        pm_pdf_service = WccPdfService(project_db, actor_role="Commercial Manager", actor_name=_auth.name)
+        try:
+            pdf_bytes = pm_pdf_service.generate_pm_jms_pdf(
+                po_no=po_no,
+                site_id=site_id or (proj.site_id if proj else None),
+            )
+        except Exception as e:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Could not generate JMS PDF for PO #{po_no}: {str(e)}"
+            )
+    elif (doc_type or "").lower() == "jms":
         file_name = f"JMS_Merged_{po_no}.pdf"
         if proj:
             raw_jms = (

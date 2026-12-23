@@ -844,8 +844,9 @@ def _draw_circular_seal(
     canv.setLineWidth(0.6)
     canv.line(cx - r_in * 0.70, cy + 1, cx + r_in * 0.70, cy + 1)
 
-    target_des = designation or "Commercial Manager"
-    if not target_des.strip() or target_des.strip().upper() == "MANAGER":
+    # Middle slot between the two horizontal lines: keep the respective designation (e.g. COMMERCIAL MANAGER)
+    target_des = (designation or "Commercial Manager").strip()
+    if not target_des or target_des.lower() == "manager":
         target_des = "Commercial Manager"
 
     des = target_des.upper()
@@ -1156,18 +1157,29 @@ class WccPdfService:
 
                 assets["location"] = _extract_city_pin(raw_address, default_state=raw_state)
 
+                role_first_word = role_key.split()[0] if role_key.split() else role_key
                 erow = master_db.execute(
                     text(
                         "SELECT employee_name, designation, e_signature FROM company_employee_details "
                         "WHERE LOWER(TRIM(COALESCE(status, 'Active'))) NOT LIKE 'in%' "
                         "  AND (LOWER(TRIM(COALESCE(designation, ''))) = :exact_role "
-                        "       OR LOWER(COALESCE(designation, '')) LIKE :like_role) "
+                        "       OR LOWER(COALESCE(designation, '')) LIKE :like_role "
+                        "       OR (:first_word <> '' AND LOWER(COALESCE(designation, '')) LIKE :like_first)) "
                         "ORDER BY "
-                        "  CASE WHEN LOWER(TRIM(COALESCE(designation, ''))) = :exact_role THEN 0 ELSE 1 END, "
+                        "  CASE "
+                        "    WHEN LOWER(TRIM(COALESCE(designation, ''))) = :exact_role THEN 0 "
+                        "    WHEN LOWER(COALESCE(designation, '')) LIKE :like_role THEN 1 "
+                        "    ELSE 2 "
+                        "  END, "
                         "  employee_id ASC "
                         "LIMIT 1"
                     ),
-                    {"exact_role": role_key, "like_role": f"%{role_key}%"},
+                    {
+                        "exact_role": role_key,
+                        "like_role": f"%{role_key}%",
+                        "first_word": role_first_word if len(role_first_word) >= 4 else "",
+                        "like_first": f"%{role_first_word}%",
+                    },
                 ).fetchone()
                 if erow:
                     if erow[0] and str(erow[0]).strip():
@@ -3747,7 +3759,8 @@ class WccPdfService:
         self,
         three_page_bytes: bytes,
         po_no: str,
-        site_id: Optional[str] = None
+        site_id: Optional[str] = None,
+        pm_jms_mode: bool = False,
     ) -> bytes:
         """
         Extends the 3-page WCC PDF by appending all 16 additional document categories
@@ -3866,6 +3879,21 @@ class WccPdfService:
                 return self.fit_pdf_into_nexus_template(default_additional_doc_bytes, title=cat_title, master_assets=master_assets)
 
             return self.generate_additional_document_template(title=cat_title, master_assets=master_assets)
+
+        if pm_jms_mode:
+            # Project Login JMS PDF exact order:
+            # Annexure, BOQ, WCC (already in writer) -> STN -> SRN -> Commissioning Report -> PTW -> Site Photos
+            append_pdf_bytes(get_category_fitted_pdf("STN"))
+            append_pdf_bytes(get_category_fitted_pdf("SRN"))
+            append_pdf_bytes(get_category_fitted_pdf("Commissioning Report"))
+            append_pdf_bytes(get_category_fitted_pdf("PTW"))
+            append_pdf_bytes(self._generate_site_photos_2x2_grid_page(master_assets=master_assets, watermark_sample=False))
+
+            _compress_pdf_writer(writer)
+            out_buffer = io.BytesIO()
+            writer.write(out_buffer)
+            out_buffer.seek(0)
+            return out_buffer.getvalue()
 
         # 16 Additional Document Categories: Fit uploaded doc or sample doc into template, 2x2 grid for Site Photos
         # 1. STN
@@ -4769,6 +4797,23 @@ class WccPdfService:
         writer.write(out_buffer)
         out_buffer.seek(0)
         return out_buffer.getvalue()
+
+    def generate_pm_jms_pdf(
+        self,
+        po_no: str,
+        site_id: Optional[str] = None,
+    ) -> bytes:
+        """
+        Generates the Project Login JMS PDF in the exact required order:
+        Annexure, BOQ, WCC, STN, SRN, Commissioning Report, PTW, Site Photos.
+        """
+        three_page_pdf = self.generate_three_page_wcc_pdf(po_no, site_id)
+        return self.merge_with_additional_documents(
+            three_page_pdf,
+            po_no,
+            site_id,
+            pm_jms_mode=True,
+        )
 
     def process_select_works_submission(
         self,

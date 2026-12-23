@@ -2998,10 +2998,10 @@
             body: JSON.stringify({ poNo, siteId, poAmendmentRefId })
           });
         },
-        async submitAmendmentStatus(poNo, siteId, revisionNo, approvedDate) {
+        async submitAmendmentStatus(poNo, siteId, revisionNo, approvedDate, lineNumbers = null) {
           return await request('/commercial/jms/submit-amendment-status', {
             method: 'POST',
-            body: JSON.stringify({ poNo, siteId, workflow: 'po_amend', revisionNo, approvedDate })
+            body: JSON.stringify({ poNo, siteId, workflow: 'po_amend', revisionNo, approvedDate, lineNumbers })
           });
         },
         async rejectPo(poNo, siteId) {

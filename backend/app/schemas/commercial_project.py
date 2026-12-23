@@ -430,6 +430,7 @@ class SubmitAmendmentStatusRequest(BaseModel):
     workflow: Optional[str] = "po_amend"
     revisionNo: str
     approvedDate: str
+    lineNumbers: Optional[Dict[str, str]] = None
 
 
 class PoRowRejectRequest(BaseModel):

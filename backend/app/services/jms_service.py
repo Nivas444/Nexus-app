@@ -1222,32 +1222,25 @@ class JmsService:
             po_rate = Decimal(str(r.po_rate or 0))
             amt = Decimal(str(r.jms_amount if r.jms_amount is not None else (po_rate * jms_qty)))
 
-            # Include items with PO Difference >= 0 specifically routed to WCC
-            # Priority: A row with negative PO Difference must route to PO Amend rather than both pages
-            is_wcc = (po_diff >= Decimal("0")) and (
-                (r.po_amendment_type in ["WCC to be raise", "WCC to be submit", "Rejected"]) or (
-                    r.po_amendment_type is None and proj and proj.current_task in ["WCC to be raise", "WCC to be submit", "WCC to be raise / PO to be amend", "WCC to be submit / PO Amend to be submit", "Approval Pending", "Rejected", "Amend Approved", "Amendment Approved"]
-                )
-            )
-            if is_wcc:
-                total_wcc_amount += amt
-                line_task = "WCC to be submit" if (r.po_amendment_type == "WCC to be submit" or (proj and ("WCC to be submit" in (proj.current_task or "") or (proj.current_task or "") in ["Amend Approved", "Amendment Approved"]))) else ("Rejected" if (r.po_amendment_type == "Rejected" or (proj and proj.current_task == "Rejected")) else "WCC to be raise")
-                wcc_items.append(WccLineItem(
-                    id=r.project_po_line_item_id,
-                    lineNo=str(r.line_number or ""),
-                    itemCode=r.item_code or "",
-                    itemName=r.item_description or r.item_code or "",
-                    uom=r.uom or "Nos",
-                    rate=float(po_rate),
-                    qty=float(jms_qty),
-                    poQty=float(po_qty),
-                    jmsQty=float(jms_qty),
-                    poDifference=float(po_diff),
-                    amount=float(amt),
-                    task=line_task,
-                    selected=False,
-                    highlighted=False
-                ))
+            # Show ALL line items for this PO/Site in WCC subpage (no filtered/limited subset)
+            total_wcc_amount += amt
+            line_task = "WCC to be submit" if (r.po_amendment_type == "WCC to be submit" or (proj and ("WCC to be submit" in (proj.current_task or "") or (proj.current_task or "") in ["Amend Approved", "Amendment Approved"]))) else ("Rejected" if (r.po_amendment_type == "Rejected" or (proj and proj.current_task == "Rejected")) else "WCC to be raise")
+            wcc_items.append(WccLineItem(
+                id=r.project_po_line_item_id,
+                lineNo=str(r.line_number or ""),
+                itemCode=r.item_code or "",
+                itemName=r.item_description or r.item_code or "",
+                uom=r.uom or "Nos",
+                rate=float(po_rate),
+                qty=float(jms_qty),
+                poQty=float(po_qty),
+                jmsQty=float(jms_qty),
+                poDifference=float(po_diff),
+                amount=float(amt),
+                task=line_task,
+                selected=False,
+                highlighted=False
+            ))
 
         customer_name = proj.customer_name if proj else (po_lines[0].customer_name if po_lines else "Indus Towers Ltd")
         site_name = proj.site_name if proj else (site_id or "")
@@ -2140,7 +2133,8 @@ class JmsService:
         site_id: Optional[str] = None,
         workflow: str = "po_amend",
         revision_no: str = "",
-        approved_date: str = ""
+        approved_date: str = "",
+        line_numbers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """
         Capture Revision Number and Approved Date, save both values,
@@ -2207,9 +2201,18 @@ class JmsService:
                 lines_q = lines_q.filter(TelecomIndusPo.site_id == site_id)
             lines = lines_q.all()
 
+            ln_map = {str(k).strip(): str(v).strip() for k, v in (line_numbers or {}).items() if v is not None and str(v).strip()}
             for li in lines:
+                entered_ln = ln_map.get(str(li.project_po_line_item_id))
+                if entered_ln:
+                    li.line_number = entered_ln
                 li.po_amendment_type = "WCC to be submit"
                 li.po_amendment_qty = Decimal("0.00")
+                # Ensure manually added items also transition to regular color in PO No tab once line_number is set
+                if li.po_amount is None:
+                    rate_d = Decimal(str(li.po_rate or 0))
+                    qty_d = Decimal(str(li.jms_qty if li.jms_qty is not None else (li.po_qty or 0)))
+                    li.po_amount = rate_d * qty_d
 
             mat_diff_val = 0.0
             proj.current_task = "WCC to be submit"

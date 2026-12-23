@@ -8264,14 +8264,23 @@ window.submitPoAmendStatusModal = async function() {
     const poNo = window.selectedPoAmendPoNo || '';
     const siteId = window.selectedPoAmendSiteId || null;
 
+    // Collect entered Line Nos for manually added / additional items so they persist in DB and turn regular color in PO No tab
+    const lineNumbersMap = {};
+    (currentDataset || []).forEach(r => {
+      const ln = String(r.lineNo || '').trim();
+      if (ln && r.id !== undefined && r.id !== null) {
+        lineNumbersMap[String(r.id)] = ln;
+      }
+    });
+
     let res = null;
     if (typeof NexusApi !== 'undefined' && NexusApi.commercial?.poAmend?.submitAmendmentStatus) {
-      res = await NexusApi.commercial.poAmend.submitAmendmentStatus(poNo, siteId, revNo, approvedDate);
+      res = await NexusApi.commercial.poAmend.submitAmendmentStatus(poNo, siteId, revNo, approvedDate, lineNumbersMap);
     } else {
       const resp = await fetch('/api/v1/commercial/jms/submit-amendment-status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-user-role': (typeof getAuthenticatedUserRole === 'function' ? getAuthenticatedUserRole() : 'Project Manager') },
-        body: JSON.stringify({ poNo, siteId, workflow: 'po_amend', revisionNo: revNo, approvedDate })
+        body: JSON.stringify({ poNo, siteId, workflow: 'po_amend', revisionNo: revNo, approvedDate, lineNumbers: lineNumbersMap })
       });
       if (!resp.ok) {
         const errData = await resp.json().catch(() => ({}));
@@ -8279,6 +8288,29 @@ window.submitPoAmendStatusModal = async function() {
       }
       res = await resp.json();
     }
+
+    // Clear PO Capex modal cache for this PO so PO No tab immediately shows regular color + updated line numbers
+    if (window._poCapexCache && poNo) {
+      const poLow = String(poNo).trim().toLowerCase();
+      Object.keys(window._poCapexCache).forEach(k => {
+        if (k.startsWith(poLow + '::')) delete window._poCapexCache[k];
+      });
+    }
+
+    // Sync revision number across local datasets so green banner immediately shows PO No (revNo-Capex/Opex)
+    const syncRevNo = (arr) => {
+      if (!Array.isArray(arr)) return;
+      arr.forEach(item => {
+        if (item && String(item.poNo || '').trim() === String(poNo).trim() && (!siteId || String(item.siteId || '').trim() === String(siteId).trim())) {
+          item.poRevNo = revNo;
+          item.poRevisionNumber = revNo;
+        }
+      });
+    };
+    syncRevNo(typeof commercialPoAmendData !== 'undefined' ? commercialPoAmendData : null);
+    syncRevNo(typeof commercialWccData !== 'undefined' ? commercialWccData : null);
+    syncRevNo(typeof commercialWorklistData !== 'undefined' ? commercialWorklistData : null);
+    syncRevNo(typeof commercialJmsData !== 'undefined' ? commercialJmsData : null);
 
     // Success: close modal tab
     closePoAmendStatusModal();
@@ -8295,11 +8327,15 @@ window.submitPoAmendStatusModal = async function() {
             const existingWcc = commercialWccData.find(w => w.poNo === poNo);
             if (existingWcc) {
               existingWcc.task = 'WCC to be submit';
+              existingWcc.poRevNo = revNo;
+              existingWcc.poRevisionNumber = revNo;
             } else {
               commercialWccData.unshift({
                 ...removed,
                 id: `wcc-${Date.now()}`,
                 task: 'WCC to be submit',
+                poRevNo: revNo,
+                poRevisionNumber: revNo,
                 poStatus: (String(removed.poStatus || '').trim().toLowerCase() === 'closed') ? 'Closed' : 'Open'
               });
             }
@@ -8862,6 +8898,10 @@ async function loadWccDetailFromApi(poNo, siteId) {
           }
           if (res.wccNo) parentRow.wccNo = res.wccNo;
           if (res.wccDate) parentRow.wccDate = res.wccDate;
+          if (res.poRevisionNumber) {
+            parentRow.poRevNo = res.poRevisionNumber;
+            parentRow.poRevisionNumber = res.poRevisionNumber;
+          }
           if (res.wccAmount !== undefined && res.wccAmount !== null) {
             parentRow.wccAmount = res.wccAmount;
             parentRow.rawAmount = res.wccAmount;
@@ -13843,6 +13883,9 @@ function renderApp() {
         const sId = parentRow ? (parentRow.siteId || 'IN-123456') : 'IN-123456';
         const sName = parentRow ? (parentRow.siteName || 'Guindy Hub') : 'Guindy Hub';
         const rId = parentRow && parentRow.id ? parentRow.id : '';
+        const revNo = (parentRow && (parentRow.poRevNo || parentRow.poRevisionNumber)) ? String(parentRow.poRevNo || parentRow.poRevisionNumber).trim() : '0';
+        const poTypeLabel = (parentRow && parentRow.poType) ? String(parentRow.poType).trim() : 'Opex';
+        const poBannerStr = `${pPo} (${revNo}-${poTypeLabel})`;
 
         bannerTitle.innerHTML = `
           <div class="project-details-banner-bar" style="width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 0 4px;">
@@ -13853,8 +13896,8 @@ function renderApp() {
               </button>
             </div>
             <div class="banner-item-with-copy" style="display: flex; align-items: center; gap: 8px;">
-              <a href="#" onclick="openPoCapexModal('${pPo} (0-Opex)'); return false;" class="banner-clickable-link" style="text-decoration: none !important; font-weight: 700; color: #ffffff; font-size: 1.05rem; cursor: pointer;" title="Open PO Details">${pPo} (0-Opex)</a>
-              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${pPo} (0-Opex)', event)" title="Copy PO Info" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
+              <a href="#" onclick="openPoCapexModal('${poBannerStr}'); return false;" class="banner-clickable-link" style="text-decoration: none !important; font-weight: 700; color: #ffffff; font-size: 1.05rem; cursor: pointer;" title="Open PO Details">${poBannerStr}</a>
+              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${poBannerStr}', event)" title="Copy PO Info" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
                 <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 18px; height: 18px; display: block;">
               </button>
             </div>
@@ -13875,6 +13918,9 @@ function renderApp() {
         const sId = parentRow ? (parentRow.siteId || 'IN-123456') : 'IN-123456';
         const sName = parentRow ? (parentRow.siteName || 'Guindy Hub') : 'Guindy Hub';
         const rId = parentRow && parentRow.id ? parentRow.id : '';
+        const revNo = (parentRow && (parentRow.poRevNo || parentRow.poRevisionNumber)) ? String(parentRow.poRevNo || parentRow.poRevisionNumber).trim() : '0';
+        const poTypeLabel = (parentRow && parentRow.poType) ? String(parentRow.poType).trim() : 'Opex';
+        const poBannerStr = `${pPo} (${revNo}-${poTypeLabel})`;
 
         bannerTitle.innerHTML = `
           <div class="project-details-banner-bar" style="width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 0 4px;">
@@ -13885,8 +13931,8 @@ function renderApp() {
               </button>
             </div>
             <div class="banner-item-with-copy" style="display: flex; align-items: center; gap: 8px;">
-              <a href="#" onclick="openPoCapexModal('${pPo} (0-Opex)'); return false;" class="banner-clickable-link" style="text-decoration: none !important; font-weight: 700; color: #ffffff; font-size: 1.05rem; cursor: pointer;" title="Open PO Details">${pPo} (0-Opex)</a>
-              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${pPo} (0-Opex)', event)" title="Copy PO Info" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
+              <a href="#" onclick="openPoCapexModal('${poBannerStr}'); return false;" class="banner-clickable-link" style="text-decoration: none !important; font-weight: 700; color: #ffffff; font-size: 1.05rem; cursor: pointer;" title="Open PO Details">${poBannerStr}</a>
+              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${poBannerStr}', event)" title="Copy PO Info" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
                 <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 18px; height: 18px; display: block;">
               </button>
             </div>
@@ -14034,7 +14080,8 @@ function renderApp() {
         const sName = activeRow.siteName || '';
 
         const projStr = `${pProjId} / ${pProjType} / ${pSubProjType}`;
-        const poCategory = (activeRow.poType === 'Capex') ? '0-Capex' : '0-Opex';
+        const revNo = (activeRow.poRevNo || activeRow.poRevisionNumber) ? String(activeRow.poRevNo || activeRow.poRevisionNumber).trim() : '0';
+        const poCategory = (activeRow.poType === 'Capex') ? `${revNo}-Capex` : `${revNo}-Opex`;
         const poStr = pPo.includes('(') ? pPo : `${pPo} ( ${poCategory} )`;
         const siteStr = `${sId} / ${sName}`;
 
@@ -18725,7 +18772,15 @@ window.openPoCapexModal = async function(titleText) {
 
   const titleBadge = document.getElementById('lblPoCapexTitle');
   if (titleBadge) {
-    const catLabel = poType === 'Capex' ? '0-Capex' : '0-Opex';
+    let revLabel = (commRow && (commRow.poRevNo || commRow.poRevisionNumber))
+      || (activePmModalRow && (activePmModalRow.poRevNo || activePmModalRow.poRevisionNumber))
+      || (window.activePmProjectRow && (window.activePmProjectRow.poRevNo || window.activePmProjectRow.poRevisionNumber))
+      || '0';
+    if (titleText && typeof titleText === 'string') {
+      const revMatch = titleText.match(/\(\s*([^\-\)\s]+)\s*-\s*(?:Capex|Opex)\s*\)/i);
+      if (revMatch && revMatch[1]) revLabel = revMatch[1].trim();
+    }
+    const catLabel = `${revLabel}-${poType === 'Capex' ? 'Capex' : 'Opex'}`;
     titleBadge.textContent = `${poNo} / ( ${catLabel} )`;
   }
 
@@ -51981,10 +52036,11 @@ function applyFiltersAndRender() {
         const isChecked = Boolean(row.selected);
         const isAdditional = (row.amendmentType || '').toLowerCase().includes('additional');
 
+        const isApprovalPendingTask = !isToBeSubmitTask && !isRejectedTask;
         let lineNoCellHtml = row.lineNo || '';
-        if (isAdditional && !isRejectedTask) {
+        if (isAdditional && isApprovalPendingTask) {
           lineNoCellHtml = `
-            <input type="text" class="po-amend-line-input" value="${row.lineNo || ''}" placeholder="Line No" onclick="event.stopPropagation();" onchange="updatePoAmendDetailLineNo('${row.id}', this.value, this)" onblur="updatePoAmendDetailLineNo('${row.id}', this.value, this)" style="width: 64px; text-align: center; border: 1.5px solid #00cba0; border-radius: 4px; padding: 3px 4px; font-size: 0.9rem; font-family: inherit; font-weight: 600; background: #ffffff; color: #0f172a; outline: none;" />
+            <input type="text" class="po-amend-line-input" value="${row.lineNo || ''}" placeholder="" onclick="event.stopPropagation();" onchange="updatePoAmendDetailLineNo('${row.id}', this.value, this)" onblur="updatePoAmendDetailLineNo('${row.id}', this.value, this)" style="width: 64px; text-align: center; border: 1.5px solid #00cba0; border-radius: 4px; padding: 3px 4px; font-size: 0.9rem; font-family: inherit; font-weight: 600; background: #ffffff; color: #0f172a; outline: none;" />
           `;
         }
 

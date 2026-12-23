@@ -508,7 +508,8 @@ def submit_amendment_status(
         payload.siteId,
         payload.workflow or "po_amend",
         payload.revisionNo,
-        payload.approvedDate
+        payload.approvedDate,
+        payload.lineNumbers
     )
 
 

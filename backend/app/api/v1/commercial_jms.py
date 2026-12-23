@@ -551,43 +551,49 @@ def download_generated_pdf(
     Ensures application/pdf content type and valid PDF bytes.
     If the document was rejected and not yet processed, returns 404 without serving stale document.
     """
+    from sqlalchemy import func as _sql_func
     from app.models.commercial_project import TelecomProject
     from app.services.wcc_pdf_service import WccPdfService
 
+    po_clean = str(po_no or "").strip()
+    sid_clean = str(site_id or "").strip()
     pdf_service = WccPdfService(project_db, actor_role=_auth.role, actor_name=_auth.name)
 
-    proj_q = project_db.query(TelecomProject).filter(TelecomProject.po_no == po_no)
-    if site_id:
-        proj_q = proj_q.filter(TelecomProject.site_id == site_id)
-    proj = proj_q.first()
+    proj_q = project_db.query(TelecomProject).filter(
+        _sql_func.lower(_sql_func.trim(TelecomProject.po_no)) == po_clean.lower()
+    )
+    if sid_clean:
+        proj = proj_q.filter(_sql_func.lower(_sql_func.trim(TelecomProject.site_id)) == sid_clean.lower()).first()
+    else:
+        proj = None
     if not proj:
-        proj = project_db.query(TelecomProject).filter(TelecomProject.po_no == po_no).first()
+        proj = proj_q.first()
 
-    # Prevent exposing stale document if PO is in Rejected state
-    if proj and proj.current_task == "Rejected":
+    # Prevent exposing stale document if PO is in Rejected state (pm_jms generates live)
+    if (doc_type or "").lower() != "pm_jms" and proj and proj.current_task == "Rejected":
         raw_po = proj.po_amendment_merged_document or proj.po_amendment_merged_documents
         raw_jms = proj.jms_merged_document or proj.jms_merged_documents
         if not raw_po and not raw_jms:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"PO #{po_no} is currently Rejected. Please click 'PDF Process' to generate the updated document before download."
+                detail=f"PO #{po_clean} is currently Rejected. Please click 'PDF Process' to generate the updated document before download."
             )
 
     pdf_bytes: Optional[bytes] = None
-    file_name = f"WCC_Merged_{po_no}.pdf"
+    file_name = f"WCC_Merged_{po_clean}.pdf"
 
     if (doc_type or "").lower() == "pm_jms":
-        file_name = f"JMS_{po_no}.pdf"
+        file_name = f"JMS_{po_clean}.pdf"
         pm_pdf_service = WccPdfService(project_db, actor_role="Commercial Manager", actor_name=_auth.name)
         try:
             pdf_bytes = pm_pdf_service.generate_pm_jms_pdf(
-                po_no=po_no,
-                site_id=site_id or (proj.site_id if proj else None),
+                po_no=po_clean,
+                site_id=sid_clean or (proj.site_id if proj else None),
             )
         except Exception as e:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Could not generate JMS PDF for PO #{po_no}: {str(e)}"
+                detail=f"Could not generate JMS PDF for PO #{po_clean}: {str(e)}"
             )
     elif (doc_type or "").lower() == "jms":
         file_name = f"JMS_Merged_{po_no}.pdf"

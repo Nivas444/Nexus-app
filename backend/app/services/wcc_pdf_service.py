@@ -1227,6 +1227,25 @@ class WccPdfService:
             pass
         return details
 
+    def _find_project_light(self, po_no: str, site_id: Optional[str] = None):
+        """
+        Robustly look up TelecomProject with deferred LargeBinary columns using
+        case-insensitive trimmed matching on (po_no, site_id), falling back to po_no only.
+        """
+        po_clean = str(po_no or "").strip()
+        sid_clean = str(site_id or "").strip()
+        if not po_clean:
+            return None
+        base_q = self.project_db.query(TelecomProject).options(*_telecom_project_light_options()).filter(
+            func.lower(func.trim(TelecomProject.po_no)) == po_clean.lower()
+        )
+        proj = None
+        if sid_clean:
+            proj = base_q.filter(func.lower(func.trim(TelecomProject.site_id)) == sid_clean.lower()).first()
+        if not proj:
+            proj = base_q.first()
+        return proj
+
     def generate_three_page_wcc_pdf(
         self,
         po_no: str,
@@ -1239,18 +1258,43 @@ class WccPdfService:
         Annexure, BOQ, Work Completion Certificate (one page each; a section only
         continues onto extra pages when its table exceeds the printable area).
         """
-        proj_query = self.project_db.query(TelecomProject).options(*_telecom_project_light_options()).filter(TelecomProject.po_no == po_no)
-        if site_id:
-            proj_query = proj_query.filter(TelecomProject.site_id == site_id)
-        proj = proj_query.first()
-        if not proj:
-            raise ValueError(f"Project record for PO #{po_no} not found.")
+        po_clean = str(po_no or "").strip()
+        sid_clean = str(site_id or "").strip()
+        proj = self._find_project_light(po_clean, sid_clean)
 
         # Approved line items for Annexure & BOQ
-        lines_query = self.project_db.query(TelecomIndusPo).filter(TelecomIndusPo.po_no == po_no)
-        if site_id:
-            lines_query = lines_query.filter(TelecomIndusPo.site_id == site_id)
-        all_lines = lines_query.order_by(TelecomIndusPo.project_po_line_item_id.asc()).all()
+        lines_query = self.project_db.query(TelecomIndusPo).filter(
+            func.lower(func.trim(TelecomIndusPo.po_no)) == po_clean.lower()
+        )
+        if sid_clean:
+            lines_with_site = lines_query.filter(
+                func.lower(func.trim(TelecomIndusPo.site_id)) == sid_clean.lower()
+            ).order_by(TelecomIndusPo.project_po_line_item_id.asc()).all()
+            all_lines = lines_with_site if lines_with_site else lines_query.order_by(TelecomIndusPo.project_po_line_item_id.asc()).all()
+        else:
+            all_lines = lines_query.order_by(TelecomIndusPo.project_po_line_item_id.asc()).all()
+
+        if not proj:
+            if not all_lines:
+                raise ValueError(f"Project record for PO #{po_clean} not found.")
+            first_l = all_lines[0]
+            from types import SimpleNamespace
+            proj = SimpleNamespace(
+                project_id=0,
+                company_name="Nexus",
+                customer_name=getattr(first_l, "customer_name", None) or "Indus Towers Ltd",
+                po_no=po_clean,
+                site_id=sid_clean or getattr(first_l, "site_id", None) or "",
+                site_name=sid_clean or getattr(first_l, "site_id", None) or "",
+                project_code=f"PRJ-{po_clean}",
+                project_type="New Build",
+                sub_project_type="",
+                po_date=None,
+                created_at=getattr(first_l, "created_at", None),
+                completion_date=None,
+                tower_type=None,
+            )
+
         approved_lines = [l for l in all_lines if (l.jms_status or "").lower() == "approved"]
         if not approved_lines and not use_sample_rows:
             approved_lines = all_lines
@@ -3791,23 +3835,18 @@ class WccPdfService:
         except Exception as e:
             raise ValueError(f"Failed to read generated 3-page WCC PDF: {str(e)}")
 
-        proj_query = self.project_db.query(TelecomProject).options(*_telecom_project_light_options()).filter(TelecomProject.po_no == po_no)
-        if site_id:
-            proj_query = proj_query.filter(TelecomProject.site_id == site_id)
-        proj = proj_query.first()
-        if not proj:
-            proj = self.project_db.query(TelecomProject).options(*_telecom_project_light_options()).filter(TelecomProject.po_no == po_no).first()
-        if not proj:
-            raise ValueError(f"Project for PO #{po_no} not found.")
+        po_clean = str(po_no or "").strip()
+        sid_clean = str(site_id or "").strip()
+        proj = self._find_project_light(po_clean, sid_clean)
 
-        actual_site_id = site_id or proj.site_id or ""
+        actual_site_id = sid_clean or (proj.site_id if proj else "") or ""
         master_assets = self._get_master_company_assets()
 
         # Single batch query for all uploaded ProjectDocument rows for this PO (replaces 14 N+1 queries)
         uploaded_docs_for_po = (
             self.project_db.query(ProjectDocument)
             .filter(
-                ProjectDocument.po_no == po_no,
+                func.lower(func.trim(ProjectDocument.po_no)) == po_clean.lower(),
                 ~ProjectDocument.document_number.in_(["WCC Certificate", "WCC Merged Document"]),
             )
             .all()

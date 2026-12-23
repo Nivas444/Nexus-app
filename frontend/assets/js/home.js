@@ -72665,20 +72665,31 @@ window.renderJmsDocumentsTable = function() {
 };
 
 window.downloadJmsDetailGeneratedPdf = async function() {
+  if (window._downloadingJmsPdf) return;
   const parentRow = (typeof commercialJmsData !== 'undefined' && Array.isArray(commercialJmsData))
     ? commercialJmsData.find(r => String(r.id) === String(selectedJmsRowId))
     : null;
-  const poNo = (window.selectedJmsPoNo || (parentRow && parentRow.poNo) || '').trim();
-  const siteId = (window.selectedJmsSiteId || (parentRow && parentRow.siteId) || '').trim();
+  let storedPo = '';
+  let storedSite = '';
+  try {
+    storedPo = sessionStorage.getItem('selectedJmsPoNo') || '';
+    storedSite = sessionStorage.getItem('selectedJmsSiteId') || '';
+  } catch (_) {}
+  const poNo = String(window.selectedJmsPoNo || (parentRow && parentRow.poNo) || storedPo || '').trim();
+  const siteId = String(window.selectedJmsSiteId || (parentRow && parentRow.siteId) || storedSite || '').trim();
   if (!poNo) {
     showToast('PO Number not found for PDF download.');
     return;
   }
   const url = `/api/v1/commercial/jms/pdf/download?po_no=${encodeURIComponent(poNo)}${siteId ? '&site_id=' + encodeURIComponent(siteId) : ''}&doc_type=pm_jms`;
+  window._downloadingJmsPdf = true;
+  if (window.NexusLoader && typeof window.NexusLoader.show === 'function') {
+    window.NexusLoader.show('Generating PDF...');
+  }
   try {
-    const res = await fetch(url, { cache: 'no-store' });
+    const res = await fetch(url, { cache: 'no-store', forceLoader: true });
     if (!res.ok) {
-      let errMsg = `Generated PDF not available yet for PO #${poNo}.`;
+      let errMsg = `Could not generate PDF for PO #${poNo}.`;
       try {
         const errJson = await res.json();
         if (errJson && errJson.detail) errMsg = errJson.detail;
@@ -72691,7 +72702,7 @@ window.downloadJmsDetailGeneratedPdf = async function() {
       showToast('Downloaded PDF is empty.');
       return;
     }
-    let fileName = `WCC_Merged_${poNo}.pdf`;
+    let fileName = `JMS_${poNo}.pdf`;
     const disp = res.headers.get('Content-Disposition') || '';
     const match = disp.match(/filename="?([^"]+)"?/i);
     if (match && match[1]) fileName = match[1];
@@ -72707,6 +72718,11 @@ window.downloadJmsDetailGeneratedPdf = async function() {
   } catch (err) {
     console.error('Failed to download JMS generated PDF:', err);
     showToast((err && err.message) || 'Failed to download generated PDF.');
+  } finally {
+    window._downloadingJmsPdf = false;
+    if (window.NexusLoader && typeof window.NexusLoader.hide === 'function') {
+      window.NexusLoader.hide();
+    }
   }
 };
 

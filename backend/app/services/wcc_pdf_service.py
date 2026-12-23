@@ -1177,12 +1177,12 @@ class WccPdfService:
                     }
 
                 # Always fetch fresh active employee matching target_role from company_employee_details
-                # Ordered by updated_at DESC so any newly edited/assigned employee for this role is picked immediately.
+                # Use ONLY guaranteed columns (employee_id, employee_name, designation, status) — never updated_at.
                 try:
                     emp_rows = master_db.execute(text(
                         "SELECT employee_id, employee_name, designation, status "
                         "FROM company_employee_details "
-                        "ORDER BY updated_at DESC NULLS LAST, employee_id DESC"
+                        "ORDER BY employee_id DESC"
                     )).fetchall()
                     role_compact = re.sub(r"[\s\-_]+", "", role_key)
                     # Distinguishing words (exclude generic 'manager' so designation='Manager' NEVER matches 'Commercial Manager')
@@ -1206,6 +1206,8 @@ class WccPdfService:
                             rank = 1
                         elif core_words and all(w in d_raw for w in core_words):
                             rank = 2
+                        elif "commercial" in role_key and (d_compact == "cm" or "comm" in d_raw):
+                            rank = 3
                         if rank < 99:
                             # Prefer real names (len >= 3) over 1-2 char test placeholders like 'df'
                             name_penalty = 0 if len(nm) >= 3 else 1
@@ -3993,6 +3995,32 @@ class WccPdfService:
             out_buffer.seek(0)
             return out_buffer.getvalue()
 
+        # Commercial Login PDF (pm_jms_mode=False):
+        # If Project Manager has already uploaded 'Approved JMS' and moved the row to 'JMS To Be Process'
+        # (or downstream PO Amend / WCC / Invoice / Receivable), attach 'Approved JMS' immediately after WCC
+        # with our Nexus header design and NO seal, followed by the rest of the documents.
+        approved_jms_attached = False
+        task_low = str((proj.current_task if proj else "") or "").strip().lower()
+        is_post_pm_approval = (
+            task_low not in ("", "jms to be validate", "approval pending", "jms approval pending")
+        )
+        if is_post_pm_approval:
+            approved_jms_rec = None
+            for rec in sorted(uploaded_docs_for_po, key=lambda r: getattr(r, "project_document_id", 0) or 0, reverse=True):
+                dnum = str(rec.document_number or "").strip().lower()
+                dname = str(rec.document_name or "").strip().lower()
+                if "approved jms" in dnum or "approved_jms" in dname or "approved jms" in dname:
+                    approved_jms_rec = rec
+                    break
+            if approved_jms_rec and approved_jms_rec.documents:
+                used_doc_ids.add(approved_jms_rec.project_document_id)
+                raw_ajms, _ = self._decode_document_content(approved_jms_rec.documents)
+                if raw_ajms:
+                    append_pdf_bytes(
+                        self.fit_pdf_into_nexus_template(raw_ajms, title="Approved JMS", master_assets=master_assets)
+                    )
+                    approved_jms_attached = True
+
         # 16 Additional Document Categories: Fit uploaded doc or sample doc into template, 2x2 grid for Site Photos
         # 1. STN
         append_pdf_bytes(get_category_fitted_pdf("STN"))
@@ -4010,8 +4038,9 @@ class WccPdfService:
         # 7 & 8. Site Photos (2x2 grid with four replacement images)
         append_pdf_bytes(self._generate_site_photos_2x2_grid_page(master_assets=master_assets, watermark_sample=False))
 
-        # 9. JMS
-        append_pdf_bytes(get_category_fitted_pdf("JMS"))
+        # 9. JMS (skip duplicate JMS slot if Approved JMS was already attached right after WCC)
+        if not approved_jms_attached:
+            append_pdf_bytes(get_category_fitted_pdf("JMS"))
         # 10. Additional Approval
         append_pdf_bytes(get_category_fitted_pdf("Additional Approval"))
         # 11. EPF Challan
@@ -5082,11 +5111,11 @@ class WccPdfService:
         # 2. Merge with applicable existing additional documents
         final_merged_pdf = self.merge_with_additional_documents(three_page_pdf, po_no, site_id)
 
-        # 3. Save to project database columns
-        proj.jms_merged_document = final_merged_pdf
-        proj.jms_merged_documents = final_merged_pdf
+        # 3. Save single authoritative binary copy to project database column
         proj.po_amendment_merged_document = final_merged_pdf
-        proj.po_amendment_merged_documents = final_merged_pdf
+        proj.po_amendment_merged_documents = None
+        proj.jms_merged_document = None
+        proj.jms_merged_documents = None
 
         # Update ProjectDocument table idempotently
         merged_b64 = base64.b64encode(final_merged_pdf).decode("utf-8")

@@ -206,6 +206,11 @@ def pm_approve_jms(
     proj.current_task = "JMS To Be Process"
     proj.project_status = "JMS To Be Process"
     proj.pending_with = "Commercial Manager"
+    # Clear pre-approval merged PDF so Commercial Login downloads regenerate with Approved JMS right after WCC
+    proj.po_amendment_merged_document = None
+    proj.po_amendment_merged_documents = None
+    proj.jms_merged_document = None
+    proj.jms_merged_documents = None
 
     # Reset line items' jms_status to 'Not Approved' so Commercial Login opens them un-highlighted for processing
     li_q = project_db.query(TelecomIndusPo).filter(TelecomIndusPo.po_no == (proj.po_no or po_no))
@@ -633,21 +638,20 @@ def download_generated_pdf(
                 )
 
         if not pdf_bytes and proj and proj.current_task != "Rejected":
-            # Live generate and merge if not yet generated and not rejected
+            # Live generate and merge WITHOUT altering current_task / project_status
             try:
-                res = pdf_service.process_select_works_submission(
-                    po_no=po_no,
-                    site_id=site_id or (proj.site_id if proj else None)
+                pdf_service.process_pdf_regeneration(
+                    po_no=po_clean,
+                    site_id=sid_clean or (proj.site_id if proj else None)
                 )
                 if proj:
-                    project_db.refresh(proj)
                     raw_po = proj.po_amendment_merged_document or proj.po_amendment_merged_documents
                     if raw_po:
                         pdf_bytes, _ = pdf_service._decode_document_content(raw_po)
             except Exception as e:
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail=f"Could not generate or retrieve PDF for PO #{po_no}: {str(e)}"
+                    detail=f"Could not generate or retrieve PDF for PO #{po_clean}: {str(e)}"
                 )
 
     if not pdf_bytes or not pdf_bytes.startswith(b"%PDF-"):

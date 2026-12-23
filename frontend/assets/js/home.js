@@ -5343,6 +5343,14 @@ window.handleJmsPdfFileSelected = function(input) {
 };
 
 window.submitJmsPdfUpload = function() {
+  const role = (typeof getAuthenticatedUserRole === 'function') ? getAuthenticatedUserRole() : '';
+  const inp = document.getElementById('inpJmsPdfUploadFile');
+  const fileObj = (inp && inp.files && inp.files[0]) ? inp.files[0] : null;
+  if (role === 'Project Manager' && !fileObj) {
+    showToast('Please upload the Approved JMS PDF before submitting.');
+    return;
+  }
+  window._pendingApprovedJmsPdfFile = fileObj;
   closeJmsPdfUploadModal();
   submitJmsDetail();
 };
@@ -5358,18 +5366,50 @@ window.submitJmsDetail = async function() {
   const resolvedSiteId = siteId || (parentRow && parentRow.siteId) || '';
 
   if (role === 'Project Manager' && (resolvedPoNo || resolvedSiteId)) {
+    const apiBase = (window.NexusApi && window.NexusApi.baseUrl) ? window.NexusApi.baseUrl : '/api/v1';
+    const token = (typeof getAuthToken === 'function' ? getAuthToken() : '') || localStorage.getItem('nexus_token') || sessionStorage.getItem('nexus_token') || '';
+    const uploadedFile = window._pendingApprovedJmsPdfFile || null;
+    window._pendingApprovedJmsPdfFile = null;
+
     try {
-      const apiBase = (window.NexusApi && window.NexusApi.baseUrl) ? window.NexusApi.baseUrl : '/api/v1';
-      const token = (typeof getAuthToken === 'function' ? getAuthToken() : '') || localStorage.getItem('nexus_token') || sessionStorage.getItem('nexus_token') || '';
+      // 1. Store uploaded PDF in documents table under the name 'Approved JMS'
+      if (uploadedFile) {
+        const fd = new FormData();
+        fd.append('file', uploadedFile, 'Approved JMS.pdf');
+        fd.append('po_no', resolvedPoNo);
+        fd.append('site_id', resolvedSiteId);
+        fd.append('doc_type', 'Approved JMS');
+        fd.append('doc_details', 'Approved JMS');
+        const upHeaders = token ? { 'Authorization': `Bearer ${token}` } : {};
+        const upResp = await fetch(`${apiBase}/commercial/jms/documents`, {
+          method: 'POST',
+          headers: upHeaders,
+          body: fd
+        });
+        if (!upResp.ok) {
+          const errJson = await upResp.json().catch(() => ({}));
+          showToast((errJson && errJson.detail) || 'Failed to upload Approved JMS document.');
+          return;
+        }
+      }
+
+      // 2. Move row to Commercial Login JMS with task 'JMS To Be Process'
       const headers = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
-      await fetch(`${apiBase}/commercial/jms/pm-approve`, {
+      const apprResp = await fetch(`${apiBase}/commercial/jms/pm-approve`, {
         method: 'POST',
         headers,
         body: JSON.stringify({ poNo: resolvedPoNo, siteId: resolvedSiteId })
       });
+      if (!apprResp.ok) {
+        const errJson = await apprResp.json().catch(() => ({}));
+        showToast((errJson && errJson.detail) || 'Failed to submit JMS approval.');
+        return;
+      }
     } catch (err) {
-      console.warn('Error persisting PM JMS approval to backend:', err);
+      console.error('Error persisting PM JMS approval to backend:', err);
+      showToast((err && err.message) || 'Error submitting Approved JMS.');
+      return;
     }
   }
 

@@ -63915,12 +63915,8 @@ function setSiteFormReadOnly(isReadOnly, isEditMode = false) {
   if (typeof window.hydrateMasterSiteDistrictOptions === 'function') {
     window.hydrateMasterSiteDistrictOptions();
   }
-  if (typeof window.resetMasterSiteDistrictInlineInput === 'function') {
-    window.resetMasterSiteDistrictInlineInput();
-  }
-  const btnAddDist = document.getElementById('btnAddSiteDistrict');
-  if (btnAddDist) {
-    btnAddDist.style.display = isReadOnly ? 'none' : 'inline-flex';
+  if (typeof window.syncMasterSiteDistrictTrigger === 'function') {
+    window.syncMasterSiteDistrictTrigger(isReadOnly);
   }
 }
 
@@ -63949,13 +63945,97 @@ function setSiteFormFullEditable() {
   if (typeof window.hydrateMasterSiteDistrictOptions === 'function') {
     window.hydrateMasterSiteDistrictOptions();
   }
+  if (typeof window.syncMasterSiteDistrictTrigger === 'function') {
+    window.syncMasterSiteDistrictTrigger(false);
+  }
+}
+
+window.renderMasterSiteDistrictMenuOptions = function() {
+  const sel = document.getElementById('inpSiteDistrict');
+  const listEl = document.getElementById('siteDistrictOptionsList');
+  if (!sel || !listEl) return;
+
+  const currentVal = String(sel.value || '').trim();
+  const opts = Array.from(sel.options).filter(o => String(o.value || '').trim() !== '');
+  listEl.innerHTML = opts.map(o => {
+    const v = String(o.value || '').trim();
+    const escaped = v.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const isActive = v.toLowerCase() === currentVal.toLowerCase();
+    return `
+      <div class="site-district-opt-row" onclick="selectMasterSiteDistrictOption('${escaped}')"
+        onmouseenter="this.style.backgroundColor='#f1f5f9'" onmouseleave="this.style.backgroundColor='${isActive ? '#eff6ff' : '#ffffff'}'"
+        style="padding: 8px 12px; cursor: pointer; font-size: 0.94rem; color: #1e293b; background-color: ${isActive ? '#eff6ff' : '#ffffff'}; font-weight: ${isActive ? '600' : '400'};">
+        ${v}
+      </div>
+    `;
+  }).join('');
+};
+
+window.syncMasterSiteDistrictTrigger = function(isReadOnly = false) {
+  const sel = document.getElementById('inpSiteDistrict');
+  const trigger = document.getElementById('btnSiteDistrictTrigger');
+  const lbl = document.getElementById('lblSiteDistrictValue');
+  const menu = document.getElementById('siteDistrictDropdownMenu');
+  if (sel) sel.style.display = 'none';
+  if (lbl && sel) lbl.textContent = sel.value || '';
+  if (trigger) {
+    trigger.disabled = !!isReadOnly;
+    trigger.style.backgroundColor = isReadOnly ? '#f8fafc' : '#ffffff';
+    trigger.style.color = isReadOnly ? '#64748b' : '#1e293b';
+    trigger.style.cursor = isReadOnly ? 'not-allowed' : 'pointer';
+    if (typeof _setSelectArrowVisible === 'function') {
+      _setSelectArrowVisible(trigger, !isReadOnly);
+    }
+  }
+  if (menu) menu.style.display = 'none';
   if (typeof window.resetMasterSiteDistrictInlineInput === 'function') {
     window.resetMasterSiteDistrictInlineInput();
   }
-  const btnAddDist = document.getElementById('btnAddSiteDistrict');
-  if (btnAddDist) {
-    btnAddDist.style.display = 'inline-flex';
+};
+
+window.toggleMasterSiteDistrictMenu = function(ev) {
+  if (ev) {
+    ev.preventDefault();
+    ev.stopPropagation();
   }
+  const trigger = document.getElementById('btnSiteDistrictTrigger');
+  const menu = document.getElementById('siteDistrictDropdownMenu');
+  if (!menu || (trigger && trigger.disabled)) return;
+
+  const isOpen = menu.style.display === 'block';
+  if (isOpen) {
+    menu.style.display = 'none';
+    window.resetMasterSiteDistrictInlineInput();
+  } else {
+    window.hydrateMasterSiteDistrictOptions();
+    window.renderMasterSiteDistrictMenuOptions();
+    window.resetMasterSiteDistrictInlineInput();
+    menu.style.display = 'block';
+  }
+};
+
+window.selectMasterSiteDistrictOption = function(val) {
+  const sel = document.getElementById('inpSiteDistrict');
+  const lbl = document.getElementById('lblSiteDistrictValue');
+  const menu = document.getElementById('siteDistrictDropdownMenu');
+  if (sel) sel.value = val || '';
+  if (lbl) lbl.textContent = val || '';
+  if (menu) menu.style.display = 'none';
+  window.resetMasterSiteDistrictInlineInput();
+};
+
+if (!window._masterSiteDistrictOutsideClickBound) {
+  window._masterSiteDistrictOutsideClickBound = true;
+  document.addEventListener('click', (e) => {
+    const wrap = document.getElementById('wrapSiteDistrictDropdown');
+    const menu = document.getElementById('siteDistrictDropdownMenu');
+    if (menu && menu.style.display === 'block' && wrap && !wrap.contains(e.target)) {
+      menu.style.display = 'none';
+      if (typeof window.resetMasterSiteDistrictInlineInput === 'function') {
+        window.resetMasterSiteDistrictInlineInput();
+      }
+    }
+  });
 }
 
 window.hydrateMasterSiteDistrictOptions = function() {
@@ -63984,25 +64064,18 @@ window.hydrateMasterSiteDistrictOptions = function() {
       const opt = document.createElement('option');
       opt.value = clean;
       opt.textContent = clean;
-      opt.style.backgroundColor = '#ffffff';
-      opt.style.color = '#1e293b';
       sel.appendChild(opt);
       existingLower.add(clean.toLowerCase());
     }
   });
-
-  Array.from(sel.options).forEach(opt => {
-    opt.style.backgroundColor = '#ffffff';
-    opt.style.color = '#1e293b';
-  });
 };
 
 window.resetMasterSiteDistrictInlineInput = function() {
-  const sel = document.getElementById('inpSiteDistrict');
+  const placeholder = document.getElementById('lblSiteDistrictAddPlaceholder');
   const inp = document.getElementById('inpSiteDistrictCustom');
   const btn = document.getElementById('btnAddSiteDistrict');
   const img = document.getElementById('imgAddSiteDistrict');
-  if (sel) sel.style.display = '';
+  if (placeholder) placeholder.style.display = '';
   if (inp) {
     inp.style.display = 'none';
     inp.value = '';
@@ -64010,7 +64083,6 @@ window.resetMasterSiteDistrictInlineInput = function() {
   if (btn) {
     btn.dataset.mode = 'add';
     btn.title = 'Add District';
-    btn.style.right = '34px';
   }
   if (img) {
     img.src = 'icons/Add.svg';
@@ -64024,6 +64096,7 @@ window.toggleMasterSiteDistrictAdd = function(ev) {
     ev.stopPropagation();
   }
   const sel = document.getElementById('inpSiteDistrict');
+  const placeholder = document.getElementById('lblSiteDistrictAddPlaceholder');
   const inp = document.getElementById('inpSiteDistrictCustom');
   const btn = document.getElementById('btnAddSiteDistrict');
   const img = document.getElementById('imgAddSiteDistrict');
@@ -64031,12 +64104,12 @@ window.toggleMasterSiteDistrictAdd = function(ev) {
 
   const isSaveMode = btn.dataset.mode === 'save';
   if (!isSaveMode) {
-    sel.style.display = 'none';
+    // Allow user to type new district directly inside the first option cell and turn + icon into Save icon
+    if (placeholder) placeholder.style.display = 'none';
     inp.style.display = 'block';
     inp.value = '';
     btn.dataset.mode = 'save';
     btn.title = 'Save District';
-    btn.style.right = '10px';
     if (img) {
       img.src = 'icons/Save.svg';
       img.alt = 'Save District';
@@ -64071,8 +64144,6 @@ window.toggleMasterSiteDistrictAdd = function(ev) {
       const opt = document.createElement('option');
       opt.value = newDist;
       opt.textContent = newDist;
-      opt.style.backgroundColor = '#ffffff';
-      opt.style.color = '#1e293b';
       sel.appendChild(opt);
       matchedVal = newDist;
 
@@ -64086,6 +64157,9 @@ window.toggleMasterSiteDistrictAdd = function(ev) {
       } catch (e) {}
     }
     sel.value = matchedVal;
+    const lbl = document.getElementById('lblSiteDistrictValue');
+    if (lbl) lbl.textContent = matchedVal;
+    window.renderMasterSiteDistrictMenuOptions();
     window.resetMasterSiteDistrictInlineInput();
     if (typeof showToast === 'function') {
       showToast(`District "${matchedVal}" added.`);

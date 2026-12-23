@@ -823,22 +823,21 @@ def _draw_circular_seal(
     _draw_star(canv, cx - ring_mid, cy, 3.8)
     _draw_star(canv, cx + ring_mid, cy, 3.8)
 
-    # Centre: e-sign
+    # Centre above top line: always show the employee's name (e.g. Commercial Manager name) when available;
+    # only fall back to signature_bytes image if no person_name is present.
     sig_w = r_in * 1.5
-    drew_sig = False
-    if signature_bytes:
-        try:
-            canv.drawImage(ImageReader(io.BytesIO(signature_bytes)), cx - sig_w / 2.0, cy + 1, width=sig_w,
-                           height=r_in * 0.55, preserveAspectRatio=True, anchor='c', mask='auto')
-            drew_sig = True
-        except Exception:
-            drew_sig = False
-    if not drew_sig and person_name:
+    if person_name:
         sig_font = _get_signature_font()
         size = _fit_font_size(person_name, sig_font, 21, sig_w, 9)
         canv.setFillColor(SEAL_INK)
         canv.setFont(sig_font, size)
         canv.drawCentredString(cx, cy + 5, person_name)
+    elif signature_bytes:
+        try:
+            canv.drawImage(ImageReader(io.BytesIO(signature_bytes)), cx - sig_w / 2.0, cy + 1, width=sig_w,
+                           height=r_in * 0.55, preserveAspectRatio=True, anchor='c', mask='auto')
+        except Exception:
+            pass
 
     canv.setStrokeColor(SEAL_INK)
     canv.setLineWidth(0.6)
@@ -1176,16 +1175,16 @@ class WccPdfService:
                         "ts": time.monotonic(),
                     }
 
-                # Always fetch fresh active employee matching target_role from company_employee_details
-                # Use ONLY guaranteed columns (employee_id, employee_name, designation, status) — never updated_at.
+                # Always fetch fresh active employee matching target_role from company_employee_details via ORM
                 try:
-                    emp_rows = master_db.execute(text(
-                        "SELECT employee_id, employee_name, designation, status "
-                        "FROM company_employee_details "
-                        "ORDER BY employee_id DESC"
-                    )).fetchall()
+                    from app.models.employee import CompanyEmployee
+                    emp_rows = master_db.query(
+                        CompanyEmployee.employee_id,
+                        CompanyEmployee.employee_name,
+                        CompanyEmployee.designation,
+                        CompanyEmployee.status,
+                    ).order_by(CompanyEmployee.employee_id.desc()).all()
                     role_compact = re.sub(r"[\s\-_]+", "", role_key)
-                    # Distinguishing words (exclude generic 'manager' so designation='Manager' NEVER matches 'Commercial Manager')
                     core_words = [w for w in re.split(r"[\s\-_/]+", role_key) if w and w != "manager" and len(w) >= 3]
                     best_key = (99, 99)
                     best_emp = None
@@ -1209,7 +1208,6 @@ class WccPdfService:
                         elif "commercial" in role_key and (d_compact == "cm" or "comm" in d_raw):
                             rank = 3
                         if rank < 99:
-                            # Prefer real names (len >= 3) over 1-2 char test placeholders like 'df'
                             name_penalty = 0 if len(nm) >= 3 else 1
                             cand_key = (rank, name_penalty)
                             if cand_key < best_key:
@@ -1221,27 +1219,9 @@ class WccPdfService:
                         assets["auth_name"] = best_emp[1]
                         if best_emp[2]:
                             assets["auth_designation"] = best_emp[2]
-                        # Optionally fetch employee e_signature (supports bytes or base64 data URI) if company e_signature is empty
-                        if not assets.get("e_signature"):
-                            try:
-                                sig_row = master_db.execute(
-                                    text("SELECT e_signature FROM company_employee_details WHERE employee_id = :eid"),
-                                    {"eid": best_emp[0]},
-                                ).fetchone()
-                                if sig_row and sig_row[0]:
-                                    raw_esig = None
-                                    if isinstance(sig_row[0], (bytes, bytearray, memoryview)):
-                                        raw_esig = bytes(sig_row[0])
-                                    elif isinstance(sig_row[0], str) and sig_row[0].strip():
-                                        s_sig = sig_row[0].strip()
-                                        if ";base64," in s_sig:
-                                            raw_esig = base64.b64decode(s_sig.split(";base64,", 1)[1])
-                                        else:
-                                            raw_esig = base64.b64decode(s_sig)
-                                    if raw_esig:
-                                        assets["e_signature"] = _shrink_asset_image(raw_esig, 320, 120)
-                            except Exception:
-                                master_db.rollback()
+                        logger.info("[SEAL_EMP] role=%s matched_id=%s name=%s desig=%s", target_role, best_emp[0], best_emp[1], best_emp[2])
+                    else:
+                        logger.warning("[SEAL_EMP] role=%s no match in %d employee rows", target_role, len(emp_rows))
                 except Exception as emp_err:
                     logger.warning("Failed to resolve employee for seal role=%s: %s", target_role, emp_err)
                     master_db.rollback()

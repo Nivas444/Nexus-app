@@ -1177,14 +1177,17 @@ class WccPdfService:
                     }
 
                 # Always fetch fresh active employee matching target_role from company_employee_details
+                # Ordered by updated_at DESC so any newly edited/assigned employee for this role is picked immediately.
                 try:
                     emp_rows = master_db.execute(text(
                         "SELECT employee_id, employee_name, designation, status "
-                        "FROM company_employee_details ORDER BY employee_id DESC"
+                        "FROM company_employee_details "
+                        "ORDER BY updated_at DESC NULLS LAST, employee_id DESC"
                     )).fetchall()
                     role_compact = re.sub(r"[\s\-_]+", "", role_key)
-                    role_first = role_key.split()[0] if role_key.split() else role_key
-                    best_rank = 99
+                    # Distinguishing words (exclude generic 'manager' so designation='Manager' NEVER matches 'Commercial Manager')
+                    core_words = [w for w in re.split(r"[\s\-_/]+", role_key) if w and w != "manager" and len(w) >= 3]
+                    best_key = (99, 99)
                     best_emp = None
                     for e_id, e_name, e_desig, e_stat in emp_rows:
                         if e_stat and str(e_stat).strip().lower().startswith("in"):
@@ -1193,21 +1196,25 @@ class WccPdfService:
                         if not nm:
                             continue
                         d_raw = str(e_desig or "").strip().lower()
+                        if not d_raw or d_raw == "manager":
+                            continue
                         d_compact = re.sub(r"[\s\-_]+", "", d_raw)
                         rank = 99
                         if d_raw == role_key or (role_compact and d_compact == role_compact):
                             rank = 0
                         elif role_compact and role_compact in d_compact:
                             rank = 1
-                        elif d_compact and d_compact in role_compact and len(d_compact) >= 4:
+                        elif core_words and all(w in d_raw for w in core_words):
                             rank = 2
-                        elif len(role_first) >= 4 and role_first in d_raw:
-                            rank = 3
-                        if rank < best_rank:
-                            best_rank = rank
-                            best_emp = (e_id, nm, str(e_desig or "").strip())
-                            if rank == 0:
-                                break
+                        if rank < 99:
+                            # Prefer real names (len >= 3) over 1-2 char test placeholders like 'df'
+                            name_penalty = 0 if len(nm) >= 3 else 1
+                            cand_key = (rank, name_penalty)
+                            if cand_key < best_key:
+                                best_key = cand_key
+                                best_emp = (e_id, nm, str(e_desig or "").strip())
+                                if cand_key == (0, 0):
+                                    break
                     if best_emp:
                         assets["auth_name"] = best_emp[1]
                         if best_emp[2]:

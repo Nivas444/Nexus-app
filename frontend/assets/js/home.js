@@ -12844,6 +12844,11 @@ function applyRoleBasedNavigation() {
       updateURL();
     }
   }
+
+  const navGroup = document.getElementById('navIconsGroup') || document.querySelector('.nav-icons-group');
+  if (navGroup) {
+    navGroup.style.visibility = 'visible';
+  }
 }
 
 function initNavEventListeners() {

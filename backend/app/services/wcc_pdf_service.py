@@ -34,8 +34,69 @@ from app.db.session import SessionLocal
 
 logger = logging.getLogger(__name__)
 
-_MASTER_COMPANY_ASSETS_CACHE: Dict[str, Any] = {"ts": 0.0, "assets": None}
+_MASTER_COMPANY_ASSETS_CACHE: Dict[str, Dict[str, Any]] = {}
 _MASTER_ASSETS_TTL_SECONDS = 600.0
+
+
+def _compress_pdf_writer(writer: PdfWriter) -> None:
+    """
+    Shrink final merged PDF size dramatically while keeping crisp print quality:
+    1. Recompress any oversized embedded raster images (> 1200px or > 200 KB) to JPEG q=72.
+    2. Compress page content streams.
+    3. Deduplicate identical font/image/XObject streams across all pages.
+    """
+    if Image is not None:
+        for page in writer.pages:
+            try:
+                for img_file in getattr(page, "images", []):
+                    try:
+                        raw = img_file.data
+                        if not raw or len(raw) < 180_000:
+                            continue
+                        with Image.open(io.BytesIO(raw)) as pil_img:
+                            if pil_img.mode in ("RGBA", "LA") or ("transparency" in pil_img.info):
+                                continue
+                            pil_img = pil_img.convert("RGB")
+                            pil_img.thumbnail((1200, 1200))
+                            img_file.replace(pil_img, quality=72)
+                    except Exception:
+                        continue
+            except Exception:
+                continue
+
+    for page in writer.pages:
+        try:
+            page.compress_content_streams(level=9)
+        except Exception:
+            pass
+
+    try:
+        if hasattr(writer, "compress_identical_objects"):
+            writer.compress_identical_objects(remove_identicals=True, remove_orphans=True)
+    except Exception:
+        pass
+
+
+def _shrink_asset_image(raw_bytes: Optional[bytes], max_w: int, max_h: int) -> Optional[bytes]:
+    """Resize large uploaded logo/seal/signature images once so ReportLab doesn't re-embed multi-MB PNGs."""
+    if not raw_bytes or Image is None:
+        return raw_bytes
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            if ImageOps is not None:
+                img = ImageOps.exif_transpose(img)
+            w, h = img.size
+            if w <= max_w and h <= max_h and len(raw_bytes) <= 80_000:
+                return raw_bytes
+            img.thumbnail((max_w, max_h))
+            out = io.BytesIO()
+            if img.mode in ("RGBA", "LA") or ("transparency" in img.info):
+                img.convert("RGBA").save(out, format="PNG", optimize=True)
+            else:
+                img.convert("RGB").save(out, format="JPEG", quality=85, optimize=True)
+            return out.getvalue()
+    except Exception:
+        return raw_bytes
 
 
 def _telecom_project_light_options():
@@ -1028,18 +1089,27 @@ def _extract_city_pin(address: Optional[str], default_state: str = "") -> str:
 
 
 class WccPdfService:
-    def __init__(self, project_db: Session):
+    def __init__(
+        self,
+        project_db: Session,
+        actor_role: Optional[str] = None,
+        actor_name: Optional[str] = None,
+    ):
         self.project_db = project_db
+        self.actor_role = str(actor_role or "Commercial Manager").strip() or "Commercial Manager"
+        self.actor_name = str(actor_name or "").strip()
 
     def _get_master_company_assets(self) -> Dict[str, Any]:
-        """Retrieves company logo, digital stamp, e-signature, location and authorized person details from Master DB."""
+        """Retrieves company logo, digital stamp, e-signature, location and role-matched authorized person details from Master DB."""
         if hasattr(self, "_cached_master_assets") and self._cached_master_assets:
             return dict(self._cached_master_assets)
+        target_role = str(getattr(self, "actor_role", None) or "Commercial Manager").strip() or "Commercial Manager"
+        role_key = target_role.lower()
         now_ts = time.monotonic()
-        cached_global = _MASTER_COMPANY_ASSETS_CACHE.get("assets")
-        if cached_global and (now_ts - float(_MASTER_COMPANY_ASSETS_CACHE.get("ts") or 0.0)) < _MASTER_ASSETS_TTL_SECONDS:
-            self._cached_master_assets = dict(cached_global)
-            return dict(cached_global)
+        cached_entry = _MASTER_COMPANY_ASSETS_CACHE.get(role_key)
+        if cached_entry and cached_entry.get("assets") and (now_ts - float(cached_entry.get("ts") or 0.0)) < _MASTER_ASSETS_TTL_SECONDS:
+            self._cached_master_assets = dict(cached_entry["assets"])
+            return dict(cached_entry["assets"])
 
         assets = {
             "company_name": "Nexus",
@@ -1064,11 +1134,14 @@ class WccPdfService:
                     if crow[0]:
                         assets["company_name"] = str(crow[0])
                     if crow[1]:
-                        assets["logo"] = bytes(crow[1]) if isinstance(crow[1], (bytes, bytearray)) else None
+                        raw_logo = bytes(crow[1]) if isinstance(crow[1], (bytes, bytearray)) else None
+                        assets["logo"] = _shrink_asset_image(raw_logo, 420, 150)
                     if crow[2]:
-                        assets["seal"] = bytes(crow[2]) if isinstance(crow[2], (bytes, bytearray)) else None
+                        raw_seal = bytes(crow[2]) if isinstance(crow[2], (bytes, bytearray)) else None
+                        assets["seal"] = _shrink_asset_image(raw_seal, 360, 360)
                     if crow[3]:
-                        assets["e_signature"] = bytes(crow[3]) if isinstance(crow[3], (bytes, bytearray)) else None
+                        raw_sig = bytes(crow[3]) if isinstance(crow[3], (bytes, bytearray)) else None
+                        assets["e_signature"] = _shrink_asset_image(raw_sig, 320, 120)
                     raw_address = crow[4]
                     raw_state = str(crow[5] or "Tamil Nadu")
 
@@ -1083,28 +1156,39 @@ class WccPdfService:
 
                 assets["location"] = _extract_city_pin(raw_address, default_state=raw_state)
 
-                erow = master_db.execute(text(
-                    "SELECT employee_name, designation, e_signature FROM company_employee_details "
-                    "WHERE status='Active' ORDER BY employee_id LIMIT 1"
-                )).fetchone()
+                erow = master_db.execute(
+                    text(
+                        "SELECT employee_name, designation, e_signature FROM company_employee_details "
+                        "WHERE LOWER(TRIM(COALESCE(status, 'Active'))) NOT LIKE 'in%' "
+                        "  AND (LOWER(TRIM(COALESCE(designation, ''))) = :exact_role "
+                        "       OR LOWER(COALESCE(designation, '')) LIKE :like_role) "
+                        "ORDER BY "
+                        "  CASE WHEN LOWER(TRIM(COALESCE(designation, ''))) = :exact_role THEN 0 ELSE 1 END, "
+                        "  employee_id ASC "
+                        "LIMIT 1"
+                    ),
+                    {"exact_role": role_key, "like_role": f"%{role_key}%"},
+                ).fetchone()
                 if erow:
                     if erow[0] and str(erow[0]).strip():
                         assets["auth_name"] = str(erow[0]).strip()
                     if erow[1] and str(erow[1]).strip():
                         assets["auth_designation"] = str(erow[1]).strip()
                     if erow[2] and not assets["e_signature"]:
-                        assets["e_signature"] = bytes(erow[2]) if isinstance(erow[2], (bytes, bytearray)) else None
+                        raw_esig = bytes(erow[2]) if isinstance(erow[2], (bytes, bytearray)) else None
+                        assets["e_signature"] = _shrink_asset_image(raw_esig, 320, 120)
             finally:
                 master_db.close()
         except Exception:
             pass
 
+        if not assets.get("auth_name") and getattr(self, "actor_name", ""):
+            assets["auth_name"] = self.actor_name
         if not assets.get("auth_designation") or str(assets["auth_designation"]).strip().lower() == "manager":
-            assets["auth_designation"] = "Commercial Manager"
+            assets["auth_designation"] = target_role
 
         self._cached_master_assets = assets
-        _MASTER_COMPANY_ASSETS_CACHE["assets"] = dict(assets)
-        _MASTER_COMPANY_ASSETS_CACHE["ts"] = time.monotonic()
+        _MASTER_COMPANY_ASSETS_CACHE[role_key] = {"assets": dict(assets), "ts": time.monotonic()}
         return assets
 
     def _get_site_details(self, site_id: str, site_name: str) -> Dict[str, str]:
@@ -1216,12 +1300,12 @@ class WccPdfService:
         total_amount = Decimal("0.00")
         sl_no = 1
 
-        # Real approved lines from database if present
-        if approved_lines and not use_sample_rows:
+        # Real approved lines from database only (no sample data rows)
+        if approved_lines:
             for item in approved_lines:
                 rate_val = Decimal(str(item.po_rate or 0))
                 qty_val = Decimal(str(item.po_amendment_qty if item.po_amendment_qty is not None else (item.jms_qty if item.jms_qty is not None else (item.po_qty or 0))))
-                amt_val = Decimal(str(item.po_amount if item.po_amount is not None else (item.jms_amount if item.jms_amount is not None else (rate_val * qty_val))))
+                amt_val = Decimal(str(item.jms_amount if item.jms_amount is not None else (rate_val * qty_val)))
                 total_amount += amt_val
 
                 annex_rows.append([
@@ -1235,34 +1319,19 @@ class WccPdfService:
                 ])
                 sl_no += 1
 
-        # Always add the +15 sample data rows
-        for item in SAMPLE_ANNEXURE_BOQ_ITEMS:
-            rate_val = item["rate"]
-            qty_val = item["qty"]
-            amt_val = item["amount"]
-            total_amount += amt_val
-            annex_rows.append([
-                str(sl_no),
-                _para(item["item_code"], cell_style),
-                _para(item["item_description"], cell_style),
-                item["uom"],
-                f"{qty_val:.2f}",
-                f"{rate_val:,.2f}",
-                f"{amt_val:,.2f}"
-            ])
-            sl_no += 1
-
         # Total Amount row immediately follows data rows
         total_row = ["Total Amount", "", "", "", "", "", f"{total_amount:,.2f}"]
         annex_table_data = [annex_headers] + annex_rows + [total_row]
 
         # Column widths: Sl#, Qty, Rate reduced; Item Description allocated majority width (664.25 pt)
         annex_table = Table(annex_table_data, colWidths=ANNEX_COL_WIDTHS, repeatRows=1)
-        # Normal square bottom edge (rounded_bottom=False)
-        annex_table.setStyle(TableStyle(_column_table_style(1, rounded_bottom=False) + [
+        annex_data_styles = [
             ('ALIGN', (0, 1), (0, -2), 'CENTER'),
             ('ALIGN', (3, 1), (3, -2), 'CENTER'),
             ('ALIGN', (4, 1), (-1, -2), 'RIGHT'),
+        ] if annex_rows else []
+        # Normal square bottom edge (rounded_bottom=False)
+        annex_table.setStyle(TableStyle(_column_table_style(1, rounded_bottom=False) + annex_data_styles + [
             # Total Amount row: centered label and right-aligned value
             ('SPAN', (0, -1), (5, -1)),
             ('BACKGROUND', (0, -1), (-1, -1), GREY_BG),
@@ -1297,7 +1366,7 @@ class WccPdfService:
         boq_rows = []
         sl_no = 1
 
-        if approved_lines and not use_sample_rows:
+        if approved_lines:
             for item in approved_lines:
                 qty_val = Decimal(str(item.po_amendment_qty if item.po_amendment_qty is not None else (item.jms_qty if item.jms_qty is not None else (item.po_qty or 0))))
                 boq_rows.append([
@@ -1309,24 +1378,15 @@ class WccPdfService:
                 ])
                 sl_no += 1
 
-        for item in SAMPLE_ANNEXURE_BOQ_ITEMS:
-            qty_val = item["qty"]
-            boq_rows.append([
-                str(sl_no),
-                _para(item["item_code"], cell_style),
-                _para(item["item_description"], cell_style),
-                item["uom"],
-                f"{qty_val:.2f}"
-            ])
-            sl_no += 1
-
         boq_table_data = [boq_headers] + boq_rows
         boq_table = Table(boq_table_data, colWidths=BOQ_COL_WIDTHS, repeatRows=1)
-        # Normal clean square bottom edge with straight continuous horizontal line connected to side borders
-        boq_table.setStyle(TableStyle(_column_table_style(1, rounded_bottom=False) + [
+        boq_data_styles = [
             ('ALIGN', (0, 1), (0, -1), 'CENTER'),
             ('ALIGN', (3, 1), (3, -1), 'CENTER'),
             ('ALIGN', (4, 1), (-1, -1), 'RIGHT'),
+        ] if boq_rows else []
+        # Normal clean square bottom edge with straight continuous horizontal line connected to side borders
+        boq_table.setStyle(TableStyle(_column_table_style(1, rounded_bottom=False) + boq_data_styles + [
             # White vertical separator lines between header columns only
             ('LINEBEFORE', (1, 0), (-1, 0), 1.5, TEXT_WHITE),
             # Clean square table borders: straight continuous line, 90-degree square corners
@@ -1877,14 +1937,13 @@ class WccPdfService:
         _draw_page_chrome(c, title, assets.get("logo"))
         _draw_page_border(c)
 
-        # Fixed bottom-left seal
-        _draw_seal_block(c, FIXED_SEAL_TOP, assets, seal_date_str)
+        # Seal is kept only for Annexure, BOQ, and WCC sections
         if watermark_sample:
             _draw_sample_watermark(c)
 
         # 2x2 Grid Bounds & Sizing
         avail_top = CONTENT_TOP - 6.0
-        avail_bottom = FIXED_SEAL_TOP + 20.0  # 192.0 pt, clear space above seal
+        avail_bottom = BORDER_INSET + 24.0
         avail_h = avail_top - avail_bottom    # ~1385.75 pt
         avail_x = TABLE_X                    # 18.0 pt
         avail_w = TABLE_W                    # 1154.25 pt
@@ -1939,12 +1998,12 @@ class WccPdfService:
                     with Image.open(io.BytesIO(p_bytes)) as pil_img:
                         if ImageOps is not None:
                             pil_img = ImageOps.exif_transpose(pil_img)
-                        pil_img.thumbnail((1400, 1400))
+                        pil_img.thumbnail((1000, 1000))
                         w_px, h_px = pil_img.size
                         if pil_img.mode != "RGB":
                             pil_img = pil_img.convert("RGB")
                         tmp_buf = io.BytesIO()
-                        pil_img.save(tmp_buf, format="JPEG", quality=82, optimize=True)
+                        pil_img.save(tmp_buf, format="JPEG", quality=72, optimize=True)
                         tmp_buf.seek(0)
                         ir = ImageReader(tmp_buf)
                 else:
@@ -2546,12 +2605,12 @@ class WccPdfService:
                     with Image.open(io.BytesIO(p_bytes)) as pil_img:
                         if ImageOps is not None:
                             pil_img = ImageOps.exif_transpose(pil_img)
-                        pil_img.thumbnail((1400, 1400))
+                        pil_img.thumbnail((1000, 1000))
                         w_px, h_px = pil_img.size
                         if pil_img.mode != "RGB":
                             pil_img = pil_img.convert("RGB")
                         tmp_buf = io.BytesIO()
-                        pil_img.save(tmp_buf, format="JPEG", quality=82, optimize=True)
+                        pil_img.save(tmp_buf, format="JPEG", quality=72, optimize=True)
                         tmp_buf.seek(0)
                         ir = ImageReader(tmp_buf)
                 else:
@@ -2622,13 +2681,12 @@ class WccPdfService:
         seal_date_str = date.today().strftime("%d/%m/%Y")
         clean_title = "HOTO" if "HOTO" in title.upper() else ("NOC" if "NOC" in title.upper() else title)
 
-        # Geometry bounds
-        seal_top = FIXED_SEAL_TOP                         # 172.0 pt, fixed bottom-left
+        # Geometry bounds (no seal on additional documents; seal is kept only on Annexure, BOQ, and WCC)
         avail_x = BORDER_INSET + 16.0                     # 34.0 pt
         avail_w = PAGE_WIDTH - 2 * avail_x                # 1122.25 pt
-        avail_y = seal_top + 18.0                         # 190.0 pt, strictly above seal
+        avail_y = BORDER_INSET + 20.0                     # 38.0 pt, strictly above bottom border
         avail_top = HEADER_BOTTOM - 20.0                  # 1585.75 pt, strictly below header
-        avail_h = avail_top - avail_y                     # 1395.75 pt
+        avail_h = avail_top - avail_y
 
         # Handle image input
         if self._is_supported_image(raw_pdf_bytes):
@@ -2636,7 +2694,6 @@ class WccPdfService:
             c = canvas.Canvas(buf, pagesize=(PAGE_WIDTH, PAGE_HEIGHT))
             _draw_page_chrome(c, clean_title, assets.get("logo"))
             _draw_page_border(c)
-            _draw_seal_block(c, seal_top, assets, seal_date_str)
             if watermark_sample:
                 _draw_sample_watermark(c)
 
@@ -2645,12 +2702,12 @@ class WccPdfService:
                     with Image.open(io.BytesIO(raw_pdf_bytes)) as pil_img:
                         if ImageOps is not None:
                             pil_img = ImageOps.exif_transpose(pil_img)
-                        pil_img.thumbnail((1600, 1600))
+                        pil_img.thumbnail((1400, 1400))
                         w_px, h_px = pil_img.size
                         if pil_img.mode != "RGB":
                             pil_img = pil_img.convert("RGB")
                         t_buf = io.BytesIO()
-                        pil_img.save(t_buf, format="JPEG", quality=82, optimize=True)
+                        pil_img.save(t_buf, format="JPEG", quality=72, optimize=True)
                         t_buf.seek(0)
                         ir = ImageReader(t_buf)
                 else:
@@ -2671,11 +2728,25 @@ class WccPdfService:
             buf.seek(0)
             return buf.getvalue()
 
+        # Build the single-page template chrome ONCE and reuse across all source pages
+        def _build_template_page_bytes() -> bytes:
+            t_buf = io.BytesIO()
+            tc = canvas.Canvas(t_buf, pagesize=(PAGE_WIDTH, PAGE_HEIGHT))
+            _draw_page_chrome(tc, clean_title, assets.get("logo"))
+            _draw_page_border(tc)
+            if watermark_sample:
+                _draw_sample_watermark(tc)
+            tc.showPage()
+            tc.save()
+            t_buf.seek(0)
+            return t_buf.getvalue()
+
         # Handle PDF input
         try:
             import fitz
             src_doc = fitz.open(stream=raw_pdf_bytes, filetype="pdf")
             out_doc = fitz.open()
+            tpl_bytes = _build_template_page_bytes()
 
             # Target bounds in fitz coordinates (y=0 at top)
             header_bottom_fitz = PAGE_HEIGHT - avail_top
@@ -2683,18 +2754,7 @@ class WccPdfService:
             fitz_avail_rect = fitz.Rect(avail_x, header_bottom_fitz, avail_x + avail_w, seal_top_fitz)
 
             for pno in range(len(src_doc)):
-                tpl_buf = io.BytesIO()
-                c = canvas.Canvas(tpl_buf, pagesize=(PAGE_WIDTH, PAGE_HEIGHT))
-                _draw_page_chrome(c, clean_title, assets.get("logo"))
-                _draw_page_border(c)
-                _draw_seal_block(c, seal_top, assets, seal_date_str)
-                if watermark_sample:
-                    _draw_sample_watermark(c)
-                c.showPage()
-                c.save()
-                tpl_buf.seek(0)
-
-                tpl_d = fitz.open(stream=tpl_buf.getvalue(), filetype="pdf")
+                tpl_d = fitz.open(stream=tpl_bytes, filetype="pdf")
                 tpl_d[0].show_pdf_page(fitz_avail_rect, src_doc, pno, keep_proportion=True)
                 out_doc.insert_pdf(tpl_d)
 
@@ -2705,26 +2765,14 @@ class WccPdfService:
         try:
             src_reader = PdfReader(io.BytesIO(raw_pdf_bytes))
             logger.info("Fitting PDF into Nexus template: %d source page(s) loaded.", len(src_reader.pages))
-            for idx, p in enumerate(src_reader.pages):
-                logger.info("Page %d dimensions: width=%.2f pt, height=%.2f pt", idx + 1, float(p.mediabox.width), float(p.mediabox.height))
         except Exception as e:
             logger.warning("Failed to parse PDF bytes in fit_pdf_into_nexus_template: %s", e)
             return raw_pdf_bytes
 
+        tpl_bytes = _build_template_page_bytes()
         writer = PdfWriter()
         for src_page in src_reader.pages:
-            tpl_buf = io.BytesIO()
-            c = canvas.Canvas(tpl_buf, pagesize=(PAGE_WIDTH, PAGE_HEIGHT))
-            _draw_page_chrome(c, clean_title, assets.get("logo"))
-            _draw_page_border(c)
-            _draw_seal_block(c, seal_top, assets, seal_date_str)
-            if watermark_sample:
-                _draw_sample_watermark(c)
-            c.showPage()
-            c.save()
-            tpl_buf.seek(0)
-
-            tpl_reader = PdfReader(tpl_buf)
+            tpl_reader = PdfReader(io.BytesIO(tpl_bytes))
             out_page = writer.add_page(tpl_reader.pages[0])
 
             src_w = float(src_page.mediabox.width)
@@ -2821,7 +2869,6 @@ class WccPdfService:
         c = canvas.Canvas(buf, pagesize=(PAGE_WIDTH, PAGE_HEIGHT))
         _draw_page_chrome(c, clean_title, assets.get("logo"))
         _draw_page_border(c)
-        _draw_seal_block(c, FIXED_SEAL_TOP, assets, seal_date_str)
         c.showPage()
         c.save()
         buf.seek(0)
@@ -3854,6 +3901,7 @@ class WccPdfService:
         # 16. NOC
         append_pdf_bytes(get_category_fitted_pdf("NOC"))
 
+        _compress_pdf_writer(writer)
         out_buffer = io.BytesIO()
         writer.write(out_buffer)
         out_buffer.seek(0)
@@ -4766,7 +4814,7 @@ class WccPdfService:
             else ""
         )
 
-        # 3. Persist into documents table idempotently (defer old documents blob to avoid downloading stale multi-MB text)
+        # 3. Persist lightweight metadata in documents table (authoritative binary PDF lives in telecom_project)
         wcc_cert_doc = self.project_db.query(ProjectDocument).options(defer(ProjectDocument.documents)).filter(
             ProjectDocument.po_no == po_no,
             ProjectDocument.site_id == actual_site_id,
@@ -4783,12 +4831,12 @@ class WccPdfService:
                 document_name=f"WCC_Certificate_{po_no}.pdf",
                 document_number="WCC Certificate",
                 document_details="3-Page WCC Certificate (Annexure, BOQ, Work Completion Certificate)",
-                documents=cert_data_uri
+                documents=""
             )
             self.project_db.add(wcc_cert_doc)
         else:
             wcc_cert_doc.date = date.today()
-            wcc_cert_doc.documents = cert_data_uri
+            wcc_cert_doc.documents = ""
             wcc_cert_doc.document_details = "3-Page WCC Certificate (Annexure, BOQ, Work Completion Certificate)"
 
         wcc_merged_doc = self.project_db.query(ProjectDocument).options(defer(ProjectDocument.documents)).filter(
@@ -4797,7 +4845,6 @@ class WccPdfService:
             ProjectDocument.document_number == "WCC Merged Document"
         ).first()
 
-        stored_merged_text = inline_merged_uri or ""
         if not wcc_merged_doc:
             wcc_merged_doc = ProjectDocument(
                 company_name=proj.company_name or "Nexus",
@@ -4808,18 +4855,18 @@ class WccPdfService:
                 document_name=f"WCC_Merged_{po_no}.pdf",
                 document_number="WCC Merged Document",
                 document_details="Final Merged WCC PDF (3-Page Certificate + Uploaded JMS Documents)",
-                documents=stored_merged_text
+                documents=""
             )
             self.project_db.add(wcc_merged_doc)
         else:
             wcc_merged_doc.date = date.today()
-            wcc_merged_doc.documents = stored_merged_text
+            wcc_merged_doc.documents = ""
             wcc_merged_doc.document_details = "Final Merged WCC PDF (3-Page Certificate + Uploaded JMS Documents)"
 
-        # 4. Persist authoritative binary PDF in telecom_project (avoid writing 4 redundant copies)
+        # 4. Persist single authoritative binary PDF copy in telecom_project (cuts DB upload by ~75%)
         proj.po_amendment_merged_document = final_merged_pdf
         proj.po_amendment_merged_documents = None
-        proj.jms_merged_document = final_merged_pdf
+        proj.jms_merged_document = None
         proj.jms_merged_documents = None
 
         # After Commercial submits Select Work Type in 'JMS To Be Validate':

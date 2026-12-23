@@ -366,7 +366,7 @@ def submit_select_works(
         "service": payload.service,
         "eb": payload.eb
     }
-    pdf_service = WccPdfService(project_db)
+    pdf_service = WccPdfService(project_db, actor_role=_auth.role, actor_name=_auth.name)
     try:
         return pdf_service.process_select_works_submission(payload.poNo, payload.siteId, selected_works)
     except ValueError as e:
@@ -513,7 +513,7 @@ def process_pdf_regeneration(
     project_db: Session = Depends(get_project_db),
     _auth: AuthenticatedUser = Depends(get_current_user)
 ):
-    pdf_service = WccPdfService(project_db)
+    pdf_service = WccPdfService(project_db, actor_role=_auth.role, actor_name=_auth.name)
     try:
         res = pdf_service.process_pdf_regeneration(payload.poNo, payload.siteId)
         return PdfProcessResponse(
@@ -554,7 +554,7 @@ def download_generated_pdf(
     from app.models.commercial_project import TelecomProject
     from app.services.wcc_pdf_service import WccPdfService
 
-    pdf_service = WccPdfService(project_db)
+    pdf_service = WccPdfService(project_db, actor_role=_auth.role, actor_name=_auth.name)
 
     proj_q = project_db.query(TelecomProject).filter(TelecomProject.po_no == po_no)
     if site_id:
@@ -579,7 +579,12 @@ def download_generated_pdf(
     if (doc_type or "").lower() == "jms":
         file_name = f"JMS_Merged_{po_no}.pdf"
         if proj:
-            raw_jms = proj.jms_merged_document or proj.jms_merged_documents
+            raw_jms = (
+                proj.jms_merged_document
+                or proj.jms_merged_documents
+                or proj.po_amendment_merged_document
+                or proj.po_amendment_merged_documents
+            )
             if raw_jms:
                 pdf_bytes, _ = pdf_service._decode_document_content(raw_jms)
 

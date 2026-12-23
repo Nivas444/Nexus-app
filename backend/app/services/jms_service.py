@@ -57,6 +57,8 @@ class JmsService:
         has_jms_expr = or_(
             TelecomProject.jms_merged_document.isnot(None),
             TelecomProject.jms_merged_documents.isnot(None),
+            TelecomProject.po_amendment_merged_document.isnot(None),
+            TelecomProject.po_amendment_merged_documents.isnot(None),
         ).label("has_jms_doc")
 
         cols = [TelecomProject, has_amend_expr, has_jms_expr]

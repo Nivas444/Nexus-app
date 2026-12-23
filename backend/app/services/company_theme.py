@@ -75,8 +75,10 @@ def get_company_theme_hex(db: Optional[Session] = None, company_name: str = "Nex
             _LAST_KNOWN_THEME.pop(cache_key, None)
         return resolved or None
     except Exception:
-        # Never cache transient DB errors as empty string (which would reset UI theme to green)
-        return _LAST_KNOWN_THEME.get(cache_key) or None
+        # Short backoff cache (15s) on DB error so multi-page PDF generation never retries 18+ times
+        fallback = _LAST_KNOWN_THEME.get(cache_key) or ""
+        reference_data_cache.set(cache_key, fallback, ttl=15.0)
+        return fallback or None
     finally:
         if own_session:
             session.close()

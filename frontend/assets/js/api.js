@@ -2863,17 +2863,24 @@
           });
         },
         async submitSelectWorks(poNo, siteId, selectedWorks = {}) {
-          return await request('/commercial/jms/select-works/submit', {
-            method: 'POST',
-            body: JSON.stringify({
-              poNo,
-              siteId,
-              civil: selectedWorks.civil ?? true,
-              electrical: selectedWorks.electrical ?? false,
-              service: selectedWorks.service ?? false,
-              eb: selectedWorks.eb ?? false
-            })
-          });
+          const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+          const timerId = controller ? setTimeout(() => controller.abort(), 60000) : null;
+          try {
+            return await request('/commercial/jms/select-works/submit', {
+              method: 'POST',
+              signal: controller ? controller.signal : undefined,
+              body: JSON.stringify({
+                poNo,
+                siteId,
+                civil: selectedWorks.civil ?? true,
+                electrical: selectedWorks.electrical ?? false,
+                service: selectedWorks.service ?? false,
+                eb: selectedWorks.eb ?? false
+              })
+            });
+          } finally {
+            if (timerId) clearTimeout(timerId);
+          }
         },
         async downloadGeneratedPdf(poNo, siteId) {
           const url = `/commercial/jms/pdf/download?po_no=${encodeURIComponent(poNo || '')}${siteId ? '&site_id=' + encodeURIComponent(siteId) : ''}`;

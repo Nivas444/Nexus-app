@@ -1939,11 +1939,12 @@ class WccPdfService:
                     with Image.open(io.BytesIO(p_bytes)) as pil_img:
                         if ImageOps is not None:
                             pil_img = ImageOps.exif_transpose(pil_img)
+                        pil_img.thumbnail((1400, 1400))
                         w_px, h_px = pil_img.size
-                        if pil_img.mode not in ("RGB", "RGBA"):
-                            pil_img = pil_img.convert("RGBA" if "A" in pil_img.getbands() else "RGB")
+                        if pil_img.mode != "RGB":
+                            pil_img = pil_img.convert("RGB")
                         tmp_buf = io.BytesIO()
-                        pil_img.save(tmp_buf, format="PNG")
+                        pil_img.save(tmp_buf, format="JPEG", quality=82, optimize=True)
                         tmp_buf.seek(0)
                         ir = ImageReader(tmp_buf)
                 else:
@@ -2545,11 +2546,12 @@ class WccPdfService:
                     with Image.open(io.BytesIO(p_bytes)) as pil_img:
                         if ImageOps is not None:
                             pil_img = ImageOps.exif_transpose(pil_img)
+                        pil_img.thumbnail((1400, 1400))
                         w_px, h_px = pil_img.size
-                        if pil_img.mode not in ("RGB", "RGBA"):
-                            pil_img = pil_img.convert("RGBA" if "A" in pil_img.getbands() else "RGB")
+                        if pil_img.mode != "RGB":
+                            pil_img = pil_img.convert("RGB")
                         tmp_buf = io.BytesIO()
-                        pil_img.save(tmp_buf, format="PNG")
+                        pil_img.save(tmp_buf, format="JPEG", quality=82, optimize=True)
                         tmp_buf.seek(0)
                         ir = ImageReader(tmp_buf)
                 else:
@@ -2643,11 +2645,12 @@ class WccPdfService:
                     with Image.open(io.BytesIO(raw_pdf_bytes)) as pil_img:
                         if ImageOps is not None:
                             pil_img = ImageOps.exif_transpose(pil_img)
+                        pil_img.thumbnail((1600, 1600))
                         w_px, h_px = pil_img.size
-                        if pil_img.mode not in ("RGB", "RGBA"):
-                            pil_img = pil_img.convert("RGBA" if "A" in pil_img.getbands() else "RGB")
+                        if pil_img.mode != "RGB":
+                            pil_img = pil_img.convert("RGB")
                         t_buf = io.BytesIO()
-                        pil_img.save(t_buf, format="PNG")
+                        pil_img.save(t_buf, format="JPEG", quality=82, optimize=True)
                         t_buf.seek(0)
                         ir = ImageReader(t_buf)
                 else:
@@ -2695,7 +2698,7 @@ class WccPdfService:
                 tpl_d[0].show_pdf_page(fitz_avail_rect, src_doc, pno, keep_proportion=True)
                 out_doc.insert_pdf(tpl_d)
 
-            return out_doc.tobytes()
+            return out_doc.tobytes(garbage=3, deflate=True)
         except Exception as fitz_err:
             logger.info("fitz vector placement skipped or failed (%s); using pypdf fallback.", fitz_err)
 
@@ -3767,17 +3770,31 @@ class WccPdfService:
             except Exception as ex:
                 logger.warning("Error reading PDF pages to append: %s", ex)
 
+        used_doc_ids = set()
+
         def get_category_fitted_pdf(cat_title: str) -> bytes:
             norm = cat_title.strip().upper()
-            token = norm.split()[0].lower()
+            words = [w.lower() for w in re.split(r"[\s\-_/]+", norm) if len(w) >= 2]
+            token = words[0] if words else norm.lower()
             uploaded_rec = None
+            # Prefer exact multi-word match first (e.g. 'epf'+'challan', 'ptw'+'height'), avoiding duplicate reuse
             for rec in uploaded_docs_for_po:
-                dnum = str(rec.document_number or "").lower()
-                dname = str(rec.document_name or "").lower()
-                if token in dnum or token in dname:
+                if rec.project_document_id in used_doc_ids:
+                    continue
+                hay = f"{rec.document_number or ''} {rec.document_name or ''}".lower()
+                if len(words) > 1 and all(w in hay for w in words[:2]):
                     uploaded_rec = rec
                     break
+            if uploaded_rec is None:
+                for rec in uploaded_docs_for_po:
+                    if rec.project_document_id in used_doc_ids:
+                        continue
+                    hay = f"{rec.document_number or ''} {rec.document_name or ''}".lower()
+                    if token and token in hay:
+                        uploaded_rec = rec
+                        break
             if uploaded_rec and uploaded_rec.documents:
+                used_doc_ids.add(uploaded_rec.project_document_id)
                 raw_bytes, _ = self._decode_document_content(uploaded_rec.documents)
                 if raw_bytes:
                     return self.fit_pdf_into_nexus_template(raw_bytes, title=cat_title, master_assets=master_assets)
@@ -3795,14 +3812,6 @@ class WccPdfService:
                         first_text = (r.pages[0].extract_text() or "").upper() if r.pages else ""
                         if "ANNEXURE" not in first_text and "WORK COMPLETION CERTIFICATE" not in first_text and len(r.pages) <= 5:
                             return self.fit_pdf_into_nexus_template(raw_bytes, title=cat_title, master_assets=master_assets)
-                        for page in r.pages:
-                            txt = (page.extract_text() or "").upper()
-                            if "JMS" in txt and "ANNEXURE" not in txt and "WORK COMPLETION" not in txt:
-                                wr = PdfWriter()
-                                wr.add_page(page)
-                                buf = io.BytesIO()
-                                wr.write(buf)
-                                return buf.getvalue()
                     except Exception:
                         pass
 
@@ -4727,6 +4736,7 @@ class WccPdfService:
         4. Updates project status to 'WCC to be submit' or 'PO Amend to be submit'.
         5. Returns structured response with base64 data URI and document metadata.
         """
+        t_start = time.monotonic()
         proj_query = self.project_db.query(TelecomProject).options(*_telecom_project_light_options()).filter(TelecomProject.po_no == po_no)
         if site_id:
             proj_query = proj_query.filter(TelecomProject.site_id == site_id)
@@ -4738,15 +4748,23 @@ class WccPdfService:
 
         # 1. Generate 3-page PDF (Annexure, BOQ, Work Completion Certificate)
         three_page_pdf = self.generate_three_page_wcc_pdf(po_no, site_id, selected_works)
+        t_3p = time.monotonic()
 
         # 2. Merge with all 16 additional document categories in exact specified order
         final_merged_pdf = self.merge_with_additional_documents(three_page_pdf, po_no, site_id)
+        t_merge = time.monotonic()
 
-        merged_b64 = base64.b64encode(final_merged_pdf).decode("utf-8")
-        merged_data_uri = f"data:application/pdf;base64,{merged_b64}"
-
-        cert_b64 = base64.b64encode(three_page_pdf).decode("utf-8")
-        cert_data_uri = f"data:application/pdf;base64,{cert_b64}"
+        merged_size = len(final_merged_pdf)
+        inline_merged_uri = (
+            f"data:application/pdf;base64,{base64.b64encode(final_merged_pdf).decode('utf-8')}"
+            if merged_size <= 1_500_000
+            else None
+        )
+        cert_data_uri = (
+            f"data:application/pdf;base64,{base64.b64encode(three_page_pdf).decode('utf-8')}"
+            if len(three_page_pdf) <= 2_000_000
+            else ""
+        )
 
         # 3. Persist into documents table idempotently (defer old documents blob to avoid downloading stale multi-MB text)
         wcc_cert_doc = self.project_db.query(ProjectDocument).options(defer(ProjectDocument.documents)).filter(
@@ -4779,6 +4797,7 @@ class WccPdfService:
             ProjectDocument.document_number == "WCC Merged Document"
         ).first()
 
+        stored_merged_text = inline_merged_uri or ""
         if not wcc_merged_doc:
             wcc_merged_doc = ProjectDocument(
                 company_name=proj.company_name or "Nexus",
@@ -4789,19 +4808,19 @@ class WccPdfService:
                 document_name=f"WCC_Merged_{po_no}.pdf",
                 document_number="WCC Merged Document",
                 document_details="Final Merged WCC PDF (3-Page Certificate + Uploaded JMS Documents)",
-                documents=merged_data_uri
+                documents=stored_merged_text
             )
             self.project_db.add(wcc_merged_doc)
         else:
             wcc_merged_doc.date = date.today()
-            wcc_merged_doc.documents = merged_data_uri
+            wcc_merged_doc.documents = stored_merged_text
             wcc_merged_doc.document_details = "Final Merged WCC PDF (3-Page Certificate + Uploaded JMS Documents)"
 
-        # 4. Persist actual PDF bytes in telecom_project database columns
+        # 4. Persist authoritative binary PDF in telecom_project (avoid writing 4 redundant copies)
         proj.po_amendment_merged_document = final_merged_pdf
-        proj.po_amendment_merged_documents = final_merged_pdf
+        proj.po_amendment_merged_documents = None
         proj.jms_merged_document = final_merged_pdf
-        proj.jms_merged_documents = final_merged_pdf
+        proj.jms_merged_documents = None
 
         # After Commercial submits Select Work Type in 'JMS To Be Validate':
         # Move to Project Login -> JMS with task 'Approval Pending' (do NOT set wcc_no or overwrite po_status)
@@ -4817,10 +4836,18 @@ class WccPdfService:
         merged_doc_id = wcc_merged_doc.project_document_id
         cert_doc_id = wcc_cert_doc.project_document_id
         self.project_db.commit()
+        t_commit = time.monotonic()
 
         # Count total pages in final merged document
         merged_reader = PdfReader(io.BytesIO(final_merged_pdf))
         total_pages = len(merged_reader.pages)
+
+        logger.info(
+            "[WCC_SUBMIT] po=%s site=%s 3p=%.2fs merge=%.2fs commit=%.2fs total=%.2fs size=%d pages=%d",
+            po_no, actual_site_id,
+            t_3p - t_start, t_merge - t_3p, t_commit - t_merge, t_commit - t_start,
+            merged_size, total_pages
+        )
 
         return {
             "success": True,
@@ -4835,7 +4862,7 @@ class WccPdfService:
             "certificateDocumentId": cert_doc_id,
             "totalPages": total_pages,
             "fileName": f"WCC_Merged_{po_no}.pdf",
-            "pdfDataUri": merged_data_uri
+            "pdfDataUri": inline_merged_uri
         }
 
     def process_pdf_regeneration(

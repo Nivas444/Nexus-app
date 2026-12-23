@@ -73700,6 +73700,23 @@ window.submitWorkTypeSelection = async function() {
           } catch (e) {
             console.warn('Auto-download was prevented or failed:', e);
           }
+        } else if (poNo) {
+          // Large PDF stored on server: download binary stream without blocking UI
+          const dlUrl = `/api/v1/commercial/jms/pdf/download?po_no=${encodeURIComponent(poNo)}${siteId ? '&site_id=' + encodeURIComponent(siteId) : ''}`;
+          fetch(dlUrl, { skipLoader: true })
+            .then(r => r.ok ? r.blob() : null)
+            .then(blob => {
+              if (!blob) return;
+              const objUrl = URL.createObjectURL(blob);
+              const dlLink = document.createElement('a');
+              dlLink.href = objUrl;
+              dlLink.download = res.fileName || `WCC_Merged_${poNo}.pdf`;
+              document.body.appendChild(dlLink);
+              dlLink.click();
+              document.body.removeChild(dlLink);
+              setTimeout(() => URL.revokeObjectURL(objUrl), 10000);
+            })
+            .catch(e => console.warn('Background PDF download skipped:', e));
         }
 
         if (selectedJmsRowId || poNo) {

@@ -73730,7 +73730,7 @@ window.submitWorkTypeSelection = async function() {
         }
 
         if (typeof loadCommercialProjectsFromApi === 'function') {
-          await loadCommercialProjectsFromApi();
+          loadCommercialProjectsFromApi().catch(() => {});
         }
 
         const successMsg = `Moved to Project Login JMS with status '${targetTask}'. 3-Page WCC merged PDF generated successfully!`;
@@ -73742,7 +73742,10 @@ window.submitWorkTypeSelection = async function() {
 
         setTimeout(() => {
           backToJmsList();
-        }, 1200);
+        }, 900);
+        return;
+      } else {
+        showToast((res && (res.message || res.detail)) || 'Failed to submit Select Works.');
         return;
       }
     } catch (err) {
@@ -73750,6 +73753,10 @@ window.submitWorkTypeSelection = async function() {
       const errMsg = (err && (err.message || err.detail)) || 'Error generating WCC PDF on select works submission.';
       showToast(errMsg);
       return;
+    } finally {
+      if (window.NexusLoader && typeof window.NexusLoader.forceHide === 'function') {
+        window.NexusLoader.forceHide();
+      }
     }
   }
 

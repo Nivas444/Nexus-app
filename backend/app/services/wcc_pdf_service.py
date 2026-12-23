@@ -4,6 +4,7 @@ import re
 import math
 import base64
 import logging
+import time
 from typing import List, Dict, Any, Optional, Callable, Tuple
 from datetime import date
 from decimal import Decimal
@@ -22,7 +23,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Table, TableStyle, Paragraph
 from reportlab.graphics.shapes import Drawing, PolyLine, Line
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 from sqlalchemy import text, or_, func
 
 from app.models.commercial_project import (
@@ -32,6 +33,19 @@ from app.models.commercial_project import (
 from app.db.session import SessionLocal
 
 logger = logging.getLogger(__name__)
+
+_MASTER_COMPANY_ASSETS_CACHE: Dict[str, Any] = {"ts": 0.0, "assets": None}
+_MASTER_ASSETS_TTL_SECONDS = 600.0
+
+
+def _telecom_project_light_options():
+    """Defer heavy LargeBinary merged PDF columns when loading TelecomProject metadata."""
+    return (
+        defer(TelecomProject.po_amendment_merged_document),
+        defer(TelecomProject.po_amendment_merged_documents),
+        defer(TelecomProject.jms_merged_document),
+        defer(TelecomProject.jms_merged_documents),
+    )
 
 # Page Dimensions matching PDF.pdf reference (Double A4 / A3 Aspect)
 PAGE_WIDTH = 1190.25
@@ -1021,6 +1035,11 @@ class WccPdfService:
         """Retrieves company logo, digital stamp, e-signature, location and authorized person details from Master DB."""
         if hasattr(self, "_cached_master_assets") and self._cached_master_assets:
             return dict(self._cached_master_assets)
+        now_ts = time.monotonic()
+        cached_global = _MASTER_COMPANY_ASSETS_CACHE.get("assets")
+        if cached_global and (now_ts - float(_MASTER_COMPANY_ASSETS_CACHE.get("ts") or 0.0)) < _MASTER_ASSETS_TTL_SECONDS:
+            self._cached_master_assets = dict(cached_global)
+            return dict(cached_global)
 
         assets = {
             "company_name": "Nexus",
@@ -1084,6 +1103,8 @@ class WccPdfService:
             assets["auth_designation"] = "Commercial Manager"
 
         self._cached_master_assets = assets
+        _MASTER_COMPANY_ASSETS_CACHE["assets"] = dict(assets)
+        _MASTER_COMPANY_ASSETS_CACHE["ts"] = time.monotonic()
         return assets
 
     def _get_site_details(self, site_id: str, site_name: str) -> Dict[str, str]:
@@ -1122,7 +1143,7 @@ class WccPdfService:
         Annexure, BOQ, Work Completion Certificate (one page each; a section only
         continues onto extra pages when its table exceeds the printable area).
         """
-        proj_query = self.project_db.query(TelecomProject).filter(TelecomProject.po_no == po_no)
+        proj_query = self.project_db.query(TelecomProject).options(*_telecom_project_light_options()).filter(TelecomProject.po_no == po_no)
         if site_id:
             proj_query = proj_query.filter(TelecomProject.site_id == site_id)
         proj = proj_query.first()
@@ -3707,17 +3728,34 @@ class WccPdfService:
         except Exception as e:
             raise ValueError(f"Failed to read generated 3-page WCC PDF: {str(e)}")
 
-        proj_query = self.project_db.query(TelecomProject).filter(TelecomProject.po_no == po_no)
+        proj_query = self.project_db.query(TelecomProject).options(*_telecom_project_light_options()).filter(TelecomProject.po_no == po_no)
         if site_id:
             proj_query = proj_query.filter(TelecomProject.site_id == site_id)
         proj = proj_query.first()
         if not proj:
-            proj = self.project_db.query(TelecomProject).filter(TelecomProject.po_no == po_no).first()
+            proj = self.project_db.query(TelecomProject).options(*_telecom_project_light_options()).filter(TelecomProject.po_no == po_no).first()
         if not proj:
             raise ValueError(f"Project for PO #{po_no} not found.")
 
         actual_site_id = site_id or proj.site_id or ""
         master_assets = self._get_master_company_assets()
+
+        # Single batch query for all uploaded ProjectDocument rows for this PO (replaces 14 N+1 queries)
+        uploaded_docs_for_po = (
+            self.project_db.query(ProjectDocument)
+            .filter(
+                ProjectDocument.po_no == po_no,
+                ~ProjectDocument.document_number.in_(["WCC Certificate", "WCC Merged Document"]),
+            )
+            .all()
+        )
+        default_additional_doc_bytes: Optional[bytes] = None
+        if os.path.exists(DEFAULT_ADDITIONAL_DOC_PATH):
+            try:
+                with open(DEFAULT_ADDITIONAL_DOC_PATH, "rb") as _df:
+                    default_additional_doc_bytes = _df.read()
+            except Exception:
+                default_additional_doc_bytes = None
 
         def append_pdf_bytes(pdf_bytes_data: bytes):
             if not pdf_bytes_data:
@@ -3731,22 +3769,25 @@ class WccPdfService:
 
         def get_category_fitted_pdf(cat_title: str) -> bytes:
             norm = cat_title.strip().upper()
-            token = norm.split()[0]
-            uploaded_rec = self.project_db.query(ProjectDocument).filter(
-                ProjectDocument.po_no == po_no,
-                ~ProjectDocument.document_number.in_(["WCC Certificate", "WCC Merged Document"]),
-                or_(
-                    ProjectDocument.document_number.ilike(f"%{token}%"),
-                    ProjectDocument.document_name.ilike(f"%{token}%")
-                )
-            ).first()
+            token = norm.split()[0].lower()
+            uploaded_rec = None
+            for rec in uploaded_docs_for_po:
+                dnum = str(rec.document_number or "").lower()
+                dname = str(rec.document_name or "").lower()
+                if token in dnum or token in dname:
+                    uploaded_rec = rec
+                    break
             if uploaded_rec and uploaded_rec.documents:
                 raw_bytes, _ = self._decode_document_content(uploaded_rec.documents)
                 if raw_bytes:
                     return self.fit_pdf_into_nexus_template(raw_bytes, title=cat_title, master_assets=master_assets)
 
-            if norm == "JMS" and proj and (proj.jms_merged_document or proj.jms_merged_documents):
-                raw_bytes = proj.jms_merged_document or proj.jms_merged_documents
+            if norm == "JMS" and proj:
+                jms_row = self.project_db.query(
+                    TelecomProject.jms_merged_document,
+                    TelecomProject.jms_merged_documents,
+                ).filter(TelecomProject.project_id == proj.project_id).first()
+                raw_bytes = (jms_row[0] or jms_row[1]) if jms_row else None
                 raw_bytes = bytes(raw_bytes) if isinstance(raw_bytes, memoryview) else raw_bytes
                 if raw_bytes:
                     try:
@@ -3765,8 +3806,8 @@ class WccPdfService:
                     except Exception:
                         pass
 
-            if os.path.exists(DEFAULT_ADDITIONAL_DOC_PATH):
-                return self.fit_pdf_file_into_nexus_template(DEFAULT_ADDITIONAL_DOC_PATH, title=cat_title, master_assets=master_assets)
+            if default_additional_doc_bytes:
+                return self.fit_pdf_into_nexus_template(default_additional_doc_bytes, title=cat_title, master_assets=master_assets)
 
             return self.generate_additional_document_template(title=cat_title, master_assets=master_assets)
 
@@ -4686,7 +4727,7 @@ class WccPdfService:
         4. Updates project status to 'WCC to be submit' or 'PO Amend to be submit'.
         5. Returns structured response with base64 data URI and document metadata.
         """
-        proj_query = self.project_db.query(TelecomProject).filter(TelecomProject.po_no == po_no)
+        proj_query = self.project_db.query(TelecomProject).options(*_telecom_project_light_options()).filter(TelecomProject.po_no == po_no)
         if site_id:
             proj_query = proj_query.filter(TelecomProject.site_id == site_id)
         proj = proj_query.first()
@@ -4707,8 +4748,8 @@ class WccPdfService:
         cert_b64 = base64.b64encode(three_page_pdf).decode("utf-8")
         cert_data_uri = f"data:application/pdf;base64,{cert_b64}"
 
-        # 3. Persist into documents table idempotently
-        wcc_cert_doc = self.project_db.query(ProjectDocument).filter(
+        # 3. Persist into documents table idempotently (defer old documents blob to avoid downloading stale multi-MB text)
+        wcc_cert_doc = self.project_db.query(ProjectDocument).options(defer(ProjectDocument.documents)).filter(
             ProjectDocument.po_no == po_no,
             ProjectDocument.site_id == actual_site_id,
             ProjectDocument.document_number == "WCC Certificate"
@@ -4732,7 +4773,7 @@ class WccPdfService:
             wcc_cert_doc.documents = cert_data_uri
             wcc_cert_doc.document_details = "3-Page WCC Certificate (Annexure, BOQ, Work Completion Certificate)"
 
-        wcc_merged_doc = self.project_db.query(ProjectDocument).filter(
+        wcc_merged_doc = self.project_db.query(ProjectDocument).options(defer(ProjectDocument.documents)).filter(
             ProjectDocument.po_no == po_no,
             ProjectDocument.site_id == actual_site_id,
             ProjectDocument.document_number == "WCC Merged Document"
@@ -4771,9 +4812,11 @@ class WccPdfService:
         if str(proj.po_status or "").strip().lower() != "closed":
             proj.po_status = "Open"
 
+        project_code_out = proj.project_code or f"PRJ-{proj.project_id}"
+        self.project_db.flush()
+        merged_doc_id = wcc_merged_doc.project_document_id
+        cert_doc_id = wcc_cert_doc.project_document_id
         self.project_db.commit()
-        self.project_db.refresh(wcc_merged_doc)
-        self.project_db.refresh(proj)
 
         # Count total pages in final merged document
         merged_reader = PdfReader(io.BytesIO(final_merged_pdf))
@@ -4784,12 +4827,12 @@ class WccPdfService:
             "message": f"Select Works submitted successfully. Moved to Project Login JMS with status 'Approval Pending'. 3-Page WCC & merged PDF generated ({total_pages} pages).",
             "poNo": po_no,
             "siteId": actual_site_id,
-            "projectId": proj.project_code or f"PRJ-{proj.project_id}",
-            "task": proj.current_task,
-            "status": proj.project_status,
+            "projectId": project_code_out,
+            "task": "Approval Pending",
+            "status": "Approval Pending",
             "destination": destination,
-            "mergedDocumentId": wcc_merged_doc.project_document_id,
-            "certificateDocumentId": wcc_cert_doc.project_document_id,
+            "mergedDocumentId": merged_doc_id,
+            "certificateDocumentId": cert_doc_id,
             "totalPages": total_pages,
             "fileName": f"WCC_Merged_{po_no}.pdf",
             "pdfDataUri": merged_data_uri
@@ -4807,7 +4850,7 @@ class WccPdfService:
         Saves the final merged PDF to jms_merged_document and po_amendment_merged_document in telecom_project,
         and updates the ProjectDocument records.
         """
-        proj_query = self.project_db.query(TelecomProject).filter(TelecomProject.po_no == po_no)
+        proj_query = self.project_db.query(TelecomProject).options(*_telecom_project_light_options()).filter(TelecomProject.po_no == po_no)
         if site_id:
             proj_query = proj_query.filter(TelecomProject.site_id == site_id)
         proj = proj_query.first()
@@ -4835,7 +4878,7 @@ class WccPdfService:
         cert_b64 = base64.b64encode(three_page_pdf).decode("utf-8")
         cert_data_uri = f"data:application/pdf;base64,{cert_b64}"
 
-        wcc_cert_doc = self.project_db.query(ProjectDocument).filter(
+        wcc_cert_doc = self.project_db.query(ProjectDocument).options(defer(ProjectDocument.documents)).filter(
             ProjectDocument.po_no == po_no,
             ProjectDocument.site_id == actual_site_id,
             ProjectDocument.document_number == "WCC Certificate"
@@ -4858,7 +4901,7 @@ class WccPdfService:
             wcc_cert_doc.date = date.today()
             wcc_cert_doc.documents = cert_data_uri
 
-        wcc_merged_doc = self.project_db.query(ProjectDocument).filter(
+        wcc_merged_doc = self.project_db.query(ProjectDocument).options(defer(ProjectDocument.documents)).filter(
             ProjectDocument.po_no == po_no,
             ProjectDocument.site_id == actual_site_id,
             ProjectDocument.document_number == "WCC Merged Document"
@@ -4882,7 +4925,6 @@ class WccPdfService:
             wcc_merged_doc.documents = merged_data_uri
 
         self.project_db.commit()
-        self.project_db.refresh(proj)
 
         reader = PdfReader(io.BytesIO(final_merged_pdf))
         total_pages = len(reader.pages)

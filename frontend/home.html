@@ -3884,16 +3884,21 @@
               </div>
             </div>
 
-            <!-- 5. District -->
+            <!-- 5. District (White options + inline + / Save to add custom district) -->
             <div class="form-row-group">
               <label class="form-label" for="inpSiteDistrict">District</label>
-              <div class="form-input-wrap">
-                <select class="form-select-control" id="inpSiteDistrict">
-                  <option value="" selected></option>
-                  <option value="Chennai">Chennai</option>
-                  <option value="Kanchipuram">Kanchipuram</option>
-                  <option value="Tiruvallur">Tiruvallur</option>
+              <div class="form-input-wrap" style="position: relative; display: flex; align-items: center;">
+                <select class="form-select-control" id="inpSiteDistrict" style="width: 100%; padding-right: 66px; background-color: #ffffff; color: #1e293b;">
+                  <option value="" selected style="background-color: #ffffff; color: #1e293b;"></option>
+                  <option value="Chennai" style="background-color: #ffffff; color: #1e293b;">Chennai</option>
+                  <option value="Kanchipuram" style="background-color: #ffffff; color: #1e293b;">Kanchipuram</option>
+                  <option value="Tiruvallur" style="background-color: #ffffff; color: #1e293b;">Tiruvallur</option>
                 </select>
+                <input type="text" class="form-input-control" id="inpSiteDistrictCustom" placeholder="Enter district" style="display: none; width: 100%; padding-right: 40px; background-color: #ffffff; color: #1e293b;">
+                <button type="button" id="btnAddSiteDistrict" onclick="toggleMasterSiteDistrictAdd(event)" title="Add District"
+                  style="position: absolute; right: 34px; top: 50%; transform: translateY(-50%); background: transparent; border: none; cursor: pointer; padding: 2px; display: inline-flex; align-items: center; justify-content: center; z-index: 5;">
+                  <img id="imgAddSiteDistrict" src="icons/Add.svg" alt="Add District" width="18" height="18" style="display: block;">
+                </button>
               </div>
             </div>
 
@@ -9711,7 +9716,7 @@
               </div>
               <!-- Badge 2: PO No (0-Capex/Opex) -->
               <div style="display: flex; align-items: center; justify-content: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                <span id="lblPoHeaderPoInfo" onclick="openPoCapexModal(this.textContent)" style="cursor: pointer; text-decoration: none !important; font-weight: 700; color: #ffffff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="Open PO Details">PO No (0-Capex)</span>
+                <span id="lblPoHeaderPoInfo" onclick="openPoCapexModal(this.textContent)" style="cursor: pointer; text-decoration: none !important; font-weight: 700; color: #ffffff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="Open PO Details">PO No</span>
                 <button type="button" id="btnCopyPoInfo" title="Copy PO No" style="background: none; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center; opacity: 0.95; flex-shrink: 0;">
                   <img src="icons/Copy (1).svg" alt="Copy" width="16" height="16" style="filter: brightness(0) invert(1);">
                 </button>
@@ -9756,6 +9761,7 @@
               <label class="form-label" for="selPoDetailPoType" style="font-weight: 500; color: #334155; font-size: 0.92rem; margin-bottom: 0; width: 160px; min-width: 160px;">PO Type</label>
               <div style="flex: 1;">
                 <select class="form-input-control" id="selPoDetailPoType" style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 42px 0 14px; font-size: 0.95rem; background: #ffffff url('icons/dropdown-arrow.svg') no-repeat right 16px center / 16px auto; appearance: none; -webkit-appearance: none; -moz-appearance: none; cursor: pointer; color: #0f172a;">
+                  <option value="">Select PO Type</option>
                   <option value="Capex">Capex</option>
                   <option value="Opex">Opex</option>
                 </select>
@@ -18164,7 +18170,7 @@
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
   <script src="assets/js/components/excel-filters.js?v=20261205_03"></script>
-  <script src="assets/js/home.js?v=20261223_10"></script>
+  <script src="assets/js/home.js?v=20261223_13"></script>
 </body>
 
 </html>

@@ -18810,7 +18810,11 @@ window.openPoCapexModal = async function(titleText) {
 
   let poNo = (commRow && commRow.poNo) || (activePmModalRow && activePmModalRow.poNo) || (window.activePmProjectRow && window.activePmProjectRow.poNo) || window.selectedJmsPoNo || '';
   let siteId = (commRow && commRow.siteId) || (activePmModalRow && activePmModalRow.siteId) || (window.activePmProjectRow && window.activePmProjectRow.siteId) || window.selectedJmsSiteId || '';
-  let poType = (commRow && commRow.poType) || (activePmModalRow && activePmModalRow.poType) || (window.activePmProjectRow && window.activePmProjectRow.poType) || 'Capex';
+  const selPoTypeEl = document.getElementById('selPoDetailPoType');
+  let poType = (commRow ? (selPoTypeEl ? String(selPoTypeEl.value || '').trim() : String(commRow.poType || '').trim()) : '')
+    || (activePmModalRow && activePmModalRow.poType)
+    || (window.activePmProjectRow && window.activePmProjectRow.poType)
+    || '';
 
   if (titleText && typeof titleText === 'string') {
     const cleanPo = titleText.replace(/\(.*?\)/g, '').trim();
@@ -18829,8 +18833,12 @@ window.openPoCapexModal = async function(titleText) {
       const revMatch = titleText.match(/\(\s*([^\-\)\s]+)\s*-\s*(?:Capex|Opex)\s*\)/i);
       if (revMatch && revMatch[1]) revLabel = revMatch[1].trim();
     }
-    const catLabel = `${revLabel}-${poType === 'Capex' ? 'Capex' : 'Opex'}`;
-    titleBadge.textContent = `${poNo} / ( ${catLabel} )`;
+    if (poType) {
+      const catLabel = `${revLabel}-${poType.toLowerCase() === 'capex' ? 'Capex' : 'Opex'}`;
+      titleBadge.textContent = `${poNo} / ( ${catLabel} )`;
+    } else {
+      titleBadge.textContent = `${poNo}`;
+    }
   }
 
   const modal = document.getElementById('poCapexModal');
@@ -39942,11 +39950,42 @@ function loadWorklistDataset() {
       });
     }
     if (currentWorklistView === 'new_project') {
+      const computeDynamicPoAgeing = (poDateStr) => {
+        if (!poDateStr) return '0 Days';
+        const raw = String(poDateStr).trim();
+        let poDt = null;
+        // Support DD/MM/YYYY or DD-MM-YYYY
+        const dmy = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+        if (dmy) {
+          poDt = new Date(parseInt(dmy[3], 10), parseInt(dmy[2], 10) - 1, parseInt(dmy[1], 10));
+        } else {
+          // Support YYYY-MM-DD or ISO date
+          const ymd = raw.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+          if (ymd) {
+            poDt = new Date(parseInt(ymd[1], 10), parseInt(ymd[2], 10) - 1, parseInt(ymd[3], 10));
+          } else {
+            const parsed = new Date(raw);
+            if (!isNaN(parsed.getTime())) {
+              poDt = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+            }
+          }
+        }
+        if (!poDt || isNaN(poDt.getTime())) return '0 Days';
+        const now = new Date();
+        const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const diffDays = Math.max(0, Math.floor((todayMid.getTime() - poDt.getTime()) / 86400000));
+        return `${diffDays} Days`;
+      };
+
       const pendingProjects = (commercialWorklistData || []).filter(item => {
         const s = (item.projectStatus || item.status || '').trim();
         return !s || s === 'New' || s === 'Pending';
       });
-      currentDataset = pendingProjects.map(item => ({ ...item }));
+      currentDataset = pendingProjects.map(item => {
+        const liveAgeing = computeDynamicPoAgeing(item.date || item.poDate || item.po_date);
+        item.ageing = liveAgeing;
+        return { ...item, ageing: liveAgeing };
+      });
       filteredDataset = [...currentDataset];
     } else if (currentWorklistView === 'jms') {
       if (typeof loadCommercialJmsFromApi === 'function') {
@@ -40420,6 +40459,14 @@ window.toggleCommercialWorklistRowSelect = function(rowId) {
   const rowInComm = (commercialWorklistData || []).find(r => String(r.id) === String(rowId));
   const rowInFilt = (filteredDataset || []).find(r => String(r.id) === String(rowId));
   const newSelected = rowInCur ? !rowInCur.selected : true;
+
+  // Disable multiple selection in Commercial Login -> New Project page (single-select only)
+  if (typeof currentWorklistView !== 'undefined' && currentWorklistView === 'new_project') {
+    (currentDataset || []).forEach(r => { r.selected = false; });
+    (commercialWorklistData || []).forEach(r => { r.selected = false; });
+    (filteredDataset || []).forEach(r => { r.selected = false; });
+  }
+
   if (rowInCur) rowInCur.selected = newSelected;
   if (rowInComm) rowInComm.selected = newSelected;
   if (rowInFilt) rowInFilt.selected = newSelected;
@@ -40428,6 +40475,10 @@ window.toggleCommercialWorklistRowSelect = function(rowId) {
 };
 
 window.toggleCommercialWorklistSelectAll = function() {
+  // Multiple selection is disabled on Commercial Login -> New Project page
+  if (typeof currentWorklistView !== 'undefined' && currentWorklistView === 'new_project') {
+    return;
+  }
   const dataset = (filteredDataset && filteredDataset.length > 0) ? filteredDataset : (currentDataset || []);
   const allSelected = dataset.length > 0 && dataset.every(r => r.selected);
   const targetState = !allSelected;
@@ -51558,11 +51609,42 @@ function applyFiltersAndRender() {
 
   if (currentModule === 'worklist' && isCommercialWorklistView) {
     if (currentWorklistView === 'new_project') {
+      const computeDynamicPoAgeing = (poDateStr) => {
+        if (!poDateStr) return '0 Days';
+        const raw = String(poDateStr).trim();
+        let poDt = null;
+        // Support DD/MM/YYYY or DD-MM-YYYY
+        const dmy = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+        if (dmy) {
+          poDt = new Date(parseInt(dmy[3], 10), parseInt(dmy[2], 10) - 1, parseInt(dmy[1], 10));
+        } else {
+          // Support YYYY-MM-DD or ISO date
+          const ymd = raw.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+          if (ymd) {
+            poDt = new Date(parseInt(ymd[1], 10), parseInt(ymd[2], 10) - 1, parseInt(ymd[3], 10));
+          } else {
+            const parsed = new Date(raw);
+            if (!isNaN(parsed.getTime())) {
+              poDt = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+            }
+          }
+        }
+        if (!poDt || isNaN(poDt.getTime())) return '0 Days';
+        const now = new Date();
+        const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const diffDays = Math.max(0, Math.floor((todayMid.getTime() - poDt.getTime()) / 86400000));
+        return `${diffDays} Days`;
+      };
+
       const pendingProjects = (commercialWorklistData || []).filter(item => {
         const s = (item.projectStatus || item.status || '').trim();
         return !s || s === 'New' || s === 'Pending';
       });
-      currentDataset = pendingProjects.map(item => ({ ...item }));
+      currentDataset = pendingProjects.map(item => {
+        const liveAgeing = computeDynamicPoAgeing(item.date || item.poDate || item.po_date);
+        item.ageing = liveAgeing;
+        return { ...item, ageing: liveAgeing };
+      });
       filteredDataset = currentDataset.filter(row => {
         for (const [colKey, allowedSet] of Object.entries(activeColumnFilters)) {
           if (!allowedSet || allowedSet.size === 0) continue;
@@ -63829,6 +63911,17 @@ function setSiteFormReadOnly(isReadOnly, isEditMode = false) {
       parentSwitch.style.opacity = isReadOnly ? '0.65' : '1';
     }
   });
+
+  if (typeof window.hydrateMasterSiteDistrictOptions === 'function') {
+    window.hydrateMasterSiteDistrictOptions();
+  }
+  if (typeof window.resetMasterSiteDistrictInlineInput === 'function') {
+    window.resetMasterSiteDistrictInlineInput();
+  }
+  const btnAddDist = document.getElementById('btnAddSiteDistrict');
+  if (btnAddDist) {
+    btnAddDist.style.display = isReadOnly ? 'none' : 'inline-flex';
+  }
 }
 
 function setSiteFormFullEditable() {
@@ -63852,7 +63945,153 @@ function setSiteFormFullEditable() {
     el.style.color = '#1e293b';
     el.style.cursor = 'auto';
   });
+
+  if (typeof window.hydrateMasterSiteDistrictOptions === 'function') {
+    window.hydrateMasterSiteDistrictOptions();
+  }
+  if (typeof window.resetMasterSiteDistrictInlineInput === 'function') {
+    window.resetMasterSiteDistrictInlineInput();
+  }
+  const btnAddDist = document.getElementById('btnAddSiteDistrict');
+  if (btnAddDist) {
+    btnAddDist.style.display = 'inline-flex';
+  }
 }
+
+window.hydrateMasterSiteDistrictOptions = function() {
+  const sel = document.getElementById('inpSiteDistrict');
+  if (!sel) return;
+  let stored = [];
+  try {
+    const raw = localStorage.getItem('nexus_master_site_districts');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) stored = parsed;
+    }
+  } catch (e) {}
+
+  if (typeof indusSiteData !== 'undefined' && Array.isArray(indusSiteData)) {
+    indusSiteData.forEach(s => {
+      const d = String(s.district || '').trim();
+      if (d) stored.push(d);
+    });
+  }
+
+  const existingLower = new Set(Array.from(sel.options).map(o => String(o.value || '').trim().toLowerCase()));
+  stored.forEach(d => {
+    const clean = String(d || '').trim();
+    if (clean && !existingLower.has(clean.toLowerCase())) {
+      const opt = document.createElement('option');
+      opt.value = clean;
+      opt.textContent = clean;
+      opt.style.backgroundColor = '#ffffff';
+      opt.style.color = '#1e293b';
+      sel.appendChild(opt);
+      existingLower.add(clean.toLowerCase());
+    }
+  });
+
+  Array.from(sel.options).forEach(opt => {
+    opt.style.backgroundColor = '#ffffff';
+    opt.style.color = '#1e293b';
+  });
+};
+
+window.resetMasterSiteDistrictInlineInput = function() {
+  const sel = document.getElementById('inpSiteDistrict');
+  const inp = document.getElementById('inpSiteDistrictCustom');
+  const btn = document.getElementById('btnAddSiteDistrict');
+  const img = document.getElementById('imgAddSiteDistrict');
+  if (sel) sel.style.display = '';
+  if (inp) {
+    inp.style.display = 'none';
+    inp.value = '';
+  }
+  if (btn) {
+    btn.dataset.mode = 'add';
+    btn.title = 'Add District';
+    btn.style.right = '34px';
+  }
+  if (img) {
+    img.src = 'icons/Add.svg';
+    img.alt = 'Add District';
+  }
+};
+
+window.toggleMasterSiteDistrictAdd = function(ev) {
+  if (ev) {
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+  const sel = document.getElementById('inpSiteDistrict');
+  const inp = document.getElementById('inpSiteDistrictCustom');
+  const btn = document.getElementById('btnAddSiteDistrict');
+  const img = document.getElementById('imgAddSiteDistrict');
+  if (!sel || !inp || !btn) return;
+
+  const isSaveMode = btn.dataset.mode === 'save';
+  if (!isSaveMode) {
+    sel.style.display = 'none';
+    inp.style.display = 'block';
+    inp.value = '';
+    btn.dataset.mode = 'save';
+    btn.title = 'Save District';
+    btn.style.right = '10px';
+    if (img) {
+      img.src = 'icons/Save.svg';
+      img.alt = 'Save District';
+    }
+    if (!inp.dataset.keyBound) {
+      inp.dataset.keyBound = '1';
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          window.toggleMasterSiteDistrictAdd();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          window.resetMasterSiteDistrictInlineInput();
+        }
+      });
+    }
+    inp.focus();
+  } else {
+    const newDist = String(inp.value || '').trim();
+    if (!newDist) {
+      window.resetMasterSiteDistrictInlineInput();
+      return;
+    }
+    let matchedVal = null;
+    for (const opt of Array.from(sel.options)) {
+      if (String(opt.value || '').trim().toLowerCase() === newDist.toLowerCase()) {
+        matchedVal = opt.value;
+        break;
+      }
+    }
+    if (matchedVal === null) {
+      const opt = document.createElement('option');
+      opt.value = newDist;
+      opt.textContent = newDist;
+      opt.style.backgroundColor = '#ffffff';
+      opt.style.color = '#1e293b';
+      sel.appendChild(opt);
+      matchedVal = newDist;
+
+      try {
+        const raw = localStorage.getItem('nexus_master_site_districts');
+        const list = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(list) && !list.some(x => String(x).toLowerCase() === newDist.toLowerCase())) {
+          list.push(newDist);
+          localStorage.setItem('nexus_master_site_districts', JSON.stringify(list));
+        }
+      } catch (e) {}
+    }
+    sel.value = matchedVal;
+    window.resetMasterSiteDistrictInlineInput();
+    if (typeof showToast === 'function') {
+      showToast(`District "${matchedVal}" added.`);
+    }
+  }
+};
 
 window.handleSiteClick = async function(siteId, siteName) {
   currentViewedSiteId = window.currentViewedSiteId = siteId;
@@ -72135,11 +72374,16 @@ function updateCommercialPoHeaderBadges() {
   }
 
   const poNo = (row ? row.poNo : '') || '';
-  const poTypeVal = (selPoType && selPoType.value ? selPoType.value.trim() : '') || (row ? (row.poType || 'Capex') : 'Capex');
-  const poSuffix = `0-${poTypeVal}`;
+  const poTypeVal = (selPoType ? String(selPoType.value || '').trim() : '') || (row ? String(row.poType || '').trim() : '');
 
   if (lblPoInfo) {
-    lblPoInfo.textContent = poNo ? `${poNo} (${poSuffix})` : `PO No (${poSuffix})`;
+    if (poNo && poTypeVal) {
+      lblPoInfo.textContent = `${poNo} (0-${poTypeVal})`;
+    } else if (poNo) {
+      lblPoInfo.textContent = `${poNo}`;
+    } else {
+      lblPoInfo.textContent = 'PO No';
+    }
   }
 
   const siteId = (row ? row.siteId : '') || 'Site ID';
@@ -72428,14 +72672,16 @@ window.openCommercialPoModal = function(rowId) {
     if (inpProjId) inpProjId.value = row.projectId || '';
     if (inpDate) inpDate.value = formatDateForCal(row.date || '');
     if (selPoType) {
-      const pt = String(row.poType || 'Capex').trim();
-      selPoType.value = pt.toLowerCase() === 'opex' ? 'Opex' : 'Capex';
+      const pt = String(row.poType || '').trim().toLowerCase();
+      if (pt === 'opex') selPoType.value = 'Opex';
+      else if (pt === 'capex') selPoType.value = 'Capex';
+      else selPoType.value = '';
     }
     setRaBillSwitchState(Boolean(row.raBill === true));
   } else {
     if (inpProjId) inpProjId.value = '';
     if (inpDate) inpDate.value = '';
-    if (selPoType) selPoType.value = 'Capex';
+    if (selPoType) selPoType.value = '';
     setRaBillSwitchState(false);
   }
 

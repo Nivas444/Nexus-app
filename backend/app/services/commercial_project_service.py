@@ -330,43 +330,31 @@ class CommercialProjectService:
 
 
 
-        # Calculate ageing as max(0, current date - project end date) in calendar days
+        # Calculate ageing dynamically:
+        # For New / Pending projects (New Project page), calculate from PO Date to current date (today).
+        # For completed/downstream projects, preserve completion_date ageing.
+        status_low = str(p.project_status or "").strip().lower()
+        is_new_proj = (not status_low) or (status_low in ("new", "pending"))
 
-
-
-        end_date = p.completion_date
-
-
-
-        if end_date:
-
-
-
-            if isinstance(end_date, datetime):
-
-
-
-                end_date = end_date.date()
-
-
-
-            days_diff = (today - end_date).days
-
-
-
-            ageing_days = max(0, days_diff)
-
-
-
-            ageing_str = f"{ageing_days} Days"
-
-
-
+        if is_new_proj:
+            po_start = p.po_date or (p.created_at.date() if isinstance(p.created_at, datetime) else p.created_at)
+            if isinstance(po_start, datetime):
+                po_start = po_start.date()
+            if po_start:
+                ageing_days = max(0, (today - po_start).days)
+                ageing_str = f"{ageing_days} Days"
+            else:
+                ageing_str = "0 Days"
         else:
-
-
-
-            ageing_str = "0 Days"
+            end_date = p.completion_date
+            if end_date:
+                if isinstance(end_date, datetime):
+                    end_date = end_date.date()
+                days_diff = (today - end_date).days
+                ageing_days = max(0, days_diff)
+                ageing_str = f"{ageing_days} Days"
+            else:
+                ageing_str = "0 Days"
 
 
 
@@ -458,7 +446,7 @@ class CommercialProjectService:
 
 
 
-            poType=p.po_type or "Opex",
+            poType=(p.po_type or "") if is_new_proj else (p.po_type or "Opex"),
 
 
 

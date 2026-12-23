@@ -141,6 +141,13 @@ class JmsService:
         if site_id:
             lines_query = lines_query.filter(TelecomIndusPo.site_id == site_id)
         po_lines = lines_query.order_by(TelecomIndusPo.project_po_line_item_id.asc()).all()
+        if not po_lines and site_id:
+            po_lines = (
+                self.project_db.query(TelecomIndusPo)
+                .filter(TelecomIndusPo.po_no == po_no)
+                .order_by(TelecomIndusPo.project_po_line_item_id.asc())
+                .all()
+            )
 
         line_items: List[JmsLineItem] = []
         total_jms_amount = Decimal("0.00")
@@ -306,13 +313,13 @@ class JmsService:
         # Check if submit is permitted
         can_submit = (len(line_items) > 0 and all(item.jmsStatus == "Approved" for item in line_items))
 
-        # Project metadata with fallbacks
-        customer_name = proj.customer_name if proj else (po_lines[0].customer_name if po_lines else "Indus Towers Ltd")
-        site_name = proj.site_name if proj else (site_id or "")
-        project_id = proj.project_code if proj else f"PRJ-{po_no}"
-        project_type = proj.project_type if proj else "New Build"
-        sub_project_type = proj.sub_project_type if proj else "Civil"
-        po_type = proj.po_type if proj and proj.po_type else "Opex"
+        # Project metadata with safe non-None string fallbacks (New Projects have NULL project_type / sub_project_type / po_type)
+        customer_name = (proj.customer_name if proj and proj.customer_name else None) or (po_lines[0].customer_name if po_lines and po_lines[0].customer_name else "Indus Towers Ltd")
+        site_name = (proj.site_name if proj and proj.site_name else None) or (site_id or "")
+        project_id = (proj.project_code if proj and proj.project_code else None) or f"PRJ-{po_no}"
+        project_type = (proj.project_type if proj and proj.project_type else "")
+        sub_project_type = (proj.sub_project_type if proj and proj.sub_project_type else "")
+        po_type = (proj.po_type if proj and proj.po_type else "")
         raw_task = (proj.current_task or "").strip().lower() if proj else ""
         raw_status = (proj.project_status or "").strip().lower() if proj else ""
         if "reject" in raw_task or "reject" in raw_status:

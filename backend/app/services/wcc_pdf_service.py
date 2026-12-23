@@ -1107,65 +1107,80 @@ class WccPdfService:
         target_role = str(getattr(self, "actor_role", None) or "Commercial Manager").strip() or "Commercial Manager"
         role_key = target_role.lower()
         now_ts = time.monotonic()
-        cached_entry = _MASTER_COMPANY_ASSETS_CACHE.get(role_key)
-        if cached_entry and cached_entry.get("assets") and (now_ts - float(cached_entry.get("ts") or 0.0)) < _MASTER_ASSETS_TTL_SECONDS:
-            self._cached_master_assets = dict(cached_entry["assets"])
-            return dict(cached_entry["assets"])
 
-        assets = {
-            "company_name": "Nexus",
-            "logo": None,
-            "seal": None,
-            "e_signature": None,
-            "auth_name": None,
-            "auth_designation": None,
-            "location": ""
-        }
+        # Cache heavy company assets (logo, seal, location) for 10 min,
+        # but ALWAYS resolve the active employee name/designation live from company_employee_details
+        # so updates in Master -> Employees reflect in the seal immediately.
+        base_cache = _MASTER_COMPANY_ASSETS_CACHE.get("__company_base__")
+        use_cached_base = bool(
+            base_cache
+            and base_cache.get("assets")
+            and (now_ts - float(base_cache.get("ts") or 0.0)) < _MASTER_ASSETS_TTL_SECONDS
+        )
+        if use_cached_base:
+            assets = dict(base_cache["assets"])
+            assets["auth_name"] = None
+            assets["auth_designation"] = None
+        else:
+            assets = {
+                "company_name": "Nexus",
+                "logo": None,
+                "seal": None,
+                "e_signature": None,
+                "auth_name": None,
+                "auth_designation": None,
+                "location": ""
+            }
+
         try:
             master_db = SessionLocal()
             try:
-                crow = master_db.execute(text(
-                    "SELECT company_name, logo_file, digital_stamp_file, e_signature_file, registered_address, state "
-                    "FROM company_master_details LIMIT 1"
-                )).fetchone()
-                
-                raw_address = None
-                raw_state = "Tamil Nadu"
-                if crow:
-                    if crow[0]:
-                        assets["company_name"] = str(crow[0])
-                    if crow[1]:
-                        raw_logo = bytes(crow[1]) if isinstance(crow[1], (bytes, bytearray)) else None
-                        assets["logo"] = _shrink_asset_image(raw_logo, 420, 150)
-                    if crow[2]:
-                        raw_seal = bytes(crow[2]) if isinstance(crow[2], (bytes, bytearray)) else None
-                        assets["seal"] = _shrink_asset_image(raw_seal, 360, 360)
-                    if crow[3]:
-                        raw_sig = bytes(crow[3]) if isinstance(crow[3], (bytes, bytearray)) else None
-                        assets["e_signature"] = _shrink_asset_image(raw_sig, 320, 120)
-                    raw_address = crow[4]
-                    raw_state = str(crow[5] or "Tamil Nadu")
+                if not use_cached_base:
+                    crow = master_db.execute(text(
+                        "SELECT company_name, logo_file, digital_stamp_file, e_signature_file, registered_address, state "
+                        "FROM company_master_details LIMIT 1"
+                    )).fetchone()
 
-                # If registered_address is empty, check active company_office_locations (Headquarters / Office)
-                if not raw_address:
-                    try:
-                        off_row = master_db.execute(text(
-                            "SELECT address FROM company_office_locations WHERE status='Active' "
-                            "ORDER BY CASE WHEN office_name ILIKE '%headquarter%' THEN 0 ELSE 1 END, office_id LIMIT 1"
-                        )).fetchone()
-                        if off_row and off_row[0]:
-                            raw_address = off_row[0]
-                    except Exception:
-                        master_db.rollback()
+                    raw_address = None
+                    raw_state = "Tamil Nadu"
+                    if crow:
+                        if crow[0]:
+                            assets["company_name"] = str(crow[0])
+                        if crow[1]:
+                            raw_logo = bytes(crow[1]) if isinstance(crow[1], (bytes, bytearray)) else None
+                            assets["logo"] = _shrink_asset_image(raw_logo, 420, 150)
+                        if crow[2]:
+                            raw_seal = bytes(crow[2]) if isinstance(crow[2], (bytes, bytearray)) else None
+                            assets["seal"] = _shrink_asset_image(raw_seal, 360, 360)
+                        if crow[3]:
+                            raw_sig = bytes(crow[3]) if isinstance(crow[3], (bytes, bytearray)) else None
+                            assets["e_signature"] = _shrink_asset_image(raw_sig, 320, 120)
+                        raw_address = crow[4]
+                        raw_state = str(crow[5] or "Tamil Nadu")
 
-                assets["location"] = _extract_city_pin(raw_address, default_state=raw_state)
+                    # If registered_address is empty, check active company_office_locations (Headquarters / Office)
+                    if not raw_address:
+                        try:
+                            off_row = master_db.execute(text(
+                                "SELECT address FROM company_office_locations WHERE status='Active' "
+                                "ORDER BY CASE WHEN office_name ILIKE '%headquarter%' THEN 0 ELSE 1 END, office_id LIMIT 1"
+                            )).fetchone()
+                            if off_row and off_row[0]:
+                                raw_address = off_row[0]
+                        except Exception:
+                            master_db.rollback()
 
-                # Look up active employee name matching target_role from company_employee_details
-                # (uses only guaranteed columns employee_name, designation, status so missing e_signature column never aborts lookup)
+                    assets["location"] = _extract_city_pin(raw_address, default_state=raw_state)
+                    _MASTER_COMPANY_ASSETS_CACHE["__company_base__"] = {
+                        "assets": dict(assets),
+                        "ts": time.monotonic(),
+                    }
+
+                # Always fetch fresh active employee matching target_role from company_employee_details
                 try:
                     emp_rows = master_db.execute(text(
                         "SELECT employee_id, employee_name, designation, status "
-                        "FROM company_employee_details ORDER BY employee_id ASC"
+                        "FROM company_employee_details ORDER BY employee_id DESC"
                     )).fetchall()
                     role_compact = re.sub(r"[\s\-_]+", "", role_key)
                     role_first = role_key.split()[0] if role_key.split() else role_key
@@ -1197,15 +1212,25 @@ class WccPdfService:
                         assets["auth_name"] = best_emp[1]
                         if best_emp[2]:
                             assets["auth_designation"] = best_emp[2]
-                        # Optionally fetch employee e_signature if column exists and company e_signature is empty
+                        # Optionally fetch employee e_signature (supports bytes or base64 data URI) if company e_signature is empty
                         if not assets.get("e_signature"):
                             try:
                                 sig_row = master_db.execute(
                                     text("SELECT e_signature FROM company_employee_details WHERE employee_id = :eid"),
                                     {"eid": best_emp[0]},
                                 ).fetchone()
-                                if sig_row and sig_row[0] and isinstance(sig_row[0], (bytes, bytearray)):
-                                    assets["e_signature"] = _shrink_asset_image(bytes(sig_row[0]), 320, 120)
+                                if sig_row and sig_row[0]:
+                                    raw_esig = None
+                                    if isinstance(sig_row[0], (bytes, bytearray, memoryview)):
+                                        raw_esig = bytes(sig_row[0])
+                                    elif isinstance(sig_row[0], str) and sig_row[0].strip():
+                                        s_sig = sig_row[0].strip()
+                                        if ";base64," in s_sig:
+                                            raw_esig = base64.b64decode(s_sig.split(";base64,", 1)[1])
+                                        else:
+                                            raw_esig = base64.b64decode(s_sig)
+                                    if raw_esig:
+                                        assets["e_signature"] = _shrink_asset_image(raw_esig, 320, 120)
                             except Exception:
                                 master_db.rollback()
                 except Exception as emp_err:
@@ -1228,7 +1253,6 @@ class WccPdfService:
             assets["auth_designation"] = target_role
 
         self._cached_master_assets = assets
-        _MASTER_COMPANY_ASSETS_CACHE[role_key] = {"assets": dict(assets), "ts": time.monotonic()}
         return assets
 
     def _get_site_details(self, site_id: str, site_name: str) -> Dict[str, str]:

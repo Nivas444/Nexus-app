@@ -1148,54 +1148,82 @@ class WccPdfService:
 
                 # If registered_address is empty, check active company_office_locations (Headquarters / Office)
                 if not raw_address:
-                    off_row = master_db.execute(text(
-                        "SELECT address FROM company_office_locations WHERE status='Active' "
-                        "ORDER BY CASE WHEN office_name ILIKE '%headquarter%' THEN 0 ELSE 1 END, office_id LIMIT 1"
-                    )).fetchone()
-                    if off_row and off_row[0]:
-                        raw_address = off_row[0]
+                    try:
+                        off_row = master_db.execute(text(
+                            "SELECT address FROM company_office_locations WHERE status='Active' "
+                            "ORDER BY CASE WHEN office_name ILIKE '%headquarter%' THEN 0 ELSE 1 END, office_id LIMIT 1"
+                        )).fetchone()
+                        if off_row and off_row[0]:
+                            raw_address = off_row[0]
+                    except Exception:
+                        master_db.rollback()
 
                 assets["location"] = _extract_city_pin(raw_address, default_state=raw_state)
 
-                role_first_word = role_key.split()[0] if role_key.split() else role_key
-                erow = master_db.execute(
-                    text(
-                        "SELECT employee_name, designation, e_signature FROM company_employee_details "
-                        "WHERE LOWER(TRIM(COALESCE(status, 'Active'))) NOT LIKE 'in%' "
-                        "  AND (LOWER(TRIM(COALESCE(designation, ''))) = :exact_role "
-                        "       OR LOWER(COALESCE(designation, '')) LIKE :like_role "
-                        "       OR (:first_word <> '' AND LOWER(COALESCE(designation, '')) LIKE :like_first)) "
-                        "ORDER BY "
-                        "  CASE "
-                        "    WHEN LOWER(TRIM(COALESCE(designation, ''))) = :exact_role THEN 0 "
-                        "    WHEN LOWER(COALESCE(designation, '')) LIKE :like_role THEN 1 "
-                        "    ELSE 2 "
-                        "  END, "
-                        "  employee_id ASC "
-                        "LIMIT 1"
-                    ),
-                    {
-                        "exact_role": role_key,
-                        "like_role": f"%{role_key}%",
-                        "first_word": role_first_word if len(role_first_word) >= 4 else "",
-                        "like_first": f"%{role_first_word}%",
-                    },
-                ).fetchone()
-                if erow:
-                    if erow[0] and str(erow[0]).strip():
-                        assets["auth_name"] = str(erow[0]).strip()
-                    if erow[1] and str(erow[1]).strip():
-                        assets["auth_designation"] = str(erow[1]).strip()
-                    if erow[2] and not assets["e_signature"]:
-                        raw_esig = bytes(erow[2]) if isinstance(erow[2], (bytes, bytearray)) else None
-                        assets["e_signature"] = _shrink_asset_image(raw_esig, 320, 120)
+                # Look up active employee name matching target_role from company_employee_details
+                # (uses only guaranteed columns employee_name, designation, status so missing e_signature column never aborts lookup)
+                try:
+                    emp_rows = master_db.execute(text(
+                        "SELECT employee_id, employee_name, designation, status "
+                        "FROM company_employee_details ORDER BY employee_id ASC"
+                    )).fetchall()
+                    role_compact = re.sub(r"[\s\-_]+", "", role_key)
+                    role_first = role_key.split()[0] if role_key.split() else role_key
+                    best_rank = 99
+                    best_emp = None
+                    for e_id, e_name, e_desig, e_stat in emp_rows:
+                        if e_stat and str(e_stat).strip().lower().startswith("in"):
+                            continue
+                        nm = str(e_name or "").strip()
+                        if not nm:
+                            continue
+                        d_raw = str(e_desig or "").strip().lower()
+                        d_compact = re.sub(r"[\s\-_]+", "", d_raw)
+                        rank = 99
+                        if d_raw == role_key or (role_compact and d_compact == role_compact):
+                            rank = 0
+                        elif role_compact and role_compact in d_compact:
+                            rank = 1
+                        elif d_compact and d_compact in role_compact and len(d_compact) >= 4:
+                            rank = 2
+                        elif len(role_first) >= 4 and role_first in d_raw:
+                            rank = 3
+                        if rank < best_rank:
+                            best_rank = rank
+                            best_emp = (e_id, nm, str(e_desig or "").strip())
+                            if rank == 0:
+                                break
+                    if best_emp:
+                        assets["auth_name"] = best_emp[1]
+                        if best_emp[2]:
+                            assets["auth_designation"] = best_emp[2]
+                        # Optionally fetch employee e_signature if column exists and company e_signature is empty
+                        if not assets.get("e_signature"):
+                            try:
+                                sig_row = master_db.execute(
+                                    text("SELECT e_signature FROM company_employee_details WHERE employee_id = :eid"),
+                                    {"eid": best_emp[0]},
+                                ).fetchone()
+                                if sig_row and sig_row[0] and isinstance(sig_row[0], (bytes, bytearray)):
+                                    assets["e_signature"] = _shrink_asset_image(bytes(sig_row[0]), 320, 120)
+                            except Exception:
+                                master_db.rollback()
+                except Exception as emp_err:
+                    logger.warning("Failed to resolve employee for seal role=%s: %s", target_role, emp_err)
+                    master_db.rollback()
             finally:
                 master_db.close()
         except Exception:
             pass
 
-        if not assets.get("auth_name") and getattr(self, "actor_name", ""):
-            assets["auth_name"] = self.actor_name
+        generic_role_labels = {
+            "project manager", "commercial manager", "warehouse manager",
+            "i-warehouse manager", "accounts manager", "purchase manager",
+            "admin", "super admin", "mis", "supervisor", "manager",
+        }
+        actor_nm = str(getattr(self, "actor_name", "") or "").strip()
+        if not assets.get("auth_name") and actor_nm and actor_nm.lower() not in generic_role_labels:
+            assets["auth_name"] = actor_nm
         if not assets.get("auth_designation") or str(assets["auth_designation"]).strip().lower() == "manager":
             assets["auth_designation"] = target_role
 

@@ -584,7 +584,7 @@ def download_generated_pdf(
 
     if (doc_type or "").lower() == "pm_jms":
         file_name = f"JMS_{po_clean}.pdf"
-        pm_pdf_service = WccPdfService(project_db, actor_role="Commercial Manager", actor_name=_auth.name)
+        pm_pdf_service = WccPdfService(project_db, actor_role="Commercial Manager", actor_name=None)
         try:
             pdf_bytes = pm_pdf_service.generate_pm_jms_pdf(
                 po_no=po_clean,

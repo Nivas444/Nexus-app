@@ -4,11 +4,12 @@ from decimal import Decimal
 from typing import Optional, Dict, Any, List, Union
 
 from sqlalchemy.orm import Session, defer, load_only
-from sqlalchemy import text, or_
+from sqlalchemy import text, or_, func
 
 from app.db.session import ProjectSessionLocal, AccountsSessionLocal, SessionLocal
-from app.models.commercial_project import TelecomProject
+from app.models.commercial_project import TelecomProject, TelecomIndusPo
 from app.models.commercial_sales import Sales, ReceiptIndus
+from app.models.indus_gbpa import IndusCustomerGbpa
 from app.schemas.commercial_project import (
     CommercialInvoiceItem,
     CommercialInvoiceListResponse,
@@ -92,57 +93,192 @@ class CommercialInvoiceService:
             .options(defer(Sales.invoice_document))
             .all()
         )
-        sales_records = [s for s, _ in sales_rows_with_flag]
+        sales_by_po: Dict[str, Sales] = {}
         sales_by_voucher: Dict[str, Sales] = {}
         sales_has_pdf: Dict[int, bool] = {}
+        used_invoice_nos = set()
         for s, has_pdf_flag in sales_rows_with_flag:
             sales_has_pdf[s.sales_id] = bool(has_pdf_flag)
             if s.voucher_number:
-                sales_by_voucher[s.voucher_number.strip()] = s
+                v_clean = s.voucher_number.strip()
+                sales_by_voucher[v_clean] = s
+                used_invoice_nos.add(v_clean.lower())
             if s.document_no:
-                sales_by_voucher[s.document_no.strip()] = s
+                d_clean = s.document_no.strip()
+                sales_by_po[d_clean] = s
+                sales_by_voucher[d_clean] = s
 
         receipt_records = adb.query(ReceiptIndus.invoice_no, ReceiptIndus.voucher_number).all()
         received_invoices = set()
         for r_inv_no, r_voucher_no in receipt_records:
             if r_inv_no:
-                received_invoices.add(r_inv_no.strip().lower())
+                low = r_inv_no.strip().lower()
+                received_invoices.add(low)
+                used_invoice_nos.add(low)
             if r_voucher_no:
-                received_invoices.add(r_voucher_no.strip().lower())
+                low = r_voucher_no.strip().lower()
+                received_invoices.add(low)
+                used_invoice_nos.add(low)
 
-        # 2. Fetch projects from telecom_project
-        projects = pdb.query(TelecomProject).order_by(TelecomProject.project_id.asc()).all()
+        # 2. Fetch projects from telecom_project using load_only (avoids multi-MB BYTEA columns!)
+        projects = (
+            pdb.query(TelecomProject)
+            .options(
+                load_only(
+                    TelecomProject.project_id,
+                    TelecomProject.project_code,
+                    TelecomProject.customer_name,
+                    TelecomProject.po_no,
+                    TelecomProject.po_date,
+                    TelecomProject.po_amount,
+                    TelecomProject.site_id,
+                    TelecomProject.site_name,
+                    TelecomProject.project_type,
+                    TelecomProject.sub_project_type,
+                    TelecomProject.tower_type,
+                    TelecomProject.current_task,
+                    TelecomProject.wcc_no,
+                    TelecomProject.wcc_date,
+                    TelecomProject.wcc_approved_date,
+                    TelecomProject.wcc_amount,
+                    TelecomProject.receipt_no,
+                    TelecomProject.receipt_date,
+                    TelecomProject.ers_no,
+                    TelecomProject.completion_date,
+                )
+            )
+            .order_by(TelecomProject.project_id.asc())
+            .all()
+        )
 
-        items: List[CommercialInvoiceItem] = []
-        seen_keys = set()
-        today = date.today()
-
-        for idx, p in enumerate(projects):
+        # Pre-filter eligible projects so we only query PO lines & GBPA rates for them
+        eligible_projects: List[TelecomProject] = []
+        for p in projects:
             task_raw = (p.current_task or "").strip()
             t_low = task_raw.lower()
-
-            # Exclude projects already moved to Receivable
             if t_low in ["moved to receivable", "receivable", "completed", "invoice approved"]:
                 continue
-
-            # Eligible for Invoice workflow ONLY after WCC is approved/completed or explicitly moved to Invoice
             has_wcc_completed = bool(p.wcc_approved_date is not None or p.receipt_no or p.ers_no)
             is_invoice_eligible = (
                 t_low in ["invoice to be submit", "invoice to be raise", "wcc approved"]
                 or (has_wcc_completed and t_low in ["to be submit", "approval pending", "rejected", "amendment approved", "amendment completed"])
             )
+            if is_invoice_eligible:
+                eligible_projects.append(p)
 
-            # Skip records still in early workflows (New Project / JMS / PO Amend / active WCC)
-            if not is_invoice_eligible:
-                continue
+        # 3. Batch-load PO line items (telecom_indus_po) and GBPA GST rates (indus_customer_gbpa)
+        po_lines_by_po: Dict[str, List[TelecomIndusPo]] = {}
+        gbpa_gst_by_code: Dict[str, float] = {}
+        gbpa_gst_by_name: Dict[str, float] = {}
+        if eligible_projects:
+            eligible_pos = list({str(p.po_no).strip() for p in eligible_projects if p.po_no})
+            if eligible_pos:
+                po_rows = (
+                    pdb.query(TelecomIndusPo)
+                    .filter(TelecomIndusPo.po_no.in_(eligible_pos))
+                    .all()
+                )
+                for row in po_rows:
+                    key = str(row.po_no or "").strip()
+                    po_lines_by_po.setdefault(key, []).append(row)
+
+            master_db = SessionLocal()
+            try:
+                gbpa_rows = (
+                    master_db.query(
+                        IndusCustomerGbpa.item_code,
+                        IndusCustomerGbpa.item_name,
+                        IndusCustomerGbpa.gst_rate,
+                    )
+                    .all()
+                )
+                for g_code, g_name, g_rate in gbpa_rows:
+                    if g_rate is None:
+                        continue
+                    rate_f = float(g_rate)
+                    if g_code and str(g_code).strip():
+                        gbpa_gst_by_code[str(g_code).strip().lower()] = rate_f
+                    if g_name and str(g_name).strip():
+                        gbpa_gst_by_name[str(g_name).strip().lower()] = rate_f
+            finally:
+                master_db.close()
+
+        items: List[CommercialInvoiceItem] = []
+        seen_keys = set()
+        assigned_invoice_nos = set()
+        today = date.today()
+        next_seq = 101
+
+        def _allocate_unique_invoice_no(preferred: Optional[str] = None) -> str:
+            nonlocal next_seq
+            if preferred and preferred.strip():
+                cand = preferred.strip()
+                if cand.lower() not in assigned_invoice_nos:
+                    assigned_invoice_nos.add(cand.lower())
+                    used_invoice_nos.add(cand.lower())
+                    return cand
+            while True:
+                cand = f"INV-{today.year}-{next_seq:05d}"
+                next_seq += 1
+                if cand.lower() not in used_invoice_nos and cand.lower() not in assigned_invoice_nos:
+                    assigned_invoice_nos.add(cand.lower())
+                    used_invoice_nos.add(cand.lower())
+                    return cand
+
+        def _compute_invoice_total_with_gbpa_gst(proj: TelecomProject, sales_rec: Optional[Sales]) -> float:
+            po_key = str(proj.po_no or "").strip()
+            site_key = str(proj.site_id or "").strip().lower()
+            all_lines = po_lines_by_po.get(po_key, [])
+            if site_key:
+                site_lines = [ln for ln in all_lines if str(ln.site_id or "").strip().lower() == site_key]
+                lines = site_lines if site_lines else all_lines
+            else:
+                lines = all_lines
+
+            if lines:
+                total_wcc_base = 0.0
+                total_gst = 0.0
+                for ln in lines:
+                    if ln.jms_amount is not None:
+                        line_base = float(ln.jms_amount)
+                    else:
+                        qty_val = float(ln.jms_qty) if ln.jms_qty is not None else float(ln.po_qty or 0)
+                        rate_val = float(ln.po_rate or 0)
+                        line_base = qty_val * rate_val
+                        if line_base == 0.0 and ln.po_amount is not None:
+                            line_base = float(ln.po_amount)
+                    if line_base <= 0:
+                        continue
+                    code_k = str(ln.item_code or "").strip().lower()
+                    desc_k = str(ln.item_description or "").strip().lower()
+                    gst_pct = gbpa_gst_by_code.get(code_k)
+                    if gst_pct is None:
+                        gst_pct = gbpa_gst_by_name.get(desc_k)
+                    if gst_pct is None:
+                        gst_pct = 18.0
+                    total_wcc_base += line_base
+                    total_gst += round(line_base * (gst_pct / 100.0), 2)
+                if total_wcc_base > 0:
+                    return round(total_wcc_base + total_gst, 2)
+
+            if proj.wcc_amount is not None and float(proj.wcc_amount) > 0:
+                base_val = float(proj.wcc_amount)
+                return round(base_val + round(base_val * 0.18, 2), 2)
+            if sales_rec and sales_rec.total_amount is not None and float(sales_rec.total_amount) > 0:
+                return float(sales_rec.total_amount)
+            if proj.po_amount is not None and float(proj.po_amount) > 0:
+                base_val = float(proj.po_amount)
+                return round(base_val + round(base_val * 0.18, 2), 2)
+            return 0.0
+
+        for idx, p in enumerate(eligible_projects):
+            task_raw = (p.current_task or "").strip()
+            t_low = task_raw.lower()
 
             po_no = p.po_no or f"PO-{p.project_id}"
-            default_inv_no = f"INV-2026-{101 + idx:05d}"
-            invoice_no = default_inv_no
-
-            sales_row = sales_by_voucher.get(invoice_no) or sales_by_voucher.get(po_no)
-            if sales_row and sales_row.voucher_number:
-                invoice_no = sales_row.voucher_number
+            sales_row = sales_by_po.get(po_no.strip())
+            preferred_inv = sales_row.voucher_number.strip() if (sales_row and sales_row.voucher_number) else None
+            invoice_no = _allocate_unique_invoice_no(preferred_inv)
 
             # If this invoice or PO has already been moved to receipt_indus, exclude from invoice list
             if (
@@ -180,17 +316,10 @@ class CommercialInvoiceService:
             else:
                 doc_date = today
 
-            date_str = doc_date.strftime("%d/%m/%Y") if isinstance(doc_date, (date, datetime)) else "12/08/2026"
+            date_str = doc_date.strftime("%d/%m/%Y") if isinstance(doc_date, (date, datetime)) else today.strftime("%d/%m/%Y")
 
-            # Amount
-            raw_amt = 245000.0
-            if sales_row and sales_row.total_amount is not None:
-                raw_amt = float(sales_row.total_amount)
-            elif p.wcc_amount is not None:
-                raw_amt = float(p.wcc_amount)
-            elif p.po_amount is not None:
-                raw_amt = float(p.po_amount)
-
+            # Invoice Amount = WCC amount of project + per-line GST from GBPA
+            raw_amt = _compute_invoice_total_with_gbpa_gst(p, sales_row)
             amt_formatted = format_currency_inr(raw_amt)
 
             # Document Type
@@ -533,17 +662,35 @@ class CommercialInvoiceService:
         else:
             norm_doc_type = "CGST/SGST"
 
-        # Search existing sales record by voucher_number or document_no
-        sales_record = adb.query(Sales).filter(
-            or_(Sales.voucher_number == invoice_no, Sales.document_no == invoice_no)
-        ).first()
+        # Search existing sales record by PO or voucher_number, enforcing Invoice No uniqueness
+        inv_clean = str(invoice_no or "").strip()
+        po_clean = str(po_no or "").strip() if po_no else None
 
-        if not sales_record and po_no:
-            sales_record = adb.query(Sales).filter(Sales.document_no == po_no).first()
+        existing_by_inv = (
+            adb.query(Sales)
+            .options(defer(Sales.invoice_document))
+            .filter(func.lower(func.trim(Sales.voucher_number)) == inv_clean.lower())
+            .first()
+        )
+        if existing_by_inv and po_clean:
+            existing_doc = str(existing_by_inv.document_no or "").strip()
+            if existing_doc and existing_doc.lower() not in (po_clean.lower(), inv_clean.lower()):
+                raise ValueError(f"Invoice No '{inv_clean}' is already used for PO '{existing_doc}'. Invoice No must be unique.")
+
+        sales_record = existing_by_inv
+        if not sales_record and po_clean:
+            sales_record = (
+                adb.query(Sales)
+                .options(defer(Sales.invoice_document))
+                .filter(Sales.document_no == po_clean)
+                .first()
+            )
 
         if sales_record:
             # Update existing record
-            sales_record.voucher_number = invoice_no
+            sales_record.voucher_number = inv_clean
+            if po_clean:
+                sales_record.document_no = po_clean
             sales_record.document_date = parsed_date
             if irn_no:
                 sales_record.irn_no = irn_no
@@ -582,8 +729,8 @@ class CommercialInvoiceService:
             sales_record = Sales(
                 company_name=company_name or "Nexus Power Limited",
                 customer_name=customer_name or "Indus Towers Limited",
-                voucher_number=invoice_no,
-                document_no=invoice_no,
+                voucher_number=inv_clean,
+                document_no=po_clean or inv_clean,
                 document_type=norm_doc_type,
                 document_date=parsed_date,
                 irn_no=irn_no or "IRN9832470123985472",
@@ -604,13 +751,17 @@ class CommercialInvoiceService:
         adb.refresh(sales_record)
 
         # Synchronize with telecom_project if po_no available
-        if po_no:
+        if po_no and ers_no:
             pdb = self.get_project_db()
-            proj = pdb.query(TelecomProject).filter(TelecomProject.po_no == po_no)
+            proj = (
+                pdb.query(TelecomProject)
+                .options(load_only(TelecomProject.project_id, TelecomProject.ers_no))
+                .filter(TelecomProject.po_no == po_no)
+            )
             if site_id:
                 proj = proj.filter(TelecomProject.site_id == site_id)
             p = proj.first()
-            if p and ers_no:
+            if p:
                 p.ers_no = ers_no
                 pdb.commit()
 

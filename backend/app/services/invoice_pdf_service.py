@@ -26,7 +26,7 @@ from decimal import Decimal
 from datetime import datetime, date
 from typing import Optional, Dict, Any, List, Tuple
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer, load_only
 from sqlalchemy import text, or_
 
 from reportlab.lib import colors
@@ -64,25 +64,48 @@ from app.services.wcc_pdf_service import (
     _draw_company_logo,
     _draw_circular_seal,
     _draw_page_border,
-    _extract_city_pin
+    _extract_city_pin,
+    _compress_pdf_writer,
 )
 from app.services.company_theme import get_pdf_header_color
+from app.models.employee import CompanyEmployee
 
 logger = logging.getLogger(__name__)
 
-# Register Unicode fonts for Rupee symbol and clean typography
+# Register Unicode fonts for Rupee symbol (₹ / U+20B9) and clean typography across Windows & Linux
 FONT_NORMAL = "Helvetica"
 FONT_BOLD = "Helvetica-Bold"
 
-for name, p_norm, p_bold in [
+_FONT_CANDIDATES = [
+    ("DejaVuSans", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+    ("NotoSans", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"),
+    ("FreeSans", "/usr/share/fonts/truetype/freefont/FreeSans.ttf", "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf"),
+    ("LiberationSans", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
+    ("Ubuntu", "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf", "/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf"),
     ("SegoeUI", "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/segoeuib.ttf"),
     ("Arial", "C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/arialbd.ttf"),
-    ("Calibri", "C:/Windows/Fonts/calibri.ttf", "C:/Windows/Fonts/calibrib.ttf")
-]:
+    ("Calibri", "C:/Windows/Fonts/calibri.ttf", "C:/Windows/Fonts/calibrib.ttf"),
+]
+
+for name, p_norm, p_bold in _FONT_CANDIDATES:
     if os.path.exists(p_norm) and os.path.exists(p_bold):
         try:
             pdfmetrics.registerFont(TTFont(f"{name}", p_norm))
             pdfmetrics.registerFont(TTFont(f"{name}-Bold", p_bold))
+            pdfmetrics.registerFontFamily(
+                name,
+                normal=name,
+                bold=f"{name}-Bold",
+                italic=name,
+                boldItalic=f"{name}-Bold",
+            )
+            pdfmetrics.registerFontFamily(
+                f"{name}-Bold",
+                normal=f"{name}-Bold",
+                bold=f"{name}-Bold",
+                italic=f"{name}-Bold",
+                boldItalic=f"{name}-Bold",
+            )
             FONT_NORMAL = name
             FONT_BOLD = f"{name}-Bold"
             break
@@ -279,9 +302,9 @@ def _render_seal_only(canv: canvas.Canvas, curr_y: float, assets: Dict[str, Any]
         company_name=assets.get("company_name") or "Nexus",
         location_text=assets.get("location") or "CHENNAI - 600 002",
         person_name=assets.get("auth_name"),
-        designation=assets.get("auth_designation"),
+        designation=assets.get("auth_designation") or "Commercial Manager",
         date_str=inv_date_display,
-        signature_bytes=assets.get("e_signature")
+        signature_bytes=None
     )
 
 
@@ -405,10 +428,7 @@ class CommercialInvoicePdfService:
         return None
 
     def _load_company_assets(self) -> Dict[str, Any]:
-        """Loads company details, logo, seal, e-signature from Master DB."""
-        if self._cached_assets:
-            return self._cached_assets
-
+        """Loads company details, logo, seal, and live Commercial Manager signatory from Master DB."""
         assets = {
             "company_name": "Nexus",
             "company_legal_name": "Nexus Telecom Private Limited",
@@ -418,8 +438,9 @@ class CommercialInvoicePdfService:
             "logo": None,
             "seal": None,
             "e_signature": None,
-            "auth_name": "R. Saravanan",
+            "auth_name": "",
             "auth_designation": "Commercial Manager",
+            "auth_email": "commercial@nexus.com",
             "location": "CHENNAI - 600 002"
         }
 
@@ -460,20 +481,43 @@ class CommercialInvoicePdfService:
 
                 assets["location"] = _extract_city_pin(assets["registered_address"], default_state="Tamil Nadu")
 
-                # Authorized signatory
-                erow = master_db.execute(text(
-                    "SELECT employee_name, designation, e_signature, email FROM company_employee_details "
-                    "WHERE status='Active' ORDER BY employee_id LIMIT 1"
-                )).fetchone()
-                if erow:
-                    if erow[0] and str(erow[0]).strip():
-                        assets["auth_name"] = str(erow[0]).strip()
-                    if erow[1] and str(erow[1]).strip():
-                        assets["auth_designation"] = str(erow[1]).strip()
-                    if erow[2] and not assets["e_signature"]:
-                        assets["e_signature"] = bytes(erow[2]) if isinstance(erow[2], (bytes, bytearray)) else None
-                    if len(erow) > 3 and erow[3] and str(erow[3]).strip():
-                        assets["auth_email"] = str(erow[3]).strip()
+                # Always resolve active Commercial Manager live from company_employee_details ORM
+                emp_rows = (
+                    master_db.query(
+                        CompanyEmployee.employee_id,
+                        CompanyEmployee.employee_name,
+                        CompanyEmployee.designation,
+                        CompanyEmployee.status,
+                        CompanyEmployee.email,
+                    )
+                    .order_by(CompanyEmployee.employee_id.desc())
+                    .all()
+                )
+                matched_active = None
+                matched_any = None
+                fallback_emp = None
+                for e_id, e_name, e_desig, e_stat, e_email in emp_rows:
+                    if not e_name or not str(e_name).strip():
+                        continue
+                    stat_low = str(e_stat or "").strip().lower()
+                    is_active = (not stat_low) or (stat_low in ("active", "enabled"))
+                    d_low = str(e_desig or "").strip().lower()
+                    entry = (str(e_name).strip(), str(e_desig or "Commercial Manager").strip(), e_email)
+                    if "commercial manager" in d_low or ("commercial" in d_low and "manager" in d_low):
+                        if is_active and matched_active is None:
+                            matched_active = entry
+                            break
+                        if matched_any is None:
+                            matched_any = entry
+                    elif fallback_emp is None and "commercial" in d_low:
+                        fallback_emp = entry
+
+                chosen = matched_active or matched_any or fallback_emp
+                if chosen:
+                    assets["auth_name"] = chosen[0]
+                    assets["auth_designation"] = chosen[1] or "Commercial Manager"
+                    if chosen[2] and "@" in str(chosen[2]):
+                        assets["auth_email"] = str(chosen[2]).strip()
             finally:
                 master_db.close()
         except Exception as e:
@@ -484,7 +528,6 @@ class CommercialInvoicePdfService:
         if not assets.get("auth_email") or "@" not in str(assets["auth_email"]):
             assets["auth_email"] = "commercial@nexus.com"
 
-        self._cached_assets = assets
         return assets
 
     def _load_customer_and_site(self, proj: TelecomProject) -> Tuple[Dict[str, str], Dict[str, str]]:
@@ -682,12 +725,13 @@ class CommercialInvoicePdfService:
         irn_no: Optional[str] = None,
         ers_no: Optional[str] = None,
         invoice_date_str: Optional[str] = None,
-        gst_type: Optional[str] = None
+        gst_type: Optional[str] = None,
+        tax_invoice_only: bool = False,
     ) -> bytes:
         """
-        Generates the complete Tax Invoice PDF as binary bytes matching the layout of SGST / IGST Invoice.
-        Preserves existing invoice generation logic, calculations, data retrieval, QR generation,
-        company logo, and seal functionality.
+        Generates the Tax Invoice PDF (alone if tax_invoice_only=True) or the full merged
+        Invoice package in exact order:
+        Tax Invoice + Invoice Checklist + JMS Merged Document + PF + ESI.
         """
         # Resolve PO Number
         resolved_po_no = self.resolve_po_number(invoice_no, po_no)
@@ -696,15 +740,42 @@ class CommercialInvoicePdfService:
 
         db = self._get_project_db()
         try:
-            proj_q = db.query(TelecomProject).filter(TelecomProject.po_no == resolved_po_no)
+            _light_opts = (
+                load_only(
+                    TelecomProject.project_id,
+                    TelecomProject.project_code,
+                    TelecomProject.customer_name,
+                    TelecomProject.po_no,
+                    TelecomProject.po_date,
+                    TelecomProject.po_amount,
+                    TelecomProject.site_id,
+                    TelecomProject.site_name,
+                    TelecomProject.project_type,
+                    TelecomProject.sub_project_type,
+                    TelecomProject.tower_type,
+                    TelecomProject.current_task,
+                    TelecomProject.wcc_no,
+                    TelecomProject.wcc_date,
+                    TelecomProject.wcc_approved_date,
+                    TelecomProject.wcc_amount,
+                    TelecomProject.receipt_no,
+                    TelecomProject.receipt_date,
+                    TelecomProject.ers_no,
+                    TelecomProject.completion_date,
+                    TelecomProject.civil_works,
+                    TelecomProject.electrical_works,
+                    TelecomProject.pole_mounts,
+                ),
+            )
+            proj_q = db.query(TelecomProject).options(*_light_opts).filter(TelecomProject.po_no == resolved_po_no)
             if site_id:
                 proj_q = proj_q.filter(TelecomProject.site_id == site_id)
             proj = proj_q.first()
             if not proj:
-                proj = db.query(TelecomProject).filter(TelecomProject.po_no == resolved_po_no).first()
+                proj = db.query(TelecomProject).options(*_light_opts).filter(TelecomProject.po_no == resolved_po_no).first()
 
             if not proj:
-                proj = db.query(TelecomProject).first()
+                proj = db.query(TelecomProject).options(*_light_opts).first()
 
             assets = self._load_company_assets()
             bill_to, ship_to = self._load_customer_and_site(proj)
@@ -717,36 +788,6 @@ class CommercialInvoicePdfService:
                     it["total_amount"] = it["basic_amount"] + it.get("igst_amount", it["cgst_amount"] + it["sgst_amount"])
                 else:
                     it["total_amount"] = it["basic_amount"] + it["cgst_amount"] + it["sgst_amount"]
-
-            # Pad with realistic sample items in PDF alone up to 30 items so the single-page table
-            # fills the page cleanly and the company seal sits right at the end of the page.
-            if len(items) < 30:
-                needed = 30 - len(items)
-                sl = len(items) + 1
-                for hsn, desc, uom, qty, rate, gst in SAMPLE_INVOICE_ITEMS_CATALOG[:needed]:
-                    b_amt = Decimal(str(qty * rate))
-                    cgst = (b_amt * Decimal(str(gst / 100.0))).quantize(Decimal("0.01"))
-                    sgst = (b_amt * Decimal(str(gst / 100.0))).quantize(Decimal("0.01"))
-                    igst_pct = Decimal(str(gst * 2))
-                    igst = (b_amt * Decimal(str((gst * 2) / 100.0))).quantize(Decimal("0.01"))
-                    tot = b_amt + (igst if is_igst else (cgst + sgst))
-                    items.append({
-                        "sl": sl,
-                        "hsn_code": hsn,
-                        "description": desc,
-                        "uom": uom,
-                        "qty": Decimal(str(qty)),
-                        "rate": Decimal(str(rate)),
-                        "basic_amount": b_amt,
-                        "cgst_pct": Decimal(str(gst)),
-                        "cgst_amount": cgst,
-                        "sgst_pct": Decimal(str(gst)),
-                        "sgst_amount": sgst,
-                        "igst_pct": igst_pct,
-                        "igst_amount": igst,
-                        "total_amount": tot
-                    })
-                    sl += 1
 
             # Metadata field values
             inv_no_display = invoice_no or f"INV-2026-{proj.project_id or 101:05d}"
@@ -1385,37 +1426,62 @@ class CommercialInvoicePdfService:
                     canv.showPage()
 
             canv.save()
-            pdf_bytes = pdf_buf.getvalue()
+            tax_invoice_bytes = pdf_buf.getvalue()
+            pdf_bytes = tax_invoice_bytes
 
-            # Append Invoice Checklist as an additional PDF page
-            try:
-                from app.services.invoice_checklist_pdf_service import InvoiceChecklistPdfService
-                import pypdf
+            if not tax_invoice_only:
+                # Merge in exact required order:
+                # 1. Tax Invoice + 2. Invoice Checklist + 3. JMS Merged Document + 4. PF + 5. ESI
+                try:
+                    from app.services.invoice_checklist_pdf_service import InvoiceChecklistPdfService
+                    from app.services.wcc_pdf_service import WccPdfService
+                    import pypdf
 
-                chk_svc = InvoiceChecklistPdfService()
-                chk_bytes = chk_svc.generate_checklist_pdf(
-                    invoice_no=inv_no_display,
-                    invoice_date=inv_date_display,
-                    po_no=po_no_display,
-                    wcc_no=wcc_no_display,
-                    partner_name=assets.get("company_legal_name") or assets.get("company_name") or "Nexus Telecom Private Limited",
-                    spoc_name=assets.get("auth_name") or "Commercial Manager",
-                    spoc_email=assets.get("auth_email") or "commercial@nexus.com",
-                    logo_bytes=assets.get("logo"),
-                    work_type=work_type_display
-                )
+                    merger = pypdf.PdfWriter()
+                    for pg in pypdf.PdfReader(io.BytesIO(tax_invoice_bytes)).pages:
+                        merger.add_page(pg)
 
-                merger = pypdf.PdfWriter()
-                for pg in pypdf.PdfReader(io.BytesIO(pdf_bytes)).pages:
-                    merger.add_page(pg)
-                for pg in pypdf.PdfReader(io.BytesIO(chk_bytes)).pages:
-                    merger.add_page(pg)
+                    # 2. Invoice Checklist
+                    try:
+                        chk_svc = InvoiceChecklistPdfService()
+                        chk_bytes = chk_svc.generate_checklist_pdf(
+                            invoice_no=inv_no_display,
+                            invoice_date=inv_date_display,
+                            po_no=po_no_display,
+                            wcc_no=wcc_no_display,
+                            partner_name=assets.get("company_legal_name") or assets.get("company_name") or "Nexus Telecom Private Limited",
+                            spoc_name=assets.get("auth_name") or "Commercial Manager",
+                            spoc_email=assets.get("auth_email") or "commercial@nexus.com",
+                            logo_bytes=assets.get("logo"),
+                            work_type=work_type_display
+                        )
+                        for pg in pypdf.PdfReader(io.BytesIO(chk_bytes)).pages:
+                            merger.add_page(pg)
+                    except Exception as e_chk:
+                        logger.error(f"Could not append invoice checklist page: {e_chk}", exc_info=True)
 
-                merged_buf = io.BytesIO()
-                merger.write(merged_buf)
-                pdf_bytes = merged_buf.getvalue()
-            except Exception as e:
-                logger.error(f"Could not append invoice checklist page: {e}", exc_info=True)
+                    # 3. JMS Merged Document + 4. PF + 5. ESI
+                    try:
+                        wcc_svc = WccPdfService(db)
+                        three_page_pdf = wcc_svc.generate_three_page_wcc_pdf(resolved_po_no, indus_id_display or None)
+                        jms_pf_esi_bytes = wcc_svc.merge_with_additional_documents(
+                            three_page_pdf,
+                            resolved_po_no,
+                            indus_id_display or None,
+                            pm_jms_mode=False,
+                            pf_esi_at_end=True,
+                        )
+                        for pg in pypdf.PdfReader(io.BytesIO(jms_pf_esi_bytes)).pages:
+                            merger.add_page(pg)
+                    except Exception as e_jms:
+                        logger.error(f"Could not append JMS merged + PF + ESI pages: {e_jms}", exc_info=True)
+
+                    _compress_pdf_writer(merger)
+                    merged_buf = io.BytesIO()
+                    merger.write(merged_buf)
+                    pdf_bytes = merged_buf.getvalue()
+                except Exception as e:
+                    logger.error(f"Could not assemble merged invoice PDF: {e}", exc_info=True)
 
             # Persist generated PDF and metadata into PostgreSQL table `sales` in `Nexus_Accounts DB`
             try:
@@ -1426,7 +1492,7 @@ class CommercialInvoicePdfService:
                     invoice_date=inv_date_display,
                     irn_no=irn_no_display,
                     document_type="IGST" if is_igst else "CGST/SGST",
-                    pdf_bytes=pdf_bytes,
+                    pdf_bytes=None if tax_invoice_only else pdf_bytes,
                     po_no=po_no_display,
                     site_id=indus_id_display,
                     customer_name=bill_to.get("legal_name") or proj.customer_name,

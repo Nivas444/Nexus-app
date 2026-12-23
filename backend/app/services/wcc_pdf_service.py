@@ -3846,6 +3846,7 @@ class WccPdfService:
         po_no: str,
         site_id: Optional[str] = None,
         pm_jms_mode: bool = False,
+        pf_esi_at_end: bool = False,
     ) -> bytes:
         """
         Extends the 3-page WCC PDF by appending all 16 additional document categories
@@ -4023,18 +4024,29 @@ class WccPdfService:
             append_pdf_bytes(get_category_fitted_pdf("JMS"))
         # 10. Additional Approval
         append_pdf_bytes(get_category_fitted_pdf("Additional Approval"))
-        # 11. EPF Challan
-        append_pdf_bytes(get_category_fitted_pdf("EPF Challan"))
-        # 12. EPF Payment Receipt
-        append_pdf_bytes(get_category_fitted_pdf("EPF Payment Receipt"))
-        # 13. ESI Challan
-        append_pdf_bytes(get_category_fitted_pdf("ESI Challan"))
-        # 14. ESI Payment Receipt
-        append_pdf_bytes(get_category_fitted_pdf("ESI Payment Receipt"))
-        # 15. HOTO
-        append_pdf_bytes(get_category_fitted_pdf("HOTO"))
-        # 16. NOC
-        append_pdf_bytes(get_category_fitted_pdf("NOC"))
+        if pf_esi_at_end:
+            # Complete JMS Merged Document (HOTO, NOC) first, then append PF and ESI at the very end
+            append_pdf_bytes(get_category_fitted_pdf("HOTO"))
+            append_pdf_bytes(get_category_fitted_pdf("NOC"))
+            # PF (EPF Challan + EPF Payment Receipt)
+            append_pdf_bytes(get_category_fitted_pdf("EPF Challan"))
+            append_pdf_bytes(get_category_fitted_pdf("EPF Payment Receipt"))
+            # ESI (ESI Challan + ESI Payment Receipt)
+            append_pdf_bytes(get_category_fitted_pdf("ESI Challan"))
+            append_pdf_bytes(get_category_fitted_pdf("ESI Payment Receipt"))
+        else:
+            # 11. EPF Challan
+            append_pdf_bytes(get_category_fitted_pdf("EPF Challan"))
+            # 12. EPF Payment Receipt
+            append_pdf_bytes(get_category_fitted_pdf("EPF Payment Receipt"))
+            # 13. ESI Challan
+            append_pdf_bytes(get_category_fitted_pdf("ESI Challan"))
+            # 14. ESI Payment Receipt
+            append_pdf_bytes(get_category_fitted_pdf("ESI Payment Receipt"))
+            # 15. HOTO
+            append_pdf_bytes(get_category_fitted_pdf("HOTO"))
+            # 16. NOC
+            append_pdf_bytes(get_category_fitted_pdf("NOC"))
 
         _compress_pdf_writer(writer)
         out_buffer = io.BytesIO()

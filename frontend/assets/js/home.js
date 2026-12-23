@@ -8599,6 +8599,7 @@ window.exportWccToCsv = function() {
   const data = (filteredDataset && filteredDataset.length > 0) ? filteredDataset : (commercialWccData || []);
   const headers = [
     "PO No",
+    "WCC No",
     "Project ID",
     "Site Name",
     "Site ID",
@@ -8620,6 +8621,7 @@ window.exportWccToCsv = function() {
 
   const rows = data.map(r => [
     escapeCsv(r.poNo),
+    escapeCsv(r.wccNo || ''),
     escapeCsv(r.projectId),
     escapeCsv(r.siteName),
     escapeCsv(r.siteId),
@@ -9887,6 +9889,7 @@ window.exportInvoiceToCsv = function() {
     "Site Name",
     "Project Type",
     "Sub-Project Type",
+    "Invoice Amount",
     "Task"
   ];
 
@@ -9905,6 +9908,7 @@ window.exportInvoiceToCsv = function() {
     escapeCsv(r.siteName),
     escapeCsv(r.projectType),
     escapeCsv(r.subProjectType),
+    escapeCsv(r.amount || '0.00'),
     escapeCsv(r.task || '')
   ].join(','));
 
@@ -10094,7 +10098,7 @@ window.refreshInvoiceModalDetails = function() {
   // when user click the refresh in that tab nothing should happen for now
 };
 
-window.downloadInvoiceModalPdf = async function(rowId) {
+window.downloadInvoiceModalPdf = async function(rowId, taxInvoiceOnly = false) {
   const targetId = rowId || selectedInvoiceRowId;
   const row = (currentDataset || []).find(r => String(r.id) === String(targetId)) ||
               (commercialInvoiceData || []).find(r => String(r.id) === String(targetId)) ||
@@ -10137,7 +10141,8 @@ window.downloadInvoiceModalPdf = async function(rowId) {
     `;
   }
 
-  showToast(`Preparing PDF download for Invoice ${invNo}...`);
+  const labelType = taxInvoiceOnly ? 'Tax Invoice PDF' : 'Merged Invoice PDF';
+  showToast(`Preparing ${labelType} for ${invNo}...`);
 
   try {
     const params = new URLSearchParams();
@@ -10148,6 +10153,7 @@ window.downloadInvoiceModalPdf = async function(rowId) {
     if (irnNo) params.set('irn_no', irnNo);
     if (invoiceDate) params.set('invoice_date', invoiceDate);
     if (gstType) params.set('gst_type', gstType);
+    if (taxInvoiceOnly) params.set('tax_invoice_only', 'true');
 
     const apiBase = (typeof getCommercialApiBaseUrl === 'function')
       ? getCommercialApiBaseUrl()
@@ -10172,7 +10178,8 @@ window.downloadInvoiceModalPdf = async function(rowId) {
 
     const blob = await res.blob();
     const disposition = res.headers.get('content-disposition');
-    let filename = `Tax_Invoice_${invNo.replace(/[\/\\]/g, '_')}.pdf`;
+    const defaultPrefix = taxInvoiceOnly ? 'Tax_Invoice' : 'Invoice_Merged';
+    let filename = `${defaultPrefix}_${invNo.replace(/[\/\\]/g, '_')}.pdf`;
     if (disposition && disposition.indexOf('filename=') !== -1) {
       const parts = disposition.split('filename=');
       if (parts[1]) {
@@ -10192,11 +10199,11 @@ window.downloadInvoiceModalPdf = async function(rowId) {
       link.remove();
     }, 300);
 
-    if (row) row.pdfStored = true;
-    showToast(`Invoice PDF ${invNo} downloaded successfully!`);
+    if (row && !taxInvoiceOnly) row.pdfStored = true;
+    showToast(`${labelType} ${invNo} downloaded successfully!`);
   } catch (err) {
     console.error('Invoice PDF download failed:', err);
-    showToast(`Failed to download Invoice PDF: ${err.message || 'Server error'}`);
+    showToast(`Failed to download ${labelType}: ${err.message || 'Server error'}`);
   } finally {
     if (btnPdf) {
       btnPdf.disabled = false;
@@ -10210,16 +10217,39 @@ window.downloadInvoiceModalPdf = async function(rowId) {
 window.copyInvoiceFieldValue = function(inputId) {
   const el = document.getElementById(inputId);
   const text = el ? (el.value || el.textContent || '').trim() : '';
-  if (text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(() => {
-        showToast(`Copied: ${text}`);
-      }).catch(() => {
-        showToast(`Copied: ${text}`);
-      });
-    } else {
-      showToast(`Copied: ${text}`);
+  if (!text) return;
+
+  const fallbackCopy = (val) => {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = val;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (ok) {
+        showToast(`Copied: ${val}`);
+      } else {
+        showToast('Copy failed. Please copy manually.');
+      }
+    } catch (e) {
+      showToast('Copy failed. Please copy manually.');
     }
+  };
+
+  if (navigator.clipboard && window.isSecureContext && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(text).then(() => {
+      showToast(`Copied: ${text}`);
+    }).catch(() => {
+      fallbackCopy(text);
+    });
+  } else {
+    fallbackCopy(text);
   }
 };
 
@@ -48212,13 +48242,20 @@ function renderWorklistTableHead() {
       thead.innerHTML = `
         <tr class="master-view-header">
           <!-- 1. PO No -->
-          <th style="${isWccColumnsExpanded ? 'width: 120px; min-width: 120px;' : 'width: 11%; min-width: 100px;'} text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
+          <th style="${isWccColumnsExpanded ? 'width: 120px; min-width: 120px;' : 'width: 10%; min-width: 100px;'} text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>PO No</span>
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['poNo'] ? 'has-active-filter' : ''}" data-filter-col="poNo" title="Filter PO No">&#9660;</button>
             </div>
           </th>
-          <!-- 2. Project ID -->
+          <!-- 2. WCC No -->
+          <th style="${isWccColumnsExpanded ? 'width: 130px; min-width: 130px;' : 'width: 10%; min-width: 100px;'} text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>WCC No</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['wccNo'] ? 'has-active-filter' : ''}" data-filter-col="wccNo" title="Filter WCC No">&#9660;</button>
+            </div>
+          </th>
+          <!-- 3. Project ID -->
           <th style="${isWccColumnsExpanded ? 'width: 140px; min-width: 140px;' : 'width: 13%; min-width: 110px;'} text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Project ID</span>
@@ -48574,7 +48611,11 @@ function renderWorklistTableHead() {
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['subProjectType'] ? 'has-active-filter' : ''}" data-filter-col="subProjectType" title="Filter Sub-Project Type">&#9660;</button>
             </div>
           </th>
-          <!-- 9. Task: 35ch, center header, filter enabled -->
+          <!-- 9. Invoice Amount: 18ch, center header -->
+          <th style="width: 18ch; min-width: 18ch; max-width: 18ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
+            <span>Invoice Amount</span>
+          </th>
+          <!-- 10. Task: 35ch, center header, filter enabled -->
           <th style="width: 35ch; min-width: 35ch; max-width: 35ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Task</span>
@@ -51814,7 +51855,7 @@ function applyFiltersAndRender() {
         totalAmountEl.textContent = formatJmsSum(calculateWccTotalSum(filteredDataset));
       }
 
-      const totalColsCount = isWccColumnsExpanded ? 12 : 9;
+      const totalColsCount = isWccColumnsExpanded ? 13 : 10;
 
       if (filteredDataset.length === 0) {
         tbody.innerHTML = `
@@ -51829,10 +51870,14 @@ function applyFiltersAndRender() {
         return `
           <tr data-row-id="${row.id}">
             <!-- 1. PO No -->
-            <td style="${isWccColumnsExpanded ? 'width: 120px; min-width: 120px;' : 'width: 11%;'} text-align: center !important; white-space: nowrap; vertical-align: middle; padding: 10px 6px;">
+            <td style="${isWccColumnsExpanded ? 'width: 120px; min-width: 120px;' : 'width: 10%;'} text-align: center !important; white-space: nowrap; vertical-align: middle; padding: 10px 6px;">
               <span onclick="handleWccPoNoClick('${row.id}', '${row.poNo}', '${row.task}')" style="color: #0454e4; font-weight: 600; cursor: pointer; text-decoration: none;" title="Open WCC Item">${row.poNo || ''}</span>
             </td>
-            <!-- 2. Project ID -->
+            <!-- 2. WCC No -->
+            <td style="${isWccColumnsExpanded ? 'width: 130px; min-width: 130px;' : 'width: 10%;'} text-align: center !important; white-space: nowrap; vertical-align: middle; padding: 10px 6px; color: #0f172a; font-weight: 500;">
+              ${row.wccNo || ''}
+            </td>
+            <!-- 3. Project ID -->
             <td style="${isWccColumnsExpanded ? 'width: 140px; min-width: 140px;' : 'width: 13%;'} text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; padding: 10px 8px;">
               ${row.projectId || ''}
             </td>
@@ -52366,7 +52411,7 @@ function applyFiltersAndRender() {
       if (filteredDataset.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="9" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No records match the filter criteria.</td>
+            <td colspan="10" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No records match the filter criteria.</td>
           </tr>
         `;
         return;
@@ -52407,7 +52452,11 @@ function applyFiltersAndRender() {
             <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; padding: 10px 8px;">
               ${row.subProjectType || ''}
             </td>
-            <!-- 9. Task: 35ch & left -->
+            <!-- 9. Invoice Amount: 18ch & right -->
+            <td style="width: 18ch; min-width: 18ch; max-width: 18ch; text-align: right !important; white-space: nowrap; vertical-align: middle; padding: 10px 8px; color: #0f172a; font-weight: 600;">
+              ${row.amount || (typeof formatJmsSum === 'function' ? formatJmsSum(row.rawAmount || 0) : '0.00')}
+            </td>
+            <!-- 10. Task: 35ch & left -->
             <td style="width: 35ch; min-width: 35ch; max-width: 35ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; padding: 10px 8px; color: #0f172a; font-weight: 400; font-size: 0.92rem;">
               ${row.task || ''}
             </td>

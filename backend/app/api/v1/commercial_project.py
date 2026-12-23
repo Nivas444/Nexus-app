@@ -383,6 +383,7 @@ def download_commercial_invoice_pdf(
     ers_no: Optional[str] = Query(None, description="ERS Number"),
     invoice_date: Optional[str] = Query(None, description="Invoice Date (DD/MM/YYYY)"),
     gst_type: Optional[str] = Query(None, description="GST Type (SGST or IGST)"),
+    tax_invoice_only: bool = Query(False, description="If true, return only the Tax Invoice section"),
     project_db: Session = Depends(get_project_db),
     accounts_db: Session = Depends(get_accounts_db),
     _auth: AuthenticatedUser = Depends(get_current_user)
@@ -405,7 +406,8 @@ def download_commercial_invoice_pdf(
             irn_no=irn_no,
             ers_no=ers_no,
             invoice_date_str=invoice_date,
-            gst_type=gst_type
+            gst_type=gst_type,
+            tax_invoice_only=tax_invoice_only,
         )
     except Exception as e:
         # If generation raised an exception, check if PDF is already stored in sales table
@@ -428,11 +430,12 @@ def download_commercial_invoice_pdf(
             )
 
     file_label = (invoice_no or po_no or "Document").replace("/", "_").replace("\\", "_")
+    file_prefix = "Tax_Invoice" if tax_invoice_only else "Invoice_Merged"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f'attachment; filename="Tax_Invoice_{file_label}.pdf"',
+            "Content-Disposition": f'attachment; filename="{file_prefix}_{file_label}.pdf"',
             "Access-Control-Expose-Headers": "Content-Disposition"
         }
     )
@@ -464,7 +467,13 @@ def submit_commercial_invoice_details(
     in `telecom_project` and persists record in `sales` in `Nexus_Accounts DB`.
     """
     service = CommercialInvoiceService(project_db, accounts_db)
-    return service.submit_invoice_details(payload)
+    try:
+        return service.submit_invoice_details(payload)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e)
+        )
 
 
 @router.post("/invoice/submit-hash", summary="Submit Invoice# Tab Details to receipt_indus table")

@@ -11538,45 +11538,32 @@ window.loadPmWorklistMaterialsFromApi = async function(forceReload = false) {
         });
         nextDetailStore[rowId] = [];
       }
+      const _cleanMatDesc = (v) => String(v ?? '').replace(/\s*(?:\((?:Parent|Child)\)|-\s*Child\s*(?:Name|Component))\s*$/i, '').trim();
+      const _isNumericUom = (v) => /^\d+(\.\d+)?$/.test(String(v ?? '').trim());
       const resolvedItemName = String(m.itemName || m.materialName || m.boqName || '').trim();
       const gbpaList = Array.isArray(m.gbpaMaterials) ? m.gbpaMaterials : [];
-      const rawDesc = String(m.materialsDescription || '').trim();
-      const poDesc = String(m.poDescription || '').trim();
-      const isDescPoLike = !rawDesc ||
-        (poDesc && rawDesc.toLowerCase() === poDesc.toLowerCase()) ||
-        (resolvedItemName && rawDesc.toLowerCase() === resolvedItemName.toLowerCase());
-      if (gbpaList.length > 0 && (isDescPoLike || gbpaList.some(gm => String(gm.materialDescription || '').trim().toLowerCase() === rawDesc.toLowerCase()))) {
-        gbpaList.forEach((gm, gIdx) => {
-          nextDetailStore[rowId].push({
-            id: `${m.id || `pmat-${rowId}-${nextDetailStore[rowId].length + 1}`}-g${gIdx + 1}`,
-            materialManagementId: m.materialManagementId,
-            materialType: gm.materialType || m.materialType || '',
-            materialName: resolvedItemName,
-            itemCode: m.itemCode || '',
-            materialCode: gm.materialCode || '',
-            materialsDescription: String(gm.materialDescription || rawDesc || resolvedItemName).trim(),
-            uom: gm.uom || m.uom || '',
-            qty: m.qty || m.mir || '0.00',
-            rate: m.raw_rate || m.rate || 0,
-            selected: false,
-            highlighted: false
-          });
-        });
-      } else {
-        nextDetailStore[rowId].push({
-          id: m.id || `pmat-${rowId}-${nextDetailStore[rowId].length + 1}`,
-          materialManagementId: m.materialManagementId,
-          materialType: m.materialType || '',
-          materialName: resolvedItemName,
-          itemCode: m.itemCode || '',
-          materialsDescription: rawDesc || resolvedItemName,
-          uom: m.uom || '',
-          qty: m.qty || m.mir || '0.00',
-          rate: m.raw_rate || m.rate || 0,
-          selected: false,
-          highlighted: false
-        });
-      }
+      const rawDesc = _cleanMatDesc(m.materialsDescription || '');
+      const displayDesc = rawDesc || resolvedItemName;
+      const matchedGm = gbpaList.find(gm => _cleanMatDesc(gm.materialDescription || '').toLowerCase() === displayDesc.toLowerCase());
+      const rawUom = String((matchedGm && matchedGm.uom) || m.uom || '').trim();
+      const resolvedUom = _isNumericUom(rawUom) ? '' : rawUom;
+      const reqQtyNum = parseFloat(String(m.raw_mir ?? m.mir ?? m.qty ?? '0').replace(/,/g, '').trim()) || 0;
+
+      // Show ONLY the exact project_materials row entered/uploaded by the user with its exact request_qty from DB
+      nextDetailStore[rowId].push({
+        id: m.id || `pmat-${rowId}-${nextDetailStore[rowId].length + 1}`,
+        materialManagementId: m.materialManagementId,
+        materialType: (matchedGm && matchedGm.materialType) || m.materialType || '',
+        materialName: resolvedItemName,
+        itemCode: m.itemCode || '',
+        materialCode: (matchedGm && matchedGm.materialCode) || '',
+        materialsDescription: displayDesc,
+        uom: resolvedUom,
+        qty: reqQtyNum.toFixed(2),
+        rate: m.raw_rate || m.rate || 0,
+        selected: false,
+        highlighted: false
+      });
     });
 
 window._consolidatePmMaterialDetailRows = function(rawList) {
@@ -19092,7 +19079,8 @@ window.openPmMaterialsDetailModal = async function(rowId) {
   if (!pmMaterialsDetailStore[row.id] && window.NexusApi && window.NexusApi.commercial && typeof window.NexusApi.commercial.getProjectMaterials === 'function') {
     try {
       const res = await window.NexusApi.commercial.getProjectMaterials(row.poNo || null, row.siteId || null);
-      const rows = (res && Array.isArray(res.data)) ? res.data : (Array.isArray(res) ? res : []);
+      const allRows = (res && Array.isArray(res.data)) ? res.data : (Array.isArray(res) ? res : []);
+      const rows = allRows.filter(m => !String(m.minStatus || '').trim());
       const mapped = [];
       const _isNumericUom = (v) => /^\d+(\.\d+)?$/.test(String(v ?? '').trim());
       const _cleanMatDesc = (v) => String(v ?? '').replace(/\s*(?:\((?:Parent|Child)\)|-\s*Child\s*(?:Name|Component))\s*$/i, '').trim();
@@ -19100,52 +19088,29 @@ window.openPmMaterialsDetailModal = async function(rowId) {
         const resolvedItemName = String(m.itemName || m.materialName || m.boqName || '').trim();
         const gbpaList = Array.isArray(m.gbpaMaterials) ? m.gbpaMaterials : [];
         const rawDesc = _cleanMatDesc(m.materialsDescription || '');
-        const poDesc = String(m.poDescription || '').trim();
+        const displayDesc = rawDesc || resolvedItemName;
+        const matchedGm = gbpaList.find(gm => _cleanMatDesc(gm.materialDescription || '').toLowerCase() === displayDesc.toLowerCase());
         const parentUom = !_isNumericUom(m.uom) ? String(m.uom || '').trim() : '';
-        const parentQtyNum = parseFloat(String(m.raw_mir ?? m.qty ?? m.mir ?? '0').replace(/,/g, '').trim()) || 0;
-        const isDescPoLike = !rawDesc ||
-          (poDesc && rawDesc.toLowerCase() === poDesc.toLowerCase()) ||
-          (resolvedItemName && rawDesc.toLowerCase() === resolvedItemName.toLowerCase());
-        if (gbpaList.length > 0 && (isDescPoLike || gbpaList.some(gm => _cleanMatDesc(gm.materialDescription || '').toLowerCase() === rawDesc.toLowerCase()))) {
-          gbpaList.forEach((gm, gIdx) => {
-            const gmUomRaw = String(gm.uom || '').trim();
-            const resolvedGmUom = (gmUomRaw && !_isNumericUom(gmUomRaw)) ? gmUomRaw : parentUom;
-            const qtyPerUnit = (gm.qtyPerUnit !== undefined && gm.qtyPerUnit !== null && !isNaN(Number(gm.qtyPerUnit)))
-              ? Number(gm.qtyPerUnit)
-              : (_isNumericUom(gmUomRaw) ? Number(gmUomRaw) : 1);
-            const childQtyNum = parentQtyNum * (qtyPerUnit > 0 ? qtyPerUnit : 1);
-            mapped.push({
-              id: `${m.id || `pmat-${row.id}-${idx + 1}`}-g${gIdx + 1}`,
-              materialManagementId: m.materialManagementId,
-              materialType: gm.materialType || m.materialType || '',
-              materialName: resolvedItemName,
-              itemCode: m.itemCode || '',
-              materialCode: gm.materialCode || '',
-              materialsDescription: _cleanMatDesc(gm.materialDescription || rawDesc || resolvedItemName),
-              uom: resolvedGmUom,
-              parentUom: parentUom || resolvedGmUom,
-              qty: childQtyNum.toFixed(2),
-              rate: m.raw_rate || m.rate || 0,
-              selected: false,
-              highlighted: false
-            });
-          });
-        } else {
-          mapped.push({
-            id: m.id || `pmat-${row.id}-${idx + 1}`,
-            materialManagementId: m.materialManagementId,
-            materialType: m.materialType || '',
-            materialName: resolvedItemName,
-            itemCode: m.itemCode || '',
-            materialsDescription: isDescPoLike ? resolvedItemName : (rawDesc || resolvedItemName),
-            uom: parentUom,
-            parentUom: parentUom,
-            qty: parentQtyNum.toFixed(2),
-            rate: m.raw_rate || m.rate || 0,
-            selected: false,
-            highlighted: false
-          });
-        }
+        const gmUomRaw = String((matchedGm && matchedGm.uom) || '').trim();
+        const resolvedUom = (gmUomRaw && !_isNumericUom(gmUomRaw)) ? gmUomRaw : parentUom;
+        const reqQtyNum = parseFloat(String(m.raw_mir ?? m.mir ?? m.qty ?? '0').replace(/,/g, '').trim()) || 0;
+
+        // Show ONLY the exact project_materials row entered/uploaded by the user with its exact request_qty from DB
+        mapped.push({
+          id: m.id || `pmat-${row.id}-${idx + 1}`,
+          materialManagementId: m.materialManagementId,
+          materialType: (matchedGm && matchedGm.materialType) || m.materialType || '',
+          materialName: resolvedItemName,
+          itemCode: m.itemCode || '',
+          materialCode: (matchedGm && matchedGm.materialCode) || '',
+          materialsDescription: displayDesc,
+          uom: resolvedUom,
+          parentUom: parentUom || resolvedUom,
+          qty: reqQtyNum.toFixed(2),
+          rate: m.raw_rate || m.rate || 0,
+          selected: false,
+          highlighted: false
+        });
       });
       // Consolidate duplicate Item Description rows into a single row with summed Qty (applies to all site tabs)
       const consolidated = window._consolidatePmMaterialDetailRows(mapped);

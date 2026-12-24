@@ -76,8 +76,12 @@ logger = logging.getLogger(__name__)
 FONT_NORMAL = "Helvetica"
 FONT_BOLD = "Helvetica-Bold"
 
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+_BUNDLED_FONTS_DIR = os.path.join(_REPO_ROOT, "frontend", "assets", "pdf_assets", "fonts")
+
 _FONT_CANDIDATES = [
-    ("DejaVuSans", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+    ("DejaVuSans", os.path.join(_BUNDLED_FONTS_DIR, "DejaVuSans.ttf"), os.path.join(_BUNDLED_FONTS_DIR, "DejaVuSans-Bold.ttf")),
+    ("DejaVuSansSys", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
     ("NotoSans", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"),
     ("FreeSans", "/usr/share/fonts/truetype/freefont/FreeSans.ttf", "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf"),
     ("LiberationSans", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
@@ -302,7 +306,7 @@ def _render_seal_only(canv: canvas.Canvas, curr_y: float, assets: Dict[str, Any]
         company_name=assets.get("company_name") or "Nexus",
         location_text=assets.get("location") or "CHENNAI - 600 002",
         person_name=assets.get("auth_name"),
-        designation=assets.get("auth_designation") or "Commercial Manager",
+        designation="Authorised Signatory",
         date_str=inv_date_display,
         signature_bytes=None
     )
@@ -1430,18 +1434,16 @@ class CommercialInvoicePdfService:
             pdf_bytes = tax_invoice_bytes
 
             if not tax_invoice_only:
-                # Merge in exact required order:
-                # 1. Tax Invoice + 2. Invoice Checklist + 3. JMS Merged Document + 4. PF + 5. ESI
+                # Merge in exact required order (NO Tax Invoice section; Tax Invoice alone is downloaded via Invoice No link):
+                # 1. Invoice Checklist + 2. JMS Merged Document + 3. PF + 4. ESI
                 try:
                     from app.services.invoice_checklist_pdf_service import InvoiceChecklistPdfService
                     from app.services.wcc_pdf_service import WccPdfService
                     import pypdf
 
                     merger = pypdf.PdfWriter()
-                    for pg in pypdf.PdfReader(io.BytesIO(tax_invoice_bytes)).pages:
-                        merger.add_page(pg)
 
-                    # 2. Invoice Checklist
+                    # 1. Invoice Checklist
                     try:
                         chk_svc = InvoiceChecklistPdfService()
                         chk_bytes = chk_svc.generate_checklist_pdf(

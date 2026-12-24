@@ -290,7 +290,7 @@ async function loadCommercialProjectsFromApi() {
       if (role === 'Project Manager') {
         currentDataset = pendingProjects.map(item => ({
           ...item,
-          submitDate: item.submitDate || item.date || ''
+          submitDate: item.date || item.poDate || item.submitDate || ''
         }));
       } else {
         currentDataset = pendingProjects.map(item => ({ ...item }));
@@ -10815,21 +10815,39 @@ window.exportReceivableToCsv = function() {
   showToast('Receivable CSV downloaded successfully!');
 };
 
-window.downloadReceivableInvoicePdf = function(id, invoiceNo) {
+window.downloadReceivableInvoicePdf = async function(id, invoiceNo) {
   const row = (currentDataset || []).find(r => String(r.id) === String(id) || r.invoiceNo === invoiceNo) || {};
   const inv = invoiceNo || row.invoiceNo || '';
   const po = row.poNo || '';
-  showToast(`Downloading Invoice ${inv}...`);
-  const apiBase = (typeof getCommercialApiBaseUrl === 'function')
-    ? getCommercialApiBaseUrl()
-    : ((typeof window !== 'undefined' && window.NexusApi && window.NexusApi.baseUrl) ? window.NexusApi.baseUrl : 'http://127.0.0.1:8000/api/v1');
-  const url = `${apiBase}/commercial/invoice/pdf/download?invoice_no=${encodeURIComponent(inv)}&po_no=${encodeURIComponent(po)}`;
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `Tax_Invoice_${inv.replace(/[\/\\]/g, '_')}.pdf`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
+  showToast(`Downloading Tax Invoice ${inv}...`);
+  try {
+    const apiBase = (typeof getCommercialApiBaseUrl === 'function')
+      ? getCommercialApiBaseUrl()
+      : ((typeof window !== 'undefined' && window.NexusApi && window.NexusApi.baseUrl) ? window.NexusApi.baseUrl : 'http://127.0.0.1:8000/api/v1');
+    const url = `${apiBase}/commercial/invoice/pdf/download?invoice_no=${encodeURIComponent(inv)}&po_no=${encodeURIComponent(po)}&tax_invoice_only=true`;
+    const token = (typeof window !== 'undefined' && window.localStorage)
+      ? (window.localStorage.getItem('nexus_token') || (window.sessionStorage && window.sessionStorage.getItem('nexus_token')) || window.localStorage.getItem('nxtkn_commercial') || '')
+      : '';
+    const headers = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    const res = await fetch(url, { method: 'GET', headers });
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = `Tax_Invoice_${inv.replace(/[\/\\]/g, '_')}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      URL.revokeObjectURL(blobUrl);
+      a.remove();
+    }, 300);
+    showToast(`Tax Invoice ${inv} downloaded!`);
+  } catch (err) {
+    console.error('Receivable Tax Invoice download failed:', err);
+    showToast(`Failed to download Tax Invoice ${inv}`);
+  }
 };
 
 // ==========================================================================
@@ -16955,6 +16973,15 @@ window.handlePmToggleChange = function(toggleType, inputEl) {
 // 1. PTW MODAL CONTROLLER
 // --------------------------------------------------------------------------
 let pmModalOpenedFromDetails = false;
+window._pmPtwStateByProject = window._pmPtwStateByProject || {};
+
+function _getActivePmPtwProjectKey() {
+  const r = activePmModalRow || window.activePmProjectRow || {};
+  const po = String(r.poNo || r.po_no || '').trim().toLowerCase();
+  const site = String(r.siteId || r.site_id || '').trim().toLowerCase();
+  const prj = String(r.projectId || r.project_code || r.id || '').trim().toLowerCase();
+  return `${po}::${site}::${prj}`;
+}
 
 window.openPmPtwModal = function() {
   const overlay = document.getElementById('sideFormOverlay');
@@ -16972,6 +16999,26 @@ window.openPmPtwModal = function() {
   if (titleBadge) {
     titleBadge.textContent = activePmModalRow ? (activePmModalRow.projectId ? `${activePmModalRow.projectId} - PTW Details` : 'PTW Details') : 'PTW Details';
   }
+
+  // Isolate PTW toggle selections strictly to the currently active project (reset previous project's values)
+  const projKey = _getActivePmPtwProjectKey();
+  const saved = (activePmModalRow && activePmModalRow.ptwDetails) || window._pmPtwStateByProject[projKey] || {};
+  const ptwTypeStr = String((activePmModalRow && (activePmModalRow.ptwType || activePmModalRow.ptw_type)) || '').toLowerCase();
+  const setPtwChk = (id, key, token) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (saved && saved[key] !== undefined) {
+      el.checked = Boolean(saved[key]);
+    } else if (ptwTypeStr) {
+      el.checked = ptwTypeStr.includes(token);
+    } else {
+      el.checked = false;
+    }
+  };
+  setPtwChk('chkPmPtwExcavation', 'excavation', 'excavation');
+  setPtwChk('chkPmPtwElectrical', 'electrical', 'electrical');
+  setPtwChk('chkPmPtwHeight', 'height', 'height');
+  setPtwChk('chkPmPtwMaterial', 'material', 'material');
 
   const modal = document.getElementById('pmPtwModal');
   if (modal) {
@@ -16996,6 +17043,23 @@ window.closePmPtwModal = function() {
 };
 
 window.savePmPtwDetails = function() {
+  const projKey = _getActivePmPtwProjectKey();
+  const state = {
+    excavation: Boolean(document.getElementById('chkPmPtwExcavation')?.checked),
+    electrical: Boolean(document.getElementById('chkPmPtwElectrical')?.checked),
+    height: Boolean(document.getElementById('chkPmPtwHeight')?.checked),
+    material: Boolean(document.getElementById('chkPmPtwMaterial')?.checked),
+  };
+  window._pmPtwStateByProject[projKey] = state;
+  if (activePmModalRow) {
+    activePmModalRow.ptwDetails = { ...state };
+    const enabledTypes = [];
+    if (state.excavation) enabledTypes.push('Excavation');
+    if (state.electrical) enabledTypes.push('Electrical');
+    if (state.height) enabledTypes.push('Height');
+    if (state.material) enabledTypes.push('Material');
+    activePmModalRow.ptwType = enabledTypes.join(', ');
+  }
   if (typeof showSvgSuccessPopup === 'function') {
     showSvgSuccessPopup('PTW details saved successfully!', 'Task Completed', () => {
       closePmPtwModal();
@@ -39812,7 +39876,7 @@ function loadWorklistDataset() {
       });
       currentDataset = pendingProjects.map(item => ({
         ...item,
-        submitDate: item.submitDate || item.date || ''
+        submitDate: item.date || item.poDate || item.submitDate || ''
       }));
       filteredDataset = [...currentDataset];
     } else if (['active_projects', 'yts', 'wip', 'hold', 'nr', 'project_update'].includes(currentWorklistView)) {
@@ -40136,8 +40200,9 @@ function updateCommercialWorklistDeleteBtnVisibility() {
   const hasSelected = ((currentDataset && currentDataset.some(r => r.selected)) ||
                        (commercialWorklistData && commercialWorklistData.some(r => r.selected))) &&
                       (typeof currentWorklistView !== 'undefined' && currentWorklistView === 'new_project');
+  // Delete icon is intentionally hidden/removed on Commercial New Project page
   if (btnDel) {
-    btnDel.style.display = hasSelected ? 'inline-flex' : 'none';
+    btnDel.style.display = 'none';
   }
   if (btnEdit) {
     btnEdit.style.display = hasSelected ? 'inline-flex' : 'none';
@@ -45177,9 +45242,6 @@ function renderWorklistToolbar() {
           ${isNewProject ? `
           <button type="button" class="toolbar-icon-btn btn-edit-action" id="btnCommercialWorklistEdit" data-tooltip="Add / Edit Site" title="Add Site" aria-label="Edit" style="display: ${hasSelected ? 'inline-flex' : 'none'}; cursor: pointer;" onclick="openCommercialNewProjectAddSiteModal()">
             <img src="icons/Edit.svg" alt="Edit" class="toolbar-icon-img" width="28" height="28">
-          </button>
-          <button type="button" class="toolbar-icon-btn btn-delete-action" id="btnCommercialWorklistDelete" data-tooltip="Delete Selected" aria-label="Delete" style="display: ${hasSelected ? 'inline-flex' : 'none'}; cursor: pointer;">
-            <img src="icons/Delete.svg" alt="Delete" class="toolbar-icon-img" width="28" height="28">
           </button>
           <button type="button" class="toolbar-icon-btn btn-doc-upload-action" id="btnCommercialWorklistBulkUpload" data-tooltip="Bulk Upload" aria-label="Bulk Upload" style="cursor: pointer;" onclick="openBulkUploadModal('New project')">
             <img src="icons/Bulk Upload.svg" alt="Bulk Upload" class="toolbar-icon-img" width="28" height="28">
@@ -51206,7 +51268,7 @@ function applyFiltersAndRender() {
       });
       currentDataset = pendingProjects.map(item => ({
         ...item,
-        submitDate: item.submitDate || item.date || ''
+        submitDate: item.date || item.poDate || item.submitDate || ''
       }));
 
       filteredDataset = currentDataset.filter(row => {
@@ -51229,7 +51291,7 @@ function applyFiltersAndRender() {
       }
 
       tbody.innerHTML = filteredDataset.map(row => {
-        const submitDateVal = row.submitDate || row.date || '';
+        const submitDateVal = row.date || row.poDate || row.submitDate || '';
         return `
           <tr data-row-id="${row.id}">
             <!-- 1. Site Name: 25ch & left (Clickable to open PM Project Details Modal) -->

@@ -4207,20 +4207,51 @@ def _sync_gbpa_infra_items_for_doc_type(
         db.commit()
 
 
-def _build_project_lookup_maps(db: Session):
+def _build_project_lookup_maps(db: Session, master_db: Optional[Session] = None):
     from app.models.commercial_project import TelecomProject
+    pm_by_sub_type: Dict[str, str] = {}
+    if master_db is not None:
+        try:
+            from app.models.indus_project import IndusCustomerProjectType
+            pt_rows = master_db.query(
+                IndusCustomerProjectType.sub_project_type,
+                IndusCustomerProjectType.pm,
+            ).all()
+            for sub_pt, pm_name in pt_rows:
+                k = str(sub_pt or "").strip().lower()
+                v = str(pm_name or "").strip()
+                if k and v:
+                    pm_by_sub_type[k] = v
+        except Exception:
+            pass
+
     projs = db.query(
         TelecomProject.po_no,
         TelecomProject.site_id,
         TelecomProject.site_name,
         TelecomProject.project_code,
+        TelecomProject.sub_project_type,
     ).all()
     by_po_site = {}
     by_po = {}
-    for po_no, site_id, site_name, project_code in projs:
+    for po_no, site_id, site_name, project_code, sub_project_type in projs:
         pk = str(po_no or "").strip().lower()
         sk = str(site_id or "").strip().lower()
-        info = {"site_name": site_name or "", "project_code": project_code or ""}
+        sub_k = str(sub_project_type or "").strip().lower()
+        assigned_pm = pm_by_sub_type.get(sub_k, "")
+        if not assigned_pm and sub_k:
+            # Fuzzy fallback matching normalized spaces/hyphens
+            norm_sub = sub_k.replace("-", " ").replace("  ", " ").strip()
+            for mk, mv in pm_by_sub_type.items():
+                if mk.replace("-", " ").replace("  ", " ").strip() == norm_sub:
+                    assigned_pm = mv
+                    break
+        info = {
+            "site_name": site_name or "",
+            "project_code": project_code or "",
+            "sub_project_type": sub_project_type or "",
+            "project_manager": assigned_pm,
+        }
         if pk and sk:
             by_po_site[(pk, sk)] = info
         if pk and pk not in by_po:
@@ -4230,10 +4261,11 @@ def _build_project_lookup_maps(db: Session):
 
 def _build_stn_role_name_map(master_db: Optional[Session]) -> Dict[str, str]:
     """
-    Looks up active employee names from Master `company_employee_details` by designation
-    for STN / SRN Responsible column resolution.
+    Looks up employee names from Master `company_employee_details` by designation
+    for STN / SRN Responsible column resolution (preferring Active employees first).
     """
     role_names: Dict[str, str] = {}
+    fallback_names: Dict[str, str] = {}
     if master_db is None:
         return role_names
     try:
@@ -4243,23 +4275,32 @@ def _build_stn_role_name_map(master_db: Optional[Session]) -> Dict[str, str]:
             CompanyEmployee.employee_name,
             CompanyEmployee.designation,
             CompanyEmployee.status,
-        ).order_by(CompanyEmployee.employee_id.asc()).all()
+        ).order_by(CompanyEmployee.employee_id.desc()).all()
         for e in emps:
-            if e.status and str(e.status).strip().lower() == "inactive":
-                continue
             name = str(e.employee_name or "").strip()
             if not name:
                 continue
+            stat_compact = _re.sub(r"[\s\-_]+", "", str(e.status or "").strip().lower())
+            is_active = (not stat_compact) or (stat_compact in ("active", "enabled"))
             desig_raw = str(e.designation or "").strip().lower()
             desig_compact = _re.sub(r"[\s\-_]+", "", desig_raw)
-            if ("iwh" in desig_compact or "iwarehouse" in desig_compact or "induswarehouse" in desig_compact) and "i_warehouse_manager" not in role_names:
-                role_names["i_warehouse_manager"] = name
-            elif ("warehousemanager" in desig_compact or "whmanager" in desig_compact) and "warehouse_manager" not in role_names:
-                role_names["warehouse_manager"] = name
-            elif "projectmanager" in desig_compact and "project_manager" not in role_names:
-                role_names["project_manager"] = name
-            elif "supervisor" in desig_compact and "supervisor" not in role_names:
-                role_names["supervisor"] = name
+            role_key = None
+            if "iwh" in desig_compact or "iwarehouse" in desig_compact or "induswarehouse" in desig_compact:
+                role_key = "i_warehouse_manager"
+            elif "warehousemanager" in desig_compact or "whmanager" in desig_compact:
+                role_key = "warehouse_manager"
+            elif "projectmanager" in desig_compact:
+                role_key = "project_manager"
+            elif "supervisor" in desig_compact:
+                role_key = "supervisor"
+            if role_key:
+                if is_active and role_key not in role_names:
+                    role_names[role_key] = name
+                if role_key not in fallback_names:
+                    fallback_names[role_key] = name
+        for k, v in fallback_names.items():
+            if k not in role_names:
+                role_names[k] = v
     except Exception:
         pass
     return role_names
@@ -4524,8 +4565,8 @@ def list_stn_infra_items(
     if site_id and site_id.strip():
         q = q.filter(IndusProjectInfra.site_id == site_id.strip())
 
-    rows = q.order_by(IndusProjectInfra.infrastructure_management_id.asc()).all()
-    by_po_site, by_po = _build_project_lookup_maps(db)
+    rows = q.order_by(IndusProjectInfra.infrastructure_management_id.desc()).all()
+    by_po_site, by_po = _build_project_lookup_maps(db, master_db)
     role_names = _build_stn_role_name_map(master_db)
     resolve_infra_cat = _build_infra_category_resolver(db, master_db)
 
@@ -4652,8 +4693,8 @@ def list_srn_infra_items(
     if site_id and site_id.strip():
         q = q.filter(IndusProjectInfra.site_id == site_id.strip())
 
-    rows = q.order_by(IndusProjectInfra.infrastructure_management_id.asc()).all()
-    by_po_site, by_po = _build_project_lookup_maps(db)
+    rows = q.order_by(IndusProjectInfra.infrastructure_management_id.desc()).all()
+    by_po_site, by_po = _build_project_lookup_maps(db, master_db)
     role_names = _build_stn_role_name_map(master_db)
     resolve_infra_cat = _build_infra_category_resolver(db, master_db)
 

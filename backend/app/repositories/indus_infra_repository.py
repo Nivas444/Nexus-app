@@ -215,8 +215,13 @@ class IndusInfraRepository:
                 db_obj.item_code = cleaned or db_obj.item_code or generate_next_infra_item_code(self.db)
             elif not db_obj.item_code or not str(db_obj.item_code).strip():
                 db_obj.item_code = generate_next_infra_item_code(self.db)
+            old_category = str(db_obj.infra_category or "").strip()
+            new_category = old_category
             if obj_in.infra_category is not None or obj_in.infraCategory is not None:
-                db_obj.infra_category = obj_in.infra_category or obj_in.infraCategory
+                cand_cat = str(obj_in.infra_category if obj_in.infra_category is not None else obj_in.infraCategory).strip()
+                if cand_cat:
+                    db_obj.infra_category = cand_cat
+                    new_category = cand_cat
             if obj_in.infra_description is not None or obj_in.infraDescription is not None:
                 db_obj.infra_description = obj_in.infra_description or obj_in.infraDescription
             if obj_in.uom is not None:
@@ -230,8 +235,41 @@ class IndusInfraRepository:
             if obj_in.status is not None:
                 db_obj.status = obj_in.status
 
+            # Cascade renamed infra_category to Master GBPA Infra table
+            category_changed = bool(old_category and new_category and old_category.lower() != new_category.lower())
+            if category_changed:
+                try:
+                    from app.models.indus_gbpa_infra import IndusCustomerGbpaInfra
+                    self.db.query(IndusCustomerGbpaInfra).filter(
+                        func.lower(func.trim(IndusCustomerGbpaInfra.infra_category)) == old_category.lower()
+                    ).update({IndusCustomerGbpaInfra.infra_category: new_category}, synchronize_session=False)
+                except Exception:
+                    pass
+
             self.db.commit()
             self.db.refresh(db_obj)
+
+            # Cascade renamed infra_category to Project DB tables (indus_project_infra, project_tasks)
+            if category_changed:
+                try:
+                    from app.db.session import ProjectSessionLocal
+                    from app.models.commercial_project import IndusProjectInfra, ProjectTask
+                    pdb = ProjectSessionLocal()
+                    try:
+                        pdb.query(IndusProjectInfra).filter(
+                            func.lower(func.trim(IndusProjectInfra.infra_category)) == old_category.lower()
+                        ).update({IndusProjectInfra.infra_category: new_category}, synchronize_session=False)
+                        pdb.query(ProjectTask).filter(
+                            func.lower(func.trim(ProjectTask.infra_category)) == old_category.lower()
+                        ).update({ProjectTask.infra_category: new_category}, synchronize_session=False)
+                        pdb.commit()
+                    except Exception:
+                        pdb.rollback()
+                    finally:
+                        pdb.close()
+                except Exception:
+                    pass
+
             return db_obj
         except Exception:
             self.db.rollback()

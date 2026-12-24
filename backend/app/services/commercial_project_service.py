@@ -5755,10 +5755,22 @@ class CommercialProjectService:
 
         materials = query.order_by(ProjectMaterial.material_management_id.asc()).all()
 
-        # Pre-fetch telecom_project metadata by po_no / site_id
+        # Pre-fetch telecom_project metadata by po_no / site_id (load_only avoids multi-MB BYTEA columns)
+        from sqlalchemy.orm import load_only
         proj_by_po = {}
         proj_by_site = {}
-        for p in self.db.query(TelecomProject).all():
+        for p in self.db.query(TelecomProject).options(
+            load_only(
+                TelecomProject.project_id,
+                TelecomProject.po_no,
+                TelecomProject.site_id,
+                TelecomProject.site_name,
+                TelecomProject.project_code,
+                TelecomProject.project_type,
+                TelecomProject.sub_project_type,
+                TelecomProject.po_type,
+            )
+        ).all():
             if p.po_no:
                 proj_by_po[str(p.po_no).strip()] = p
             if p.site_id:
@@ -6038,7 +6050,8 @@ class CommercialProjectService:
 
 
 
-        mat_name = data.get("materials_name") or data.get("materialName") or data.get("boqName") or ""
+        mat_name = str(data.get("materials_name") or data.get("materialName") or data.get("boqName") or "").strip()
+        mat_desc = str(data.get("materials_description") or data.get("materialDescription") or mat_name).strip()
 
         po_no = str(data.get("po_no") or "").strip()
 
@@ -6094,68 +6107,42 @@ class CommercialProjectService:
 
 
 
-        if not target_mat and po_no and mat_name:
-
-            target_mat = self.db.query(ProjectMaterial).filter(
-
+        if not target_mat and po_no and mat_desc:
+            q_match = self.db.query(ProjectMaterial).filter(
                 ProjectMaterial.po_no == po_no,
-
-                ProjectMaterial.materials_name == mat_name
-
-            ).first()
-
-
+                ProjectMaterial.materials_name == mat_name,
+                ProjectMaterial.materials_description == mat_desc,
+            )
+            if site_id:
+                q_match = q_match.filter(ProjectMaterial.site_id == site_id)
+            target_mat = q_match.first()
 
         if target_mat:
-
             target_mat.materials_name = mat_name
-
-            target_mat.materials_description = mat_name
-
+            target_mat.materials_description = mat_desc
             target_mat.uom = uom_val
-
             target_mat.request_qty = req_val
-
             target_mat.dispatched_qty = disp_val
-
             target_mat.mrn_qty = mrn_val
-
             target_mat.net_qty = net_val
-
             target_mat.mrr_qty = mrr_val
-
             target_mat.jms_qty = jms_val
             target_mat.difference_qty = diff_val
             target_mat.rate = rate_val
-
             target_mat.amount = amt_val
-
         else:
-
             target_mat = ProjectMaterial(
-
                 company_name=data.get("company_name", "Nexus"),
-
                 customer_name=data.get("customer_name") or (po_item.customer_name if po_item else "Indus Towers Ltd"),
-
                 po_no=po_no,
-
                 site_id=site_id,
-
                 materials_name=mat_name,
-
-                materials_description=mat_name,
-
+                materials_description=mat_desc,
                 uom=uom_val,
-
                 request_qty=req_val,
-
                 dispatched_qty=disp_val,
-
                 mrn_qty=mrn_val,
-
                 net_qty=net_val,
-
                 mrr_qty=mrr_val,
 
                 jms_qty=jms_val,

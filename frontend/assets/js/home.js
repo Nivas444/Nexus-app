@@ -43362,17 +43362,26 @@ window.savePmMaterialEntryRow = async function() {
     }
   }
 
+  let reloadedFromApi = false;
   if (savedToDb && typeof window.loadProjectMaterialsFromApi === 'function') {
-    await window.loadProjectMaterialsFromApi(poNo || undefined, siteId || undefined);
-  } else {
+    const freshList = await window.loadProjectMaterialsFromApi(poNo || undefined, siteId || undefined);
+    if (Array.isArray(freshList) && freshList.some(r => String(r.materialsDescription || r.materialDescription || '').trim().toLowerCase() === matDesc.toLowerCase())) {
+      reloadedFromApi = true;
+    }
+  }
+  if (!reloadedFromApi) {
     const mirFormatted = Number(qtyVal || 0).toFixed(2);
     const localRow = {
       id: entry.id,
-      materialName: matDesc,
-      boqName: matDesc,
-      materials_name: matDesc,
+      itemName: itemName || matDesc,
+      materialName: itemName || matDesc,
+      boqName: itemName || matDesc,
+      materials_name: itemName || matDesc,
+      materialsDescription: matDesc,
+      materialDescription: matDesc,
       uom: uom,
       mir: mirFormatted,
+      raw_mir: Number(qtyVal || 0),
       min: '0.00',
       mrr: '0.00',
       mrn: '0.00',
@@ -43388,6 +43397,7 @@ window.savePmMaterialEntryRow = async function() {
     if (currentProjectsView === 'project_material') {
       currentDataset = [...window.pmCurrentProjectMaterials];
       if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+      if (typeof renderProjectsToolbar === 'function') renderProjectsToolbar();
     }
   }
 
@@ -43969,8 +43979,13 @@ window.openProjectBoqSubTable = function(boqName, passedItemName) {
     cards.forEach(card => {
       if (card.id !== 'projectBoqSubTableModal') card.style.display = 'none';
     });
-    if (modal) modal.style.display = 'block';
+    if (modal) {
+      modal.style.margin = 'auto';
+      modal.style.display = 'block';
+    }
     overlay.style.display = 'flex';
+    overlay.style.justifyContent = 'center';
+    overlay.style.alignItems = 'center';
   }
 };
 
@@ -64432,7 +64447,7 @@ let isInfraFormEditing = false;
 function setInfraFormReadOnly(isReadOnly, isEditMode = false) {
   const form = document.getElementById('frmAddInfra');
   if (!form) return;
-  const editableFieldIds = ['inpInfraDescription', 'inpInfraUom'];
+  const editableFieldIds = ['inpInfraCategory', 'inpInfraDescription', 'inpInfraUom'];
   const allFieldIds = ['inpInfraCategory', 'inpInfraDescription', 'inpInfraUom'];
 
   allFieldIds.forEach(id => {
@@ -64446,28 +64461,12 @@ function setInfraFormReadOnly(isReadOnly, isEditMode = false) {
       el.style.color = '#64748b';
       el.style.cursor = 'not-allowed';
     } else {
-      if (isEditMode) {
-        if (id === 'inpInfraCategory') {
-          if (el.tagName === 'SELECT') el.setAttribute('disabled', 'true');
-          else el.setAttribute('readonly', 'true');
-          el.classList.add('field-non-editable-dark');
-          el.style.cursor = 'not-allowed';
-        } else {
-          if (el.tagName === 'SELECT') el.removeAttribute('disabled');
-          else el.removeAttribute('readonly');
-          el.classList.remove('field-non-editable-dark');
-          el.style.backgroundColor = '#ffffff';
-          el.style.color = '#1e293b';
-          el.style.cursor = 'auto';
-        }
-      } else {
-        if (el.tagName === 'SELECT') el.removeAttribute('disabled');
-        else el.removeAttribute('readonly');
-        el.classList.remove('field-non-editable-dark');
-        el.style.backgroundColor = '#ffffff';
-        el.style.color = '#1e293b';
-        el.style.cursor = 'auto';
-      }
+      if (el.tagName === 'SELECT') el.removeAttribute('disabled');
+      else el.removeAttribute('readonly');
+      el.classList.remove('field-non-editable-dark');
+      el.style.backgroundColor = '#ffffff';
+      el.style.color = '#1e293b';
+      el.style.cursor = 'auto';
     }
   });
 
@@ -64616,6 +64615,7 @@ document.addEventListener('DOMContentLoaded', () => {
       showToast('Edit mode enabled for infra details');
     } else {
       // Save Mode
+      const infraCategory = document.getElementById('inpInfraCategory')?.value?.trim() || "";
       const infraDescription = document.getElementById('inpInfraDescription')?.value?.trim() || "";
       const uom = document.getElementById('inpInfraUom')?.value?.trim() || "";
       const commChk = document.getElementById('inpInfraCommissioningToggle');
@@ -64625,7 +64625,14 @@ document.addEventListener('DOMContentLoaded', () => {
       const statusChk = document.getElementById('inpInfraStatusToggle');
       const status = (statusChk && statusChk.checked) ? "Active" : "In - Active";
 
+      if (!infraCategory) {
+        showToast('Infra Category cannot be empty.');
+        return;
+      }
+
       const updatePayload = {
+        infraCategory,
+        infra_category: infraCategory,
         infraDescription,
         uom,
         commissioning,
@@ -64659,7 +64666,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         setInfraFormReadOnly(true);
         const lblTitle = document.getElementById('lblInfraCardTitle');
-        if (lblTitle && infra) lblTitle.innerText = infra.infra_category || infra.infraCategory || 'Infra Category';
+        if (lblTitle) lblTitle.innerText = infraCategory || (infra && (infra.infra_category || infra.infraCategory)) || 'Infra Category';
         
         if (typeof showSvgSuccessPopup === 'function') {
           showSvgSuccessPopup('Infrastructure details updated successfully!', 'Task Completed');

@@ -5989,8 +5989,8 @@ class CommercialProjectService:
             jms_val = float(po_item.jms_qty if po_item and po_item.jms_qty is not None else (mat.jms_qty if getattr(mat, 'jms_qty', None) is not None else (float(mat.mrr_qty or 0) + disp_qty if mat.mrr_qty is not None else req_qty)))
             mrr_qty = float(mat.mrr_qty if mat.mrr_qty is not None else (jms_val - disp_qty))
             diff_qty = float(mat.difference_qty if mat.difference_qty is not None else (jms_val - net_qty))
-            rate_val = float(mat.rate if mat.rate is not None and mat.rate > 0 else (po_item.po_rate if po_item else 0))
-            amt_val = float(mat.amount if mat.amount is not None else (net_qty * rate_val))
+            rate_val = float(mat.rate) if mat.rate is not None else 0.0
+            amt_val = float(mat.amount) if (mat.amount is not None and rate_val > 0) else (net_qty * rate_val)
             req_date_obj = mat.request_date
             if not req_date_obj and getattr(mat, "created_at", None):
                 req_date_obj = mat.created_at.date() if isinstance(mat.created_at, datetime) else mat.created_at
@@ -6122,7 +6122,7 @@ class CommercialProjectService:
 
         jms_val = float(po_item.jms_qty if po_item and po_item.jms_qty is not None else (data.get("jms_qty") or data.get("jms") or 0))
 
-        rate_val = float(data.get("rate") if data.get("rate") is not None and float(data.get("rate") or 0) > 0 else (po_item.po_rate if po_item else 0))
+        rate_val = float(data.get("rate") or 0)
 
         disp_val = float(data.get("dispatched_qty") if data.get("dispatched_qty") is not None else (data.get("min") or 0))
 

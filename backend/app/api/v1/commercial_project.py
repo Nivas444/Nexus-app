@@ -2518,6 +2518,8 @@ def list_dpr_members(
     if po_no and po_no.strip():
         q_scoped = q.filter(ProjectMember.po_no == po_no.strip())
         rows = q_scoped.order_by(ProjectMember.member_id.asc()).all()
+        if not rows and site_id and site_id.strip():
+            rows = q.filter(ProjectMember.site_id == site_id.strip()).order_by(ProjectMember.member_id.asc()).all()
         if not rows:
             # Also include members with null/empty po_no if any were inserted directly into DB
             rows = q.filter(or_(ProjectMember.po_no == po_no.strip(), ProjectMember.po_no.is_(None), ProjectMember.po_no == "")).order_by(ProjectMember.member_id.asc()).all()
@@ -4395,12 +4397,13 @@ def _resolve_stn_responsible(
     role_names: Optional[Dict[str, str]] = None,
     project_manager_name: Optional[str] = None,
     has_ship_to: bool = False,
+    received_location: Optional[str] = None,
 ) -> str:
     """
-    Resolves the STN Responsible column value strictly according to status rules:
+    Resolves the STN Responsible column value strictly to a single name according to status rules:
       - BOQ Request Pending / BOQ Pending / Dispatch Pending / Dispatch Request Pending (before Ship To) -> Project Manager name or 'Project Manager'
       - Dispatch Request Pending (after Ship To) / Dispatch Approval Pending / Dispatch Planned -> I-Warehouse Manager name or 'I-Warehouse Manager'
-      - To be receive -> Supervisor / Warehouse Manager name or 'Supervisor / Warehouse Manager'
+      - To be receive -> Warehouse Manager (when Ship To is Warehouse) or Supervisor (when Ship To is Site)
       - Taken -> Warehouse Manager name or 'Warehouse Manager'
       - I-map pending -> Supervisor name or 'Supervisor'
     """
@@ -4420,9 +4423,10 @@ def _resolve_stn_responsible(
     if st in ("dispatch approval pending", "dispatch planned"):
         return iwh_name or "I-Warehouse Manager"
     if st in ("to be receive", "to be received"):
-        if sup_name and wh_name and sup_name.lower() != wh_name.lower():
-            return f"{sup_name} / {wh_name}"
-        return sup_name or wh_name or "Supervisor / Warehouse Manager"
+        loc_low = str(received_location or "").strip().lower()
+        if loc_low == "warehouse" or "warehouse" in loc_low:
+            return wh_name or sup_name or "Warehouse Manager"
+        return sup_name or wh_name or "Supervisor"
     if st == "taken":
         return wh_name or "Warehouse Manager"
     if st in ("i-map pending", "imap pending", "i map pending"):
@@ -4654,6 +4658,38 @@ def list_stn_infra_items(
     role_names = _build_stn_role_name_map(master_db)
     resolve_infra_cat = _build_infra_category_resolver(db, master_db)
 
+    # Build assigned member lookup by (po_no, site_id) / po_no / site_id from Project DB `members` table
+    from app.models.commercial_project import ProjectMember
+    _mock_recipient_names = {
+        "karthik raja", "priya sharma", "suresh kumar", "deepa venkat", "arun prasath", "meena kumari"
+    }
+    member_by_po_site: Dict[tuple, str] = {}
+    member_by_po: Dict[str, str] = {}
+    member_by_site: Dict[str, str] = {}
+    try:
+        m_rows = db.query(
+            ProjectMember.po_no,
+            ProjectMember.site_id,
+            ProjectMember.employee_name,
+            ProjectMember.status,
+        ).order_by(ProjectMember.member_id.desc()).all()
+        for mp, ms, mname, mstat in m_rows:
+            if mstat and str(mstat).strip().lower() in ("inactive", "in-active", "deactivated"):
+                continue
+            mn = str(mname or "").strip()
+            if not mn:
+                continue
+            mpk = str(mp or "").strip().lower()
+            msk = str(ms or "").strip().lower()
+            if mpk and msk and (mpk, msk) not in member_by_po_site:
+                member_by_po_site[(mpk, msk)] = mn
+            if mpk and mpk not in member_by_po:
+                member_by_po[mpk] = mn
+            if msk and msk not in member_by_site:
+                member_by_site[msk] = mn
+    except Exception:
+        pass
+
     dirty_commit = False
     result = []
     for r in rows:
@@ -4672,9 +4708,22 @@ def list_stn_infra_items(
         else:
             st = r.status or "Dispatch Request Pending"
         has_ship_to = bool(r.received_location and str(r.received_location).strip())
-        resolved_resp = _resolve_stn_responsible(st, role_names, pinfo.get("project_manager"), has_ship_to=has_ship_to)
+        resolved_resp = _resolve_stn_responsible(
+            st,
+            role_names,
+            pinfo.get("project_manager"),
+            has_ship_to=has_ship_to,
+            received_location=r.received_location,
+        )
         if resolved_resp and (r.responsible or "").strip() != resolved_resp:
             r.responsible = resolved_resp
+            dirty_commit = True
+        # Replace any legacy mock recipient name with the actual assigned member for this project/site
+        rec_by_val = str(r.received_by or "").strip()
+        if rec_by_val.lower() in _mock_recipient_names:
+            assigned_mem = member_by_po_site.get((pk, sk)) or member_by_po.get(pk) or member_by_site.get(sk) or ""
+            rec_by_val = assigned_mem
+            r.received_by = assigned_mem or None
             dirty_commit = True
         inf_meta = resolve_infra_cat(r)
         st_low = str(st or "").strip().lower()
@@ -4709,7 +4758,7 @@ def list_stn_infra_items(
             "remarks": r.remarks or "",
             "documents": r.documents or None,
             "receivedLocation": r.received_location or "",
-            "receivedBy": r.received_by or ""
+            "receivedBy": rec_by_val
         })
     if dirty_commit:
         try:
@@ -5467,7 +5516,12 @@ def update_stn_dispatch_details(
 
     role_names = _build_stn_role_name_map(master_db)
     has_ship_to = bool(final_location)
-    resolved_resp = _resolve_stn_responsible(final_status, role_names, has_ship_to=has_ship_to)
+    resolved_resp = _resolve_stn_responsible(
+        final_status,
+        role_names,
+        has_ship_to=has_ship_to,
+        received_location=final_location,
+    )
 
     if not record:
         record = IndusProjectInfra(

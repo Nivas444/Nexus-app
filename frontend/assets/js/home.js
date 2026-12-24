@@ -12138,7 +12138,8 @@ function resolveStnResponsibleLabel(row) {
     return 'I-Warehouse Manager';
   }
   if (st === 'to be receive' || st === 'to be received') {
-    return 'Supervisor / Warehouse Manager';
+    const locLow = String(row.receivedLocation || row.received_location || '').trim().toLowerCase();
+    return (locLow === 'warehouse' || locLow.includes('warehouse')) ? 'Warehouse Manager' : 'Supervisor';
   }
   if (st === 'taken') {
     return 'Warehouse Manager';
@@ -40931,21 +40932,16 @@ window.openSrnMemberModal = async function() {
 
   const firstRow = selectedRows[0];
   const siteId = firstRow ? (firstRow.siteId || firstRow.siteName || '') : '';
-  const poNo = firstRow ? (firstRow.projectId || '') : '';
+  const poNo = firstRow ? (firstRow.poNo || firstRow.projectId || '') : '';
   const renderOpts = (members) => {
     if (!selMember) return;
     const esc = v => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    selMember.innerHTML = '<option value="">Select Member</option>' +
+    selMember.innerHTML = (members.length > 0 ? '<option value="">Select Member</option>' : '<option value="">No members assigned</option>') +
       members.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
   };
 
   let members = [];
-  if (typeof pmMembersDataStore !== 'undefined' && Array.isArray(pmMembersDataStore) && pmMembersDataStore.length > 0) {
-    members = pmMembersDataStore.map(m => m.name || m.employeeName).filter(Boolean);
-  }
-  if (members.length > 0) {
-    renderOpts([...new Set(members)]);
-  } else if (selMember) {
+  if (selMember) {
     selMember.innerHTML = '<option value="">Loading Members...</option>';
   }
 
@@ -40953,7 +40949,7 @@ window.openSrnMemberModal = async function() {
     const params = new URLSearchParams();
     if (poNo) params.set('po_no', poNo);
     if (siteId) params.set('site_id', siteId);
-    const res = await fetch(`/api/v1/commercial/dpr/members?${params.toString()}`);
+    const res = await fetch(`/api/v1/commercial/dpr/members?${params.toString()}`, { cache: 'no-store' });
     if (res.ok) {
       const json = await res.json();
       if (Array.isArray(json.data) && json.data.length > 0) {
@@ -40962,9 +40958,6 @@ window.openSrnMemberModal = async function() {
     }
   } catch (e) {
     console.warn('Error fetching DPR members for SRN:', e);
-  }
-  if (members.length === 0) {
-    members = ['Karthik Raja', 'Priya Sharma', 'Suresh Kumar', 'Deepa Venkat', 'Arun Prasath', 'Meena Kumari'];
   }
   renderOpts([...new Set(members)]);
 };
@@ -41812,19 +41805,22 @@ window.openAddStnDispatchModal = async function(rows, mode = 'dispatch') {
     }
   }
 
-  // Load members from respective site details (cached per PO/Site)
+  // Load members assigned to the respective PO/Site (never fall back to hardcoded mock names)
   const firstRow = rows && rows[0] ? rows[0] : null;
   const siteId = firstRow ? (firstRow.siteId || firstRow.siteName || '') : '';
-  const poNo = firstRow ? (firstRow.projectId || '') : '';
+  const poNo = firstRow ? (firstRow.poNo || firstRow.projectId || '') : '';
   const memCacheKey = `${String(poNo).trim().toLowerCase()}::${String(siteId).trim().toLowerCase()}`;
   window._stnSiteMembersCache = window._stnSiteMembersCache || {};
 
   const renderMemberOptions = (members) => {
     if (!selName) return;
-    selName.innerHTML = members.map(m => `<option value="${m}">${m}</option>`).join('');
-    if (members.length > 0) {
-      selName.value = members[0];
+    const esc = v => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    if (members.length === 0) {
+      selName.innerHTML = '<option value="">No members assigned</option>';
+      return;
     }
+    selName.innerHTML = members.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+    selName.value = members[0];
   };
 
   if (Array.isArray(window._stnSiteMembersCache[memCacheKey]) && window._stnSiteMembersCache[memCacheKey].length > 0) {
@@ -41833,12 +41829,7 @@ window.openAddStnDispatchModal = async function(rows, mode = 'dispatch') {
   }
 
   let members = [];
-  if (typeof pmMembersDataStore !== 'undefined' && Array.isArray(pmMembersDataStore) && pmMembersDataStore.length > 0) {
-    members = pmMembersDataStore.map(m => m.name || m.employeeName).filter(Boolean);
-  }
-  if (members.length > 0) {
-    renderMemberOptions([...new Set(members)]);
-  } else if (selName) {
+  if (selName) {
     selName.innerHTML = '<option value="">Loading Members...</option>';
   }
 
@@ -41846,7 +41837,7 @@ window.openAddStnDispatchModal = async function(rows, mode = 'dispatch') {
     const params = new URLSearchParams();
     if (poNo) params.set('po_no', poNo);
     if (siteId) params.set('site_id', siteId);
-    const res = await fetch(`/api/v1/commercial/dpr/members?${params.toString()}`);
+    const res = await fetch(`/api/v1/commercial/dpr/members?${params.toString()}`, { cache: 'no-store' });
     if (res.ok) {
       const json = await res.json();
       if (Array.isArray(json.data) && json.data.length > 0) {
@@ -41857,11 +41848,10 @@ window.openAddStnDispatchModal = async function(rows, mode = 'dispatch') {
     console.warn('Error fetching members for site:', e);
   }
 
-  if (members.length === 0) {
-    members = ['Karthik Raja', 'Priya Sharma', 'Suresh Kumar', 'Deepa Venkat', 'Arun Prasath', 'Meena Kumari'];
-  }
   members = [...new Set(members)];
-  window._stnSiteMembersCache[memCacheKey] = members;
+  if (members.length > 0) {
+    window._stnSiteMembersCache[memCacheKey] = members;
+  }
   renderMemberOptions(members);
 };
 

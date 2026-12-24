@@ -166,10 +166,12 @@ class CommercialInvoiceService:
             if is_invoice_eligible:
                 eligible_projects.append(p)
 
-        # 3. Batch-load PO line items (telecom_indus_po) and GBPA GST rates (indus_customer_gbpa)
+        # 3. Batch-load PO line items (telecom_indus_po), GBPA GST rates, and Master Customer IGST flags
         po_lines_by_po: Dict[str, List[TelecomIndusPo]] = {}
         gbpa_gst_by_code: Dict[str, float] = {}
         gbpa_gst_by_name: Dict[str, float] = {}
+        cust_igst_by_name: Dict[str, bool] = {}
+        cust_igst_by_po3: Dict[str, bool] = {}
         if eligible_projects:
             eligible_pos = list({str(p.po_no).strip() for p in eligible_projects if p.po_no})
             if eligible_pos:
@@ -200,6 +202,18 @@ class CommercialInvoiceService:
                         gbpa_gst_by_code[str(g_code).strip().lower()] = rate_f
                     if g_name and str(g_name).strip():
                         gbpa_gst_by_name[str(g_name).strip().lower()] = rate_f
+
+                cust_rows = master_db.execute(
+                    text("SELECT customer_name, legal_name, po_stating_3_digits, gst_type FROM customer")
+                ).fetchall()
+                for c_name, l_name, po3, g_type in cust_rows:
+                    is_igst_flag = "igst" in str(g_type or "").strip().lower()
+                    if c_name and str(c_name).strip():
+                        cust_igst_by_name[str(c_name).strip().lower()] = is_igst_flag
+                    if l_name and str(l_name).strip() and str(l_name).strip().lower() not in cust_igst_by_name:
+                        cust_igst_by_name[str(l_name).strip().lower()] = is_igst_flag
+                    if po3 and str(po3).strip():
+                        cust_igst_by_po3[str(po3).strip()] = is_igst_flag
             finally:
                 master_db.close()
 
@@ -322,12 +336,17 @@ class CommercialInvoiceService:
             raw_amt = _compute_invoice_total_with_gbpa_gst(p, sales_row)
             amt_formatted = format_currency_inr(raw_amt)
 
-            # Document Type
-            doc_type = "CGST/SGST"
-            if sales_row and sales_row.document_type:
+            # Document Type: strictly follow Master Customer IGST toggle for this customer
+            cust_key = str(p.customer_name or (sales_row.customer_name if sales_row else "") or "").strip().lower()
+            po_prefix = str(po_no or "").strip()[:3]
+            if cust_key and cust_key in cust_igst_by_name:
+                doc_type = "IGST" if cust_igst_by_name[cust_key] else "CGST/SGST"
+            elif po_prefix and po_prefix in cust_igst_by_po3:
+                doc_type = "IGST" if cust_igst_by_po3[po_prefix] else "CGST/SGST"
+            elif sales_row and sales_row.document_type:
                 doc_type = sales_row.document_type
-            elif p.tower_type and "igst" in p.tower_type.lower():
-                doc_type = "IGST"
+            else:
+                doc_type = "CGST/SGST"
 
             # IRN and ERS No
             irn_no = (sales_row.irn_no if sales_row and sales_row.irn_no else None) or f"IRN98324701239854{72 + idx}"

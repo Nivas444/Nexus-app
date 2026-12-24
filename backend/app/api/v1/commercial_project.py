@@ -4714,10 +4714,15 @@ def list_srn_infra_items(
             st = r.status if r.status in ("BOQ Pending", "BOQ Request Pending") else "BOQ Request Pending"
         else:
             st = r.status or "Document Request Pending"
+        pm_name_for_row = str(pinfo.get("project_manager") or role_names.get("project_manager") or "").strip()
         resolved_resp = _resolve_srn_responsible(st, role_names, pinfo.get("project_manager"))
         if resolved_resp and (r.responsible or "").strip() != resolved_resp:
             r.responsible = resolved_resp
             dirty_commit = True
+        st_low = str(st or "").strip().lower()
+        is_resp_pm = st_low in ("boq request pending", "boq pending", "document request pending", "document req pending") or (
+            bool(pm_name_for_row) and str(resolved_resp or "").strip().lower() == pm_name_for_row.lower()
+        )
         inf_meta = resolve_infra_cat(r)
         result.append({
             "id": r.infrastructure_management_id,
@@ -4735,6 +4740,8 @@ def list_srn_infra_items(
             "qty": f"{float(r.qty):.2f}" if r.qty is not None else "",
             "status": st,
             "responsible": resolved_resp or r.responsible or "",
+            "projectManagerName": pm_name_for_row,
+            "isResponsibleProjectManager": is_resp_pm,
             "ageing": f"{r.boq_ageing} Days" if r.boq_ageing is not None else "",
             "remarks": r.remarks or "",
             "documents": r.documents or None,

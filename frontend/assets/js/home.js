@@ -11071,19 +11071,51 @@ window.openReceivableInvoiceAmountModal = function(rowId) {
 
   document.querySelectorAll('.side-form-card').forEach(card => card.style.display = 'none');
 
-  const row = (currentDataset || []).find(r => String(r.id) === String(rowId)) || (commercialReceivableData || []).find(r => String(r.id) === String(rowId)) || defaultReceivableItems[0];
+  const row = (currentDataset || []).find(r => String(r.id) === String(rowId))
+    || (typeof commercialInvoiceData !== 'undefined' ? commercialInvoiceData : []).find(r => String(r.id) === String(rowId))
+    || (commercialReceivableData || []).find(r => String(r.id) === String(rowId))
+    || defaultReceivableItems[0]
+    || {};
+
+  // Determine whether IGST is enabled in Master for this customer
+  let isIgstCustomer = false;
+  const docTypeStr = String(row.documentType || '').trim().toUpperCase();
+  if (docTypeStr.includes('IGST')) {
+    isIgstCustomer = true;
+  } else if (typeof customersData !== 'undefined' && Array.isArray(customersData) && row.customerName) {
+    const custLow = String(row.customerName).trim().toLowerCase();
+    const matchedCust = customersData.find(c =>
+      String(c.customerName || c.customer_name || '').trim().toLowerCase() === custLow ||
+      String(c.legalName || c.legal_name || '').trim().toLowerCase() === custLow
+    );
+    if (matchedCust) {
+      const gt = String(matchedCust.gstType || matchedCust.gst_type || '').trim().toUpperCase();
+      isIgstCustomer = gt.includes('IGST') || Boolean(matchedCust.igst === true);
+    }
+  }
+
+  const rowCgst = document.getElementById('rowRecvInvCgst');
+  const rowSgst = document.getElementById('rowRecvInvSgst');
+  const rowIgst = document.getElementById('rowRecvInvIgst');
+  if (rowCgst) rowCgst.style.display = isIgstCustomer ? 'none' : 'flex';
+  if (rowSgst) rowSgst.style.display = isIgstCustomer ? 'none' : 'flex';
+  if (rowIgst) rowIgst.style.display = isIgstCustomer ? 'flex' : 'none';
+  panel.dataset.isIgst = isIgstCustomer ? '1' : '0';
+
+  const rawAmt = (row.rawInvoiceAmount !== undefined && row.rawInvoiceAmount !== null)
+    ? Number(row.rawInvoiceAmount)
+    : ((row.rawAmount !== undefined && row.rawAmount !== null) ? Number(row.rawAmount) : 0);
 
   const lblTotal = document.getElementById('lblReceivableInvoiceAmountModalTotal');
   if (lblTotal) {
-    lblTotal.textContent = row.invoiceAmount || (typeof formatJmsSum === 'function' ? formatJmsSum(row.rawInvoiceAmount || 245000) : "2,45,000.00");
+    lblTotal.textContent = row.invoiceAmount || row.amount || (typeof formatJmsSum === 'function' ? formatJmsSum(rawAmt) : "0.00");
   }
 
-  // Invoice amount details sourced from sales table
-  const rawAmt = (row.rawInvoiceAmount !== undefined && row.rawInvoiceAmount !== null) ? Number(row.rawInvoiceAmount) : 245000;
   const basicAmt = (row.rawBasicAmount !== undefined && row.rawBasicAmount !== null) ? Number(row.rawBasicAmount) : (rawAmt / 1.18);
-  const cgstAmt = (row.rawCgst !== undefined && row.rawCgst !== null) ? Number(row.rawCgst) : ((rawAmt - (rawAmt / 1.18)) / 2);
-  const sgstAmt = (row.rawSgst !== undefined && row.rawSgst !== null) ? Number(row.rawSgst) : ((rawAmt - (rawAmt / 1.18)) / 2);
-  const igstAmt = (row.rawIgst !== undefined && row.rawIgst !== null) ? Number(row.rawIgst) : 0.0;
+  const totalTax = Math.max(0, rawAmt - basicAmt);
+  const cgstAmt = isIgstCustomer ? 0.0 : ((row.rawCgst !== undefined && row.rawCgst !== null) ? Number(row.rawCgst) : (totalTax / 2));
+  const sgstAmt = isIgstCustomer ? 0.0 : ((row.rawSgst !== undefined && row.rawSgst !== null) ? Number(row.rawSgst) : (totalTax / 2));
+  const igstAmt = isIgstCustomer ? ((row.rawIgst !== undefined && row.rawIgst !== null && Number(row.rawIgst) > 0) ? Number(row.rawIgst) : totalTax) : 0.0;
 
   const inpBasic = document.getElementById('inpRecvInvBasicAmt');
   if (inpBasic) inpBasic.value = Number(basicAmt).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -11099,9 +11131,9 @@ window.openReceivableInvoiceAmountModal = function(rowId) {
 
   const recomputeInvTotal = () => {
     const b = parseFloat((inpBasic?.value || '0').replace(/[^0-9.-]+/g, '')) || 0;
-    const c = parseFloat((inpCgst?.value || '0').replace(/[^0-9.-]+/g, '')) || 0;
-    const s = parseFloat((inpSgst?.value || '0').replace(/[^0-9.-]+/g, '')) || 0;
-    const i = parseFloat((inpIgst?.value || '0').replace(/[^0-9.-]+/g, '')) || 0;
+    const c = isIgstCustomer ? 0 : (parseFloat((inpCgst?.value || '0').replace(/[^0-9.-]+/g, '')) || 0);
+    const s = isIgstCustomer ? 0 : (parseFloat((inpSgst?.value || '0').replace(/[^0-9.-]+/g, '')) || 0);
+    const i = isIgstCustomer ? (parseFloat((inpIgst?.value || '0').replace(/[^0-9.-]+/g, '')) || 0) : 0;
     const tot = b + c + s + i;
     if (lblTotal) lblTotal.textContent = typeof formatJmsSum === 'function' ? formatJmsSum(tot) : tot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   };
@@ -11122,7 +11154,11 @@ window.closeReceivableInvoiceAmountModal = function() {
 };
 
 window.submitReceivableInvoiceAmountModal = function() {
-  const row = (currentDataset || []).find(r => String(r.id) === String(selectedReceivableRowId)) || (commercialReceivableData || []).find(r => String(r.id) === String(selectedReceivableRowId));
+  const panel = document.getElementById('receivableInvoiceAmountPanel');
+  const isIgstCustomer = panel && panel.dataset.isIgst === '1';
+  const row = (currentDataset || []).find(r => String(r.id) === String(selectedReceivableRowId))
+    || (typeof commercialInvoiceData !== 'undefined' ? commercialInvoiceData : []).find(r => String(r.id) === String(selectedReceivableRowId))
+    || (commercialReceivableData || []).find(r => String(r.id) === String(selectedReceivableRowId));
   if (row) {
     const inpBasic = document.getElementById('inpRecvInvBasicAmt');
     const inpCgst = document.getElementById('inpRecvInvCgst');
@@ -11130,9 +11166,9 @@ window.submitReceivableInvoiceAmountModal = function() {
     const inpIgst = document.getElementById('inpRecvInvIgst');
 
     const b = parseFloat((inpBasic?.value || '0').replace(/[^0-9.-]+/g, '')) || 0;
-    const c = parseFloat((inpCgst?.value || '0').replace(/[^0-9.-]+/g, '')) || 0;
-    const s = parseFloat((inpSgst?.value || '0').replace(/[^0-9.-]+/g, '')) || 0;
-    const i = parseFloat((inpIgst?.value || '0').replace(/[^0-9.-]+/g, '')) || 0;
+    const c = isIgstCustomer ? 0 : (parseFloat((inpCgst?.value || '0').replace(/[^0-9.-]+/g, '')) || 0);
+    const s = isIgstCustomer ? 0 : (parseFloat((inpSgst?.value || '0').replace(/[^0-9.-]+/g, '')) || 0);
+    const i = isIgstCustomer ? (parseFloat((inpIgst?.value || '0').replace(/[^0-9.-]+/g, '')) || 0) : 0;
     const tot = b + c + s + i;
 
     row.rawBasicAmount = b;
@@ -11145,6 +11181,8 @@ window.submitReceivableInvoiceAmountModal = function() {
     row.igst = typeof formatJmsSum === 'function' ? formatJmsSum(i) : String(i);
     row.rawInvoiceAmount = tot;
     row.invoiceAmount = typeof formatJmsSum === 'function' ? formatJmsSum(tot) : String(tot);
+    row.rawAmount = tot;
+    row.amount = row.invoiceAmount;
 
     const rawDed = (row.rawDeduction !== undefined) ? Number(row.rawDeduction) : 0;
     const rawRecv = (row.rawReceivedAmount !== undefined) ? Number(row.rawReceivedAmount) : 0;
@@ -40617,17 +40655,34 @@ function isSelectableStnStatus(statusOrRow, maybeRow) {
 
 function isSelectableSrnStatus(statusOrRow, maybeRow) {
   let status = '';
+  let row = null;
   if (statusOrRow && typeof statusOrRow === 'object') {
-    status = statusOrRow.status || '';
+    row = statusOrRow;
+    status = row.status || '';
   } else {
     status = statusOrRow || '';
+    row = maybeRow || null;
   }
   const s = String(status || '').trim().toLowerCase();
-  // "in to be return status no select marker in select column"
+  // Never selectable in To Be Return status
   if (s === 'to be returned' || s === 'to be return' || s.includes('return')) {
     return false;
   }
-  return true;
+  // Allow selection ONLY when the Responsible column shows the Project Manager's name
+  if (row) {
+    if (typeof row.isResponsibleProjectManager === 'boolean') {
+      return row.isResponsibleProjectManager;
+    }
+    const respText = String((typeof resolveSrnResponsibleLabel === 'function' ? resolveSrnResponsibleLabel(row) : row.responsible) || '').trim().toLowerCase();
+    const pmName = String(row.projectManagerName || (typeof window.worklistSrnRoleNames === 'object' && window.worklistSrnRoleNames?.project_manager) || '').trim().toLowerCase();
+    if (pmName && respText) {
+      return respText === pmName;
+    }
+    if (respText === 'project manager') {
+      return true;
+    }
+  }
+  return ['boq request pending', 'boq pending', 'document request pending', 'document req pending'].includes(s);
 }
 
 window.toggleWorklistRowSelected = function(rowId, isChecked) {
@@ -52596,9 +52651,9 @@ function applyFiltersAndRender() {
             <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; padding: 10px 8px;">
               ${row.subProjectType || ''}
             </td>
-            <!-- 9. Invoice Amount: 18ch & right -->
-            <td style="width: 18ch; min-width: 18ch; max-width: 18ch; text-align: right !important; white-space: nowrap; vertical-align: middle; padding: 10px 8px; color: #0f172a; font-weight: 600;">
-              ${row.amount || (typeof formatJmsSum === 'function' ? formatJmsSum(row.rawAmount || 0) : '0.00')}
+            <!-- 9. Invoice Amount: 18ch & right, clickable to open Invoice Amount Tab -->
+            <td style="width: 18ch; min-width: 18ch; max-width: 18ch; text-align: right !important; white-space: nowrap; vertical-align: middle; padding: 10px 8px; font-weight: 600;">
+              <span onclick="openReceivableInvoiceAmountModal('${row.id}')" style="color: #0454e4; font-weight: 600; cursor: pointer;" title="View Invoice Amount Breakdown">${row.amount || (typeof formatJmsSum === 'function' ? formatJmsSum(row.rawAmount || 0) : '0.00')}</span>
             </td>
             <!-- 10. Task: 35ch & left -->
             <td style="width: 35ch; min-width: 35ch; max-width: 35ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; padding: 10px 8px; color: #0f172a; font-weight: 400; font-size: 0.92rem;">

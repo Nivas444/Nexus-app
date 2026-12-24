@@ -1209,22 +1209,21 @@ class CommercialInvoiceService:
                 }
 
         # Template Header Validation
-        # Required columns: 'Invoice Receipt No', 'Invoice No', 'Payment Date', 'Approved Amount'
+        # Required columns: 'Payment Receipt No' (or legacy 'Invoice Receipt No') and 'Invoice No'
         def normalize_key(k: str) -> str:
             return re.sub(r'[^a-z0-9]', '', str(k).lower())
 
         norm_headers = [normalize_key(h) for h in raw_headers]
-        required_cols = {
-            'invoicereceiptno': 'Invoice Receipt No',
-            'invoiceno': 'Invoice No',
-            'paymentdate': 'Payment Date',
-            'approvedamount': 'Approved Amount'
-        }
-
         missing = []
-        for req_norm, display_name in required_cols.items():
-            if not any(req_norm in nh or nh in req_norm for nh in norm_headers):
-                missing.append(display_name)
+        has_receipt_col = any(
+            ('paymentreceiptno' in nh or 'invoicereceiptno' in nh or nh in ('paymentreceiptno', 'invoicereceiptno', 'receiptno'))
+            for nh in norm_headers
+        )
+        if not has_receipt_col:
+            missing.append('Payment Receipt No')
+        has_inv_col = any('invoiceno' in nh or nh == 'invoiceno' for nh in norm_headers)
+        if not has_inv_col:
+            missing.append('Invoice No')
 
         if missing:
             return {

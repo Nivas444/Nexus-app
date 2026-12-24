@@ -11118,29 +11118,32 @@ window.openReceivableInvoiceAmountModal = function(rowId) {
   const igstAmt = isIgstCustomer ? ((row.rawIgst !== undefined && row.rawIgst !== null && Number(row.rawIgst) > 0) ? Number(row.rawIgst) : totalTax) : 0.0;
 
   const inpBasic = document.getElementById('inpRecvInvBasicAmt');
-  if (inpBasic) inpBasic.value = Number(basicAmt).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (inpBasic) {
+    inpBasic.value = Number(basicAmt).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    inpBasic.readOnly = true;
+    inpBasic.oninput = null;
+  }
 
   const inpCgst = document.getElementById('inpRecvInvCgst');
-  if (inpCgst) inpCgst.value = Number(cgstAmt).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (inpCgst) {
+    inpCgst.value = Number(cgstAmt).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    inpCgst.readOnly = true;
+    inpCgst.oninput = null;
+  }
 
   const inpSgst = document.getElementById('inpRecvInvSgst');
-  if (inpSgst) inpSgst.value = Number(sgstAmt).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (inpSgst) {
+    inpSgst.value = Number(sgstAmt).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    inpSgst.readOnly = true;
+    inpSgst.oninput = null;
+  }
 
   const inpIgst = document.getElementById('inpRecvInvIgst');
-  if (inpIgst) inpIgst.value = Number(igstAmt).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-  const recomputeInvTotal = () => {
-    const b = parseFloat((inpBasic?.value || '0').replace(/[^0-9.-]+/g, '')) || 0;
-    const c = isIgstCustomer ? 0 : (parseFloat((inpCgst?.value || '0').replace(/[^0-9.-]+/g, '')) || 0);
-    const s = isIgstCustomer ? 0 : (parseFloat((inpSgst?.value || '0').replace(/[^0-9.-]+/g, '')) || 0);
-    const i = isIgstCustomer ? (parseFloat((inpIgst?.value || '0').replace(/[^0-9.-]+/g, '')) || 0) : 0;
-    const tot = b + c + s + i;
-    if (lblTotal) lblTotal.textContent = typeof formatJmsSum === 'function' ? formatJmsSum(tot) : tot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  };
-  if (inpBasic) inpBasic.oninput = recomputeInvTotal;
-  if (inpCgst) inpCgst.oninput = recomputeInvTotal;
-  if (inpSgst) inpSgst.oninput = recomputeInvTotal;
-  if (inpIgst) inpIgst.oninput = recomputeInvTotal;
+  if (inpIgst) {
+    inpIgst.value = Number(igstAmt).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    inpIgst.readOnly = true;
+    inpIgst.oninput = null;
+  }
 
   panel.style.display = 'block';
   overlay.style.display = 'flex';
@@ -11217,11 +11220,6 @@ window.submitReceivableInvoiceAmountModal = function() {
   }
 
   closeReceivableInvoiceAmountModal();
-  if (typeof showSvgSuccessPopup === 'function') {
-    showSvgSuccessPopup('Invoice Amount details updated successfully in sales table!', 'Task Completed');
-  } else {
-    showToast('Invoice Amount details updated successfully!');
-  }
 };
 
 window.openReceivableDeductionModal = function(rowId) {
@@ -11247,29 +11245,32 @@ window.openReceivableDeductionModal = function(rowId) {
   const tredsFee = (row.rawTredsFee !== undefined && row.rawTredsFee !== null) ? Number(row.rawTredsFee) : (rawDed * 0.10);
 
   const inpTds = document.getElementById('inpRecvDedTds');
-  if (inpTds) inpTds.value = Number(tds).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (inpTds) {
+    inpTds.value = Number(tds).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    inpTds.readOnly = true;
+    inpTds.oninput = null;
+  }
 
   const inpDn = document.getElementById('inpRecvDedDn');
-  if (inpDn) inpDn.value = Number(dn).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (inpDn) {
+    inpDn.value = Number(dn).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    inpDn.readOnly = true;
+    inpDn.oninput = null;
+  }
 
   const inpDiscount = document.getElementById('inpRecvDedDiscount');
-  if (inpDiscount) inpDiscount.value = Number(discount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (inpDiscount) {
+    inpDiscount.value = Number(discount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    inpDiscount.readOnly = true;
+    inpDiscount.oninput = null;
+  }
 
   const inpTreds = document.getElementById('inpRecvDedTredsFee');
-  if (inpTreds) inpTreds.value = Number(tredsFee).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-  const recomputeDedTotal = () => {
-    const t = parseFloat((inpTds?.value || '0').replace(/[^0-9.-]+/g, '')) || 0;
-    const d = parseFloat((inpDn?.value || '0').replace(/[^0-9.-]+/g, '')) || 0;
-    const disc = parseFloat((inpDiscount?.value || '0').replace(/[^0-9.-]+/g, '')) || 0;
-    const fee = parseFloat((inpTreds?.value || '0').replace(/[^0-9.-]+/g, '')) || 0;
-    const tot = t + d + disc + fee;
-    if (lblTotal) lblTotal.textContent = typeof formatJmsSum === 'function' ? formatJmsSum(tot) : tot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  };
-  if (inpTds) inpTds.oninput = recomputeDedTotal;
-  if (inpDn) inpDn.oninput = recomputeDedTotal;
-  if (inpDiscount) inpDiscount.oninput = recomputeDedTotal;
-  if (inpTreds) inpTreds.oninput = recomputeDedTotal;
+  if (inpTreds) {
+    inpTreds.value = Number(tredsFee).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    inpTreds.readOnly = true;
+    inpTreds.oninput = null;
+  }
 
   panel.style.display = 'block';
   overlay.style.display = 'flex';
@@ -11339,11 +11340,6 @@ window.submitReceivableDeductionModal = function() {
   }
 
   closeReceivableDeductionModal();
-  if (typeof showSvgSuccessPopup === 'function') {
-    showSvgSuccessPopup('Deduction details updated successfully in receipt_indus and sales tables!', 'Task Completed');
-  } else {
-    showToast('Deduction details updated successfully!');
-  }
 };
 
 window.openReceivableReceivedAmountModal = function(rowId) {
@@ -45043,7 +45039,7 @@ function renderWorklistToolbar() {
           </button>
           ${hasTreds ? `
           <button type="button" class="toolbar-icon-btn btn-m1-action" id="btnReceivableM1Payment" data-tooltip="M1 Payment Receipt" title="M1 Payment Receipt" aria-label="M1 Payment Receipt" style="cursor: pointer;" onclick="openMiPaymentReceiptModal()">
-            <img src="icons/M1.svg" alt="M1 Payment Receipt" class="toolbar-icon-img" width="28" height="28" style="width: 28px; height: 28px; display: block; object-fit: contain;">
+            <img src="icons/M1-receipt.svg" alt="M1 Payment Receipt" class="toolbar-icon-img" width="28" height="28" style="width: 28px; height: 28px; display: block; object-fit: contain;">
           </button>
           ` : ''}
           <button type="button" class="toolbar-icon-btn btn-doc-upload-action" id="btnReceivableBulkUpload" data-tooltip="Bulk Upload" title="Bulk Upload" aria-label="Bulk Upload" style="cursor: pointer;" onclick="openBulkUploadModal('Receivable')">
@@ -74808,10 +74804,12 @@ window.submitBulkUploadReceivable = async function() {
       if (lines.length > 1) {
         const rawHeaders = lines[0].split(',').map(h => h.trim().replace(/^["']|["']$/g, ''));
         const normH = rawHeaders.map(h => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
-        const required = ['invoicereceiptno', 'invoiceno', 'paymentdate', 'approvedamount'];
-        const missing = required.filter(r => !normH.some(nh => nh.includes(r) || r.includes(nh)));
-        if (missing.length > 0) {
-          const displayMissing = missing.map(m => m === 'invoicereceiptno' ? 'Invoice Receipt No' : (m === 'invoiceno' ? 'Invoice No' : (m === 'paymentdate' ? 'Payment Date' : 'Approved Amount')));
+        const displayMissing = [];
+        const hasReceiptCol = normH.some(nh => nh.includes('paymentreceiptno') || nh.includes('invoicereceiptno') || nh === 'receiptno');
+        if (!hasReceiptCol) displayMissing.push('Payment Receipt No');
+        const hasInvCol = normH.some(nh => nh.includes('invoiceno'));
+        if (!hasInvCol) displayMissing.push('Invoice No');
+        if (displayMissing.length > 0) {
           const shortErrMsg = `Missing column: ${displayMissing.join(', ')}`;
 
           // Show custom SVG error popup dialog with short error message (no browser alert)
@@ -74961,14 +74959,14 @@ window.openIndusPaymentReceiptModal = function(options = {}) {
     });
   }
 
-  // Populate Receipt No dropdown from bulk uploaded records
+  // Populate Receipt No dropdown from bulk uploaded records ('Payment Receipt No')
   const selReceiptNo = document.getElementById('inpIndusReceiptNo');
   if (selReceiptNo) {
     selReceiptNo.innerHTML = '<option value="" disabled selected>Select Receipt No</option>';
     let receiptOptions = [];
     if (Array.isArray(window.bulkUploadReceivableRecords) && window.bulkUploadReceivableRecords.length > 0) {
       window.bulkUploadReceivableRecords.forEach(r => {
-        const val = r['Invoice Receipt No'] || r.receiptNo || r['receipt_no'] || r['Invoice No'];
+        const val = r['Payment Receipt No'] || r['payment_receipt_no'] || r['Invoice Receipt No'] || r.receiptNo || r['receipt_no'] || r['Invoice No'];
         if (val && !receiptOptions.includes(val)) receiptOptions.push(val);
       });
     }
@@ -74977,9 +74975,6 @@ window.openIndusPaymentReceiptModal = function(options = {}) {
         const val = r.receiptNo || r.voucherNumber || r.invoiceNo;
         if (val && !receiptOptions.includes(val)) receiptOptions.push(val);
       });
-    }
-    if (receiptOptions.length === 0) {
-      receiptOptions = ['REC-INDUS-2026-001', 'REC-INDUS-2026-002', 'REC-INDUS-2026-003', 'REC-INDUS-2026-004', 'REC-INDUS-2026-005', 'REC-INDUS-2026-006'];
     }
 
     receiptOptions.forEach(optVal => {
@@ -74995,13 +74990,15 @@ window.openIndusPaymentReceiptModal = function(options = {}) {
     }
   }
 
-  // Approved Amount: summation from uploaded file or options
+  // Approved Amount: typeable field (empty by default when not present in uploaded template)
   const inpApprovedAmount = document.getElementById('inpIndusApprovedAmount');
   if (inpApprovedAmount) {
-    if (options.approvedAmount) {
+    inpApprovedAmount.readOnly = false;
+    inpApprovedAmount.disabled = false;
+    if (options.approvedAmount && options.approvedAmount !== '0.00') {
       inpApprovedAmount.value = options.approvedAmount;
-    } else if (!inpApprovedAmount.value) {
-      inpApprovedAmount.value = options.totalAmount || '';
+    } else {
+      inpApprovedAmount.value = '';
     }
   }
 
@@ -75046,7 +75043,7 @@ window.handleIndusReceiptNoSelected = function(receiptNo) {
   if (!receiptNo) return;
   let match = null;
   if (Array.isArray(window.bulkUploadReceivableRecords)) {
-    match = window.bulkUploadReceivableRecords.find(r => (r['Invoice Receipt No'] || r.receiptNo || r['Invoice No']) === receiptNo);
+    match = window.bulkUploadReceivableRecords.find(r => (r['Payment Receipt No'] || r['payment_receipt_no'] || r['Invoice Receipt No'] || r.receiptNo || r['Invoice No']) === receiptNo);
   }
   if (!match && Array.isArray(window.commercialReceivableData)) {
     match = window.commercialReceivableData.find(r => (r.receiptNo || r.voucherNumber || r.invoiceNo) === receiptNo);
@@ -75193,7 +75190,7 @@ window.submitIndusPaymentReceipt = async function() {
   let matchedInvoices = [];
   if (Array.isArray(window.bulkUploadReceivableRecords) && window.bulkUploadReceivableRecords.length > 0) {
     window.bulkUploadReceivableRecords.forEach(r => {
-      const rNo = r['Invoice Receipt No'] || r.receiptNo || r['receipt_no'];
+      const rNo = r['Payment Receipt No'] || r['payment_receipt_no'] || r['Invoice Receipt No'] || r.receiptNo || r['receipt_no'];
       if (rNo === receiptNo) {
         const invNo = r['Invoice No'] || r.invoiceNo || '';
         let invApproved = 0;

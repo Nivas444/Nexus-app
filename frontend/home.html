@@ -9903,7 +9903,7 @@
                 Indus Payment Receipt
               </div>
               <div id="wrapIndusPaymentReceiptTotal" style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px;">
-                <img src="icons/Ruppee.svg" alt="Rupee" width="18" height="22" style="height: 20px; width: auto; object-fit: contain;">
+                <img src="icons/indus tower-receipt.svg" alt="Indus Payment Receipt" width="24" height="24" style="height: 24px; width: auto; object-fit: contain;">
                 <span id="lblIndusPaymentReceiptValue" style="font-size: 1.05rem; font-weight: 700; color: #004aad;">0.00</span>
               </div>
             </div>
@@ -10018,7 +10018,7 @@
                 M1 Payment Receipt
               </div>
               <div id="wrapMiPaymentReceiptTotal" style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px;">
-                <img src="icons/Ruppee.svg" alt="Rupee" width="18" height="22" style="height: 20px; width: auto; object-fit: contain;">
+                <img src="icons/M1-receipt.svg" alt="M1 Payment Receipt" width="24" height="24" style="height: 24px; width: auto; object-fit: contain;">
                 <span id="lblMiPaymentReceiptValue" style="font-size: 1.05rem; font-weight: 700; color: #004aad;">0.00</span>
               </div>
             </div>
@@ -11555,47 +11555,40 @@
 
           <!-- Form Body with Field Name on Left and Input on Right -->
           <div class="side-form-body" style="padding: 20px 24px 24px 24px; display: flex; flex-direction: column; gap: 14px;">
-            <!-- 1. Basic Amount (Typeable) -->
+            <!-- 1. Basic Amount (Read-only) -->
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
               <label for="inpRecvInvBasicAmt" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; width: 150px; min-width: 150px;">Basic Amount</label>
               <div style="flex: 1; position: relative; display: flex; align-items: center;">
-                <input type="text" class="form-input-control" id="inpRecvInvBasicAmt" placeholder="Enter Basic Amount"
-                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; outline: none; box-sizing: border-box;">
+                <input type="text" class="form-input-control" id="inpRecvInvBasicAmt" readonly
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; background: #f8fafc; cursor: default; outline: none; box-sizing: border-box;">
               </div>
             </div>
 
-            <!-- 2. CGST (Typeable) -->
+            <!-- 2. CGST (Read-only) -->
             <div id="rowRecvInvCgst" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
               <label for="inpRecvInvCgst" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; width: 150px; min-width: 150px;">CGST</label>
               <div style="flex: 1; position: relative; display: flex; align-items: center;">
-                <input type="text" class="form-input-control" id="inpRecvInvCgst" placeholder="Enter CGST"
-                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; outline: none; box-sizing: border-box;">
+                <input type="text" class="form-input-control" id="inpRecvInvCgst" readonly
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; background: #f8fafc; cursor: default; outline: none; box-sizing: border-box;">
               </div>
             </div>
 
-            <!-- 3. SGST (Typeable) -->
+            <!-- 3. SGST (Read-only) -->
             <div id="rowRecvInvSgst" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
               <label for="inpRecvInvSgst" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; width: 150px; min-width: 150px;">SGST</label>
               <div style="flex: 1; position: relative; display: flex; align-items: center;">
-                <input type="text" class="form-input-control" id="inpRecvInvSgst" placeholder="Enter SGST"
-                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; outline: none; box-sizing: border-box;">
+                <input type="text" class="form-input-control" id="inpRecvInvSgst" readonly
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; background: #f8fafc; cursor: default; outline: none; box-sizing: border-box;">
               </div>
             </div>
 
-            <!-- 4. IGST (Typeable) -->
+            <!-- 4. IGST (Read-only) -->
             <div id="rowRecvInvIgst" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
               <label for="inpRecvInvIgst" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; width: 150px; min-width: 150px;">IGST</label>
               <div style="flex: 1; position: relative; display: flex; align-items: center;">
-                <input type="text" class="form-input-control" id="inpRecvInvIgst" placeholder="Enter IGST"
-                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; outline: none; box-sizing: border-box;">
+                <input type="text" class="form-input-control" id="inpRecvInvIgst" readonly
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; background: #f8fafc; cursor: default; outline: none; box-sizing: border-box;">
               </div>
-            </div>
-
-            <!-- Submit Button Below Fields -->
-            <div style="display: flex; justify-content: center; align-items: center; margin-top: 14px; padding-top: 8px;">
-              <button type="button" id="btnSubmitReceivableInvoiceAmount" onclick="submitReceivableInvoiceAmountModal()" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: flex; align-items: center; justify-content: center;" title="Submit Invoice Amount Details">
-                <img src="icons/Submit.svg" alt="Submit" width="36" height="36">
-              </button>
             </div>
           </div>
         </div>
@@ -11623,47 +11616,40 @@
 
           <!-- Form Body with Field Name on Left and Input on Right -->
           <div class="side-form-body" style="padding: 20px 24px 24px 24px; display: flex; flex-direction: column; gap: 14px;">
-            <!-- 1. TDS (Typeable) -->
+            <!-- 1. TDS (Read-only) -->
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
               <label for="inpRecvDedTds" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; width: 150px; min-width: 150px;">TDS</label>
               <div style="flex: 1; position: relative; display: flex; align-items: center;">
-                <input type="text" class="form-input-control" id="inpRecvDedTds" placeholder="Enter TDS"
-                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; outline: none; box-sizing: border-box;">
+                <input type="text" class="form-input-control" id="inpRecvDedTds" readonly
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; background: #f8fafc; cursor: default; outline: none; box-sizing: border-box;">
               </div>
             </div>
 
-            <!-- 2. DN (Typeable) -->
+            <!-- 2. DN (Read-only) -->
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
               <label for="inpRecvDedDn" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; width: 150px; min-width: 150px;">DN</label>
               <div style="flex: 1; position: relative; display: flex; align-items: center;">
-                <input type="text" class="form-input-control" id="inpRecvDedDn" placeholder="Enter DN"
-                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; outline: none; box-sizing: border-box;">
+                <input type="text" class="form-input-control" id="inpRecvDedDn" readonly
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; background: #f8fafc; cursor: default; outline: none; box-sizing: border-box;">
               </div>
             </div>
 
-            <!-- 3. Discount (Typeable) -->
+            <!-- 3. Discount (Read-only) -->
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
               <label for="inpRecvDedDiscount" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; width: 150px; min-width: 150px;">Discount</label>
               <div style="flex: 1; position: relative; display: flex; align-items: center;">
-                <input type="text" class="form-input-control" id="inpRecvDedDiscount" placeholder="Enter Discount"
-                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; outline: none; box-sizing: border-box;">
+                <input type="text" class="form-input-control" id="inpRecvDedDiscount" readonly
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; background: #f8fafc; cursor: default; outline: none; box-sizing: border-box;">
               </div>
             </div>
 
-            <!-- 4. TReDS Fee (Typeable) -->
+            <!-- 4. TReDS Fee (Read-only) -->
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
               <label for="inpRecvDedTredsFee" style="font-weight: 600; color: #64748b; font-size: 0.95rem; margin: 0; width: 150px; min-width: 150px;">TReDS Fee</label>
               <div style="flex: 1; position: relative; display: flex; align-items: center;">
-                <input type="text" class="form-input-control" id="inpRecvDedTredsFee" placeholder="Enter TReDS Fee"
-                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; outline: none; box-sizing: border-box;">
+                <input type="text" class="form-input-control" id="inpRecvDedTredsFee" readonly
+                  style="width: 100%; height: 38px; border-radius: 8px; border: 1.5px solid #94a3b8; padding: 0 12px; font-size: 0.9rem; color: #64748b; background: #f8fafc; cursor: default; outline: none; box-sizing: border-box;">
               </div>
-            </div>
-
-            <!-- Submit Button Below Fields -->
-            <div style="display: flex; justify-content: center; align-items: center; margin-top: 14px; padding-top: 8px;">
-              <button type="button" id="btnSubmitReceivableDeduction" onclick="submitReceivableDeductionModal()" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: flex; align-items: center; justify-content: center;" title="Submit Deduction Details">
-                <img src="icons/Submit.svg" alt="Submit" width="36" height="36">
-              </button>
             </div>
           </div>
         </div>
@@ -18190,7 +18176,7 @@
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
   <script src="assets/js/components/excel-filters.js?v=20261205_03"></script>
-  <script src="assets/js/home.js?v=20261224_03"></script>
+  <script src="assets/js/home.js?v=20261224_05"></script>
 </body>
 
 </html>

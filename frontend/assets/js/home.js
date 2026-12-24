@@ -17163,10 +17163,17 @@ function renderPmPoleMountDetailsTable() {
     return;
   }
 
+  const normalizeSectorDisplay = (val) => {
+    const cleaned = String(val || '').replace(/^sector\s*/i, '').trim().toUpperCase();
+    if (['A', 'B', 'C', 'D'].includes(cleaned)) return cleaned;
+    const map = { '1': 'A', '2': 'B', '3': 'C', '4': 'D' };
+    return map[cleaned] || '';
+  };
+
   tbody.innerHTML = pmPoleMountDetailsData.map(item => `
     <tr style="border-bottom: 1px solid #f1f5f9;">
       <td style="width: 15ch; min-width: 15ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; font-size: 0.95rem; color: #1e293b;">${item.mountType || ''}</td>
-      <td style="width: 10ch; min-width: 10ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; font-size: 0.95rem; color: #1e293b;">${item.sector || ''}</td>
+      <td style="width: 10ch; min-width: 10ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; font-size: 0.95rem; color: #1e293b;">${normalizeSectorDisplay(item.sector)}</td>
       <td style="width: 10ch; min-width: 10ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; font-size: 0.95rem; color: #1e293b;">${item.height || ''}</td>
       <td style="width: 10ch; min-width: 10ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; font-size: 0.95rem; color: #1e293b;">${item.azimuth || ''}</td>
     </tr>
@@ -17266,9 +17273,10 @@ window.savePmNewMountDetail = async function() {
   const inpAzimuth = document.getElementById('inpPmNewMountAzimuth');
 
   const mountType = (selType ? selType.value : 'GSM').trim();
-  const sector = (selSector ? selSector.value : 'Sector 1').trim();
-  const height = (inpHeight && inpHeight.value.trim()) ? inpHeight.value.trim() : '30m';
-  const azimuth = (inpAzimuth && inpAzimuth.value.trim()) ? inpAzimuth.value.trim() : '0';
+  const rawSector = (selSector ? selSector.value : '').trim().toUpperCase();
+  const sector = ['A', 'B', 'C', 'D'].includes(rawSector) ? rawSector : '';
+  const height = (inpHeight && inpHeight.value.trim()) ? inpHeight.value.trim() : '';
+  const azimuth = (inpAzimuth && inpAzimuth.value.trim()) ? inpAzimuth.value.trim() : '';
 
   const ids = window.getActiveDprProjectIdentifiers();
   try {
@@ -19278,7 +19286,8 @@ window.renderPmMaterialItemDetailTable = function() {
     it => String(it.materialsDescription || it.materialName || '').trim().toLowerCase() === targetDesc
   );
 
-  // Deduplicate respective Item Name(s) for this Item Description and sum Qty from all its Material Descriptions
+  // Deduplicate respective Item Name(s) for this clicked Item Description (child item)
+  // and sum Qty strictly from matchedRows (the clicked child item's qty for each parent Item Name)
   const uniqueNames = [];
   const seen = new Set();
   matchedRows.forEach(it => {
@@ -19286,29 +19295,25 @@ window.renderPmMaterialItemDetailTable = function() {
     const k = name.toLowerCase();
     if (name && !seen.has(k)) {
       seen.add(k);
-      const itemGroup = allItems.filter(x => String(x.materialName || '').trim().toLowerCase() === k);
-      const totalQty = itemGroup.reduce((acc, x) => {
+      const childGroup = matchedRows.filter(x => String(x.materialName || '').trim().toLowerCase() === k);
+      const totalQty = childGroup.reduce((acc, x) => {
         const n = parseFloat(String(x.qty ?? '0').replace(/,/g, '').trim());
         return acc + (isNaN(n) ? 0 : n);
       }, 0);
-      const _isNumUom = (v) => /^\d+(\.\d+)?$/.test(String(v ?? '').trim());
-      const rawUom = String(it.parentUom || it.uom || (itemGroup.find(x => x.parentUom || x.uom)?.parentUom) || (itemGroup.find(x => x.uom && !_isNumUom(x.uom))?.uom) || '').trim();
-      const uomVal = _isNumUom(rawUom) ? '' : rawUom;
-      uniqueNames.push({ name, uom: uomVal, totalQty });
+      uniqueNames.push({ name, totalQty });
     }
   });
 
   if (uniqueNames.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="3" style="text-align: center; padding: 28px; color: #64748b;">No respective item name available.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="2" style="text-align: center; padding: 28px; color: #64748b;">No respective item name available.</td></tr>`;
     return;
   }
 
   const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   tbody.innerHTML = uniqueNames.map(entry => `
     <tr style="border-bottom: 1px solid #e2e8f0; background-color: #ffffff;">
-      <td style="width: 64%; text-align: left !important; vertical-align: middle; padding: 10px 14px; font-weight: 600; color: #1e293b; white-space: normal; word-break: break-word;" title="${esc(entry.name)}">${esc(entry.name)}</td>
-      <td style="width: 16%; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: #334155;">${esc(entry.uom)}</td>
-      <td style="width: 20%; text-align: right !important; vertical-align: middle; padding: 10px 12px; font-weight: 600; color: #0f172a;">${entry.totalQty.toFixed(2)}</td>
+      <td style="width: 76%; text-align: left !important; vertical-align: middle; padding: 10px 14px; font-weight: 600; color: #1e293b; white-space: normal; word-break: break-word;" title="${esc(entry.name)}">${esc(entry.name)}</td>
+      <td style="width: 24%; text-align: right !important; vertical-align: middle; padding: 10px 12px; font-weight: 600; color: #0f172a;">${entry.totalQty.toFixed(2)}</td>
     </tr>
   `).join('');
 };
@@ -25933,7 +25938,7 @@ function renderProjectsTableHead() {
         <th rowspan="2" style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; vertical-align: middle; padding: 10px 8px;">
           <span>Uom</span>
         </th>
-        <th colspan="7" class="th-sv-group" style="text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-bottom: 1.5px solid #ffffff !important; padding: 10px 8px; box-shadow: inset 0 -1.5px 0 #ffffff !important;">
+        <th colspan="7" class="th-sv-group" style="text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-bottom: 1px solid #ffffff !important; padding: 10px 8px; box-shadow: none !important;">
           <span>Qty</span>
         </th>
         <th rowspan="2" style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-left: 1px solid #ffffff !important; vertical-align: middle; padding: 10px 8px;">
@@ -25944,25 +25949,25 @@ function renderProjectsTableHead() {
         </th>
       </tr>
       <tr class="tr-sub-headers master-view-header projects-view-header">
-        <th class="th-sv-sub" style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
+        <th class="th-sv-sub" style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-top: none !important; padding: 10px 8px;">
           <span>MIR</span>
         </th>
-        <th class="th-sv-sub" style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
+        <th class="th-sv-sub" style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-top: none !important; padding: 10px 8px;">
           <span>MIN</span>
         </th>
-        <th class="th-sv-sub" style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
+        <th class="th-sv-sub" style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-top: none !important; padding: 10px 8px;">
           <span>MRR</span>
         </th>
-        <th class="th-sv-sub" style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
+        <th class="th-sv-sub" style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-top: none !important; padding: 10px 8px;">
           <span>MRN</span>
         </th>
-        <th class="th-sv-sub" style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
+        <th class="th-sv-sub" style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-top: none !important; padding: 10px 8px;">
           <span>Net</span>
         </th>
-        <th class="th-sv-sub" style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
+        <th class="th-sv-sub" style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-top: none !important; padding: 10px 8px;">
           <span>JMS</span>
         </th>
-        <th class="th-sv-sub" style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
+        <th class="th-sv-sub" style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; border-top: none !important; padding: 10px 8px;">
           <span>Difference</span>
         </th>
       </tr>
@@ -43969,15 +43974,18 @@ window.openProjectBoqSubTable = function(boqName, passedItemName) {
   }
 
   if (overlay) {
-    if (modal && modal.parentElement !== overlay) {
-      overlay.appendChild(modal);
-    }
     const cards = overlay.querySelectorAll('.side-form-card, .side-contact-popup');
     cards.forEach(card => {
       if (card.id !== 'projectBoqSubTableModal') card.style.display = 'none';
     });
     if (modal) {
-      modal.style.margin = 'auto';
+      modal.style.animation = 'none';
+      modal.style.position = 'fixed';
+      modal.style.top = '50%';
+      modal.style.left = '50%';
+      modal.style.transform = 'translate(-50%, -50%)';
+      modal.style.margin = '0';
+      modal.style.zIndex = '20001';
       modal.style.display = 'block';
     }
     overlay.style.display = 'flex';

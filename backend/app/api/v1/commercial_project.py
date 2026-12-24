@@ -2389,7 +2389,7 @@ def list_dpr_attendance(
             if site_filter and site_filter in day_loc.lower():
                 site_entries.append(entry)
 
-    data = site_entries if site_entries else all_entries
+    data = site_entries if site_filter else []
     total_salary = sum(float(e.get("salaryAmount") or 0) for e in data)
     return {
         "success": True,
@@ -3595,6 +3595,41 @@ def delete_dpr_survey(
 # POLE MOUNT ENDPOINTS (telecom_project / indus_project in Project DB by project_id & po_no)
 # --------------------------------------------------------------------------
 
+def _normalize_pole_mount_sector(raw_val) -> str:
+    """Normalize sector strictly to 'A', 'B', 'C', 'D', or ''."""
+    if raw_val is None:
+        return ""
+    s = str(raw_val).strip()
+    if not s:
+        return ""
+    import re
+    s = re.sub(r"^sector\s*", "", s, flags=re.IGNORECASE).strip()
+    try:
+        num = float(s)
+        if num.is_integer():
+            return {1: "A", 2: "B", 3: "C", 4: "D"}.get(int(num), "")
+    except (ValueError, TypeError):
+        pass
+    up = s.upper()
+    return up if up in ("A", "B", "C", "D") else ""
+
+
+def _normalize_pole_mount_height(raw_val) -> str:
+    """Return trimmed height (appending 'm' for bare numbers) or '' if blank. Never defaults to 30m."""
+    if raw_val is None:
+        return ""
+    s = str(raw_val).strip()
+    if not s:
+        return ""
+    if s.lower().endswith("m"):
+        return s
+    try:
+        num = float(s)
+        return f"{int(num)}m" if num.is_integer() else f"{s}m"
+    except (ValueError, TypeError):
+        return s
+
+
 def _ensure_project_pole_mounts_table(db: Session) -> None:
     from sqlalchemy import text
     db.execute(text("""
@@ -3657,17 +3692,15 @@ def list_dpr_pole_mounts(
                 "poNo": r[2] or proj.po_no or "",
                 "siteId": r[3] or proj.site_id or "",
                 "mountType": r[4] or "",
-                "sector": r[5] or "",
-                "height": r[6] or "",
-                "azimuth": r[7] or "",
+                "sector": _normalize_pole_mount_sector(r[5]),
+                "height": (r[6] or "").strip(),
+                "azimuth": (r[7] or "").strip(),
             })
 
     if not items and proj and proj.mount_type:
-        sec_val = f"Sector {int(proj.sector)}" if proj.sector is not None and float(proj.sector).is_integer() else (str(proj.sector) if proj.sector is not None else "Sector 1")
-        if sec_val and not sec_val.lower().startswith("sector"):
-            sec_val = f"Sector {sec_val}"
-        h_val = f"{int(proj.height)}m" if proj.height is not None and float(proj.height).is_integer() else (f"{proj.height}m" if proj.height is not None else "30m")
-        az_val = str(int(proj.azimuth)) if proj.azimuth is not None and float(proj.azimuth).is_integer() else (str(proj.azimuth) if proj.azimuth is not None else "0")
+        sec_val = _normalize_pole_mount_sector(proj.sector)
+        h_val = (f"{int(proj.height)}m" if float(proj.height).is_integer() else f"{proj.height}m") if proj.height is not None else ""
+        az_val = (str(int(proj.azimuth)) if float(proj.azimuth).is_integer() else str(proj.azimuth)) if proj.azimuth is not None else ""
 
         items.append({
             "id": f"pm-mount-legacy-{proj.project_id}",
@@ -3707,13 +3740,14 @@ def save_dpr_pole_mount(
     height_raw = payload.get("height")
     azimuth_raw = payload.get("azimuth")
 
-    sec_num = _parse_num_val(sector_raw, 1.0)
-    h_num = _parse_num_val(height_raw, 30.0)
-    az_num = _parse_num_val(azimuth_raw, 0.0)
+    sec_str = _normalize_pole_mount_sector(sector_raw)
+    h_str = _normalize_pole_mount_height(height_raw)
+    az_str = str(azimuth_raw).strip() if azimuth_raw is not None else ""
 
-    sec_str = str(sector_raw).strip() if sector_raw and "sector" in str(sector_raw).lower() else f"Sector {int(sec_num)}"
-    h_str = str(height_raw).strip() if height_raw and "m" in str(height_raw).lower() else f"{int(h_num)}m"
-    az_str = str(int(az_num)) if float(az_num).is_integer() else str(az_num)
+    sec_num_map = {"A": 1, "B": 2, "C": 3, "D": 4}
+    sec_num = sec_num_map.get(sec_str)
+    h_num = _parse_num_val(h_str, None) if h_str else None
+    az_num = _parse_num_val(az_str, None) if az_str else None
 
     # Preserve any legacy single pole mount on telecom_project before appending new rows
     existing_cnt = db.execute(
@@ -3724,11 +3758,9 @@ def save_dpr_pole_mount(
         {"pid": proj.project_id, "pno": proj.po_no or "", "sid": proj.site_id or ""},
     ).scalar() or 0
     if existing_cnt == 0 and proj.mount_type:
-        leg_sec = f"Sector {int(proj.sector)}" if proj.sector is not None and float(proj.sector).is_integer() else (str(proj.sector) if proj.sector is not None else "Sector 1")
-        if leg_sec and not leg_sec.lower().startswith("sector"):
-            leg_sec = f"Sector {leg_sec}"
-        leg_h = f"{int(proj.height)}m" if proj.height is not None and float(proj.height).is_integer() else (f"{proj.height}m" if proj.height is not None else "30m")
-        leg_az = str(int(proj.azimuth)) if proj.azimuth is not None and float(proj.azimuth).is_integer() else (str(proj.azimuth) if proj.azimuth is not None else "0")
+        leg_sec = _normalize_pole_mount_sector(proj.sector)
+        leg_h = (f"{int(proj.height)}m" if float(proj.height).is_integer() else f"{proj.height}m") if proj.height is not None else ""
+        leg_az = (str(int(proj.azimuth)) if float(proj.azimuth).is_integer() else str(proj.azimuth)) if proj.azimuth is not None else ""
         db.execute(
             text("""
                 INSERT INTO project_pole_mounts (project_id, po_no, site_id, mount_type, sector, height, azimuth)
@@ -3764,9 +3796,9 @@ def save_dpr_pole_mount(
 
     proj.pole_mounts = True
     proj.mount_type = mount_type
-    proj.sector = Decimal(str(sec_num))
-    proj.height = Decimal(str(h_num))
-    proj.azimuth = Decimal(str(az_num))
+    proj.sector = Decimal(str(sec_num)) if sec_num is not None else None
+    proj.height = Decimal(str(h_num)) if h_num is not None else None
+    proj.azimuth = Decimal(str(az_num)) if az_num is not None else None
 
     db.commit()
     db.refresh(proj)

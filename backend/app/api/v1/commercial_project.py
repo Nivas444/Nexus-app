@@ -4244,6 +4244,7 @@ def _sync_gbpa_infra_items_for_doc_type(
 def _build_project_lookup_maps(db: Session, master_db: Optional[Session] = None):
     from app.models.commercial_project import TelecomProject
     pm_by_sub_type: Dict[str, str] = {}
+    master_site_name_by_code: Dict[str, str] = {}
     if master_db is not None:
         try:
             from app.models.indus_project import IndusCustomerProjectType
@@ -4256,6 +4257,18 @@ def _build_project_lookup_maps(db: Session, master_db: Optional[Session] = None)
                 v = str(pm_name or "").strip()
                 if k and v:
                     pm_by_sub_type[k] = v
+        except Exception:
+            pass
+        try:
+            from sqlalchemy import text as _text
+            s_rows = master_db.execute(
+                _text("SELECT site_code, site_name FROM indus_site_details WHERE site_code IS NOT NULL AND site_name IS NOT NULL")
+            ).fetchall()
+            for sc, sn in s_rows:
+                ck = str(sc or "").strip().lower()
+                sv = str(sn or "").strip()
+                if ck and sv and sv.lower() != ck:
+                    master_site_name_by_code[ck] = sv
         except Exception:
             pass
 
@@ -4280,8 +4293,13 @@ def _build_project_lookup_maps(db: Session, master_db: Optional[Session] = None)
                 if mk.replace("-", " ").replace("  ", " ").strip() == norm_sub:
                     assigned_pm = mv
                     break
+        raw_sn = str(site_name or "").strip()
+        if not raw_sn or (sk and raw_sn.lower() == sk):
+            resolved_sn = master_site_name_by_code.get(sk, "")
+        else:
+            resolved_sn = raw_sn
         info = {
-            "site_name": site_name or "",
+            "site_name": resolved_sn,
             "project_code": project_code or "",
             "sub_project_type": sub_project_type or "",
             "project_manager": assigned_pm,
@@ -4646,7 +4664,7 @@ def list_stn_infra_items(
             "poNo": r.po_no or "",
             "siteId": r.site_id or "",
             "projectId": pinfo.get("project_code") or r.po_no or "",
-            "siteName": pinfo.get("site_name") or r.site_id or "",
+            "siteName": pinfo.get("site_name") or "",
             "itemCode": inf_meta["itemCode"],
             "infraCategory": inf_meta["category"],
             "infraDescription": r.infra_description or "",
@@ -4766,7 +4784,7 @@ def list_srn_infra_items(
             "poNo": r.po_no or "",
             "siteId": r.site_id or "",
             "projectId": pinfo.get("project_code") or r.po_no or "",
-            "siteName": pinfo.get("site_name") or r.site_id or "",
+            "siteName": pinfo.get("site_name") or "",
             "itemCode": inf_meta["itemCode"],
             "infraCategory": inf_meta["category"],
             "infraDescription": r.infra_description or "",

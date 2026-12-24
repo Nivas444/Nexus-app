@@ -5753,6 +5753,33 @@ class CommercialProjectService:
 
         materials = query.order_by(ProjectMaterial.material_management_id.asc()).all()
 
+        # Pre-fetch Master indus_site_details site_code -> site_name map
+        master_site_name_by_code = {}
+        _mdb = master_db
+        _owns_mdb = False
+        if _mdb is None:
+            try:
+                from app.db.session import SessionLocal
+                _mdb = SessionLocal()
+                _owns_mdb = True
+            except Exception:
+                _mdb = None
+        if _mdb is not None:
+            try:
+                from sqlalchemy import text as _text
+                for sc, sn in _mdb.execute(
+                    _text("SELECT site_code, site_name FROM indus_site_details WHERE site_code IS NOT NULL AND site_name IS NOT NULL")
+                ).fetchall():
+                    ck = str(sc or "").strip().lower()
+                    sv = str(sn or "").strip()
+                    if ck and sv and sv.lower() != ck:
+                        master_site_name_by_code[ck] = sv
+            except Exception:
+                pass
+            finally:
+                if _owns_mdb:
+                    _mdb.close()
+
         # Pre-fetch telecom_project metadata by po_no / site_id (load_only avoids multi-MB BYTEA columns)
         from sqlalchemy.orm import load_only
         proj_by_po = {}
@@ -5964,15 +5991,29 @@ class CommercialProjectService:
             diff_qty = float(mat.difference_qty if mat.difference_qty is not None else (jms_val - net_qty))
             rate_val = float(mat.rate if mat.rate is not None and mat.rate > 0 else (po_item.po_rate if po_item else 0))
             amt_val = float(mat.amount if mat.amount is not None else (net_qty * rate_val))
-            req_date_str = mat.request_date.strftime("%d/%m/%Y") if mat.request_date else ""
-            ageing_val = f"{proj.po_ageing} Days" if (proj and proj.po_ageing is not None) else "12 Days"
+            req_date_obj = mat.request_date
+            if not req_date_obj and getattr(mat, "created_at", None):
+                req_date_obj = mat.created_at.date() if isinstance(mat.created_at, datetime) else mat.created_at
+            req_date_str = req_date_obj.strftime("%d/%m/%Y") if req_date_obj else ""
+            if req_date_obj:
+                rd = req_date_obj.date() if isinstance(req_date_obj, datetime) else req_date_obj
+                ageing_val = f"{max(0, (date.today() - rd).days)} Days"
+            else:
+                ageing_val = "0 Days"
+
+            mat_sid_low = str(mat.site_id or (proj.site_id if proj else "") or "").strip().lower()
+            raw_proj_sn = str(proj.site_name or "").strip() if proj else ""
+            if raw_proj_sn and (not mat_sid_low or raw_proj_sn.lower() != mat_sid_low):
+                resolved_site_name = raw_proj_sn
+            else:
+                resolved_site_name = master_site_name_by_code.get(mat_sid_low, "")
 
             results.append({
                 "id": f"mat-{mat.material_management_id}",
                 "materialManagementId": mat.material_management_id,
                 "poNo": mat.po_no or "",
                 "siteId": mat.site_id or "",
-                "siteName": (proj.site_name if proj and proj.site_name else (mat.site_id or "")),
+                "siteName": resolved_site_name,
                 "projectId": (proj.project_code if proj and proj.project_code else ""),
                 "projectType": (proj.project_type if proj and proj.project_type else ""),
                 "subProjectType": (proj.sub_project_type if proj and proj.sub_project_type else ""),

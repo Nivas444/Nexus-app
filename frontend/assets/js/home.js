@@ -11492,17 +11492,49 @@ window.loadPmWorklistMaterialsFromApi = async function(forceReload = false) {
         const projMatch = (typeof commercialWorklistData !== 'undefined' && Array.isArray(commercialWorklistData))
           ? commercialWorklistData.find(p => (m.poNo && String(p.poNo) === String(m.poNo)) || (m.siteId && String(p.siteId) === String(m.siteId)))
           : null;
+        const computeReqAgeing = (reqStr) => {
+          if (!reqStr) return '0 Days';
+          const raw = String(reqStr).trim();
+          let dt = null;
+          const dmy = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+          if (dmy) {
+            dt = new Date(parseInt(dmy[3], 10), parseInt(dmy[2], 10) - 1, parseInt(dmy[1], 10));
+          } else {
+            const ymd = raw.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+            if (ymd) dt = new Date(parseInt(ymd[1], 10), parseInt(ymd[2], 10) - 1, parseInt(ymd[3], 10));
+          }
+          if (!dt || isNaN(dt.getTime())) return '0 Days';
+          const now = new Date();
+          const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+          const days = Math.max(0, Math.floor((todayMid.getTime() - dt.getTime()) / 86400000));
+          return `${days} Days`;
+        };
+        const resolvedSiteId = String(m.siteId || (projMatch ? projMatch.siteId : '') || '').trim();
+        const candMatSiteName = String(m.siteName || '').trim();
+        const candProjSiteName = String(projMatch ? (projMatch.siteName || '') : '').trim();
+        let resolvedSiteName = '';
+        if (candMatSiteName && candMatSiteName.toLowerCase() !== resolvedSiteId.toLowerCase()) {
+          resolvedSiteName = candMatSiteName;
+        } else if (candProjSiteName && candProjSiteName.toLowerCase() !== resolvedSiteId.toLowerCase()) {
+          resolvedSiteName = candProjSiteName;
+        } else if (resolvedSiteId && typeof indusSiteData !== 'undefined' && Array.isArray(indusSiteData)) {
+          const masterSite = indusSiteData.find(s => String(s.site_code || s.siteId || '').trim().toLowerCase() === resolvedSiteId.toLowerCase());
+          if (masterSite && (masterSite.site_name || masterSite.siteName)) {
+            resolvedSiteName = String(masterSite.site_name || masterSite.siteName).trim();
+          }
+        }
+        const resolvedReqDate = m.requestDate || (projMatch ? (projMatch.date || projMatch.submitDate || '') : '') || '';
         groupedMap.set(siteKey, {
           id: rowId,
           poNo: m.poNo || (projMatch ? projMatch.poNo : '') || '',
-          siteId: m.siteId || (projMatch ? projMatch.siteId : '') || '',
-          siteName: m.siteName || (projMatch ? projMatch.siteName : '') || m.siteId || '',
+          siteId: resolvedSiteId,
+          siteName: resolvedSiteName,
           requestBy: m.requestBy || '',
-          requestDate: m.requestDate || (projMatch ? (projMatch.date || projMatch.submitDate || '') : '') || '',
+          requestDate: resolvedReqDate,
           projectId: m.projectId || (projMatch ? projMatch.projectId : '') || '',
           projectType: m.projectType || (projMatch ? projMatch.projectType : '') || '',
           subProjectType: m.subProjectType || (projMatch ? projMatch.subProjectType : '') || '',
-          ageing: m.ageing || (projMatch ? projMatch.ageing : '') || ''
+          ageing: computeReqAgeing(resolvedReqDate)
         });
         nextDetailStore[rowId] = [];
       }

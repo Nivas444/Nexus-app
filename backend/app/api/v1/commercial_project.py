@@ -1075,9 +1075,24 @@ def add_project_po_item(
             project_db.flush()
         module_record_id = existing_mat.material_management_id
     elif module == "infra":
+        # Resolve actual user-uploaded/typed infra_category from Master GBPA Infra (strip any ' - <suffix>' from GBPA item_name)
+        resolved_infra_cat = item_name
+        try:
+            from app.models.indus_gbpa_infra import IndusCustomerGbpaInfra
+            gi_row = master_db.query(IndusCustomerGbpaInfra.infra_category).filter(
+                func.lower(func.trim(IndusCustomerGbpaInfra.item_name)) == item_name.lower()
+            ).first()
+            if gi_row and gi_row[0] and str(gi_row[0]).strip():
+                resolved_infra_cat = str(gi_row[0]).strip()
+            elif " - " in resolved_infra_cat:
+                resolved_infra_cat = resolved_infra_cat.split(" - ", 1)[0].strip()
+        except Exception:
+            if " - " in resolved_infra_cat:
+                resolved_infra_cat = resolved_infra_cat.split(" - ", 1)[0].strip()
+
         inf_q = project_db.query(IndusProjectInfra).filter(
             IndusProjectInfra.po_no == po_no,
-            func.lower(func.trim(IndusProjectInfra.infra_category)) == item_name.lower()
+            func.lower(func.trim(IndusProjectInfra.infra_category)) == resolved_infra_cat.lower()
         )
         if site_id:
             inf_q = inf_q.filter(IndusProjectInfra.site_id == site_id)
@@ -1088,7 +1103,7 @@ def add_project_po_item(
                 customer_name=customer_name,
                 po_no=po_no,
                 site_id=site_id or None,
-                infra_category=item_name,
+                infra_category=resolved_infra_cat,
                 uom=resolved_uom,
                 qty=Decimal("0"),
                 status="Pending",
@@ -4166,16 +4181,35 @@ def _sync_gbpa_infra_items_for_doc_type(
         existing_by_key[(po_k, site_k, cat_k)] = er
         existing_by_cat.setdefault(cat_k, []).append(er)
 
+    # Map GBPA item_name -> user's actual Master infra_category from indus_customer_gbpa_infra
+    from app.models.indus_gbpa_infra import IndusCustomerGbpaInfra
+    gbpa_cat_by_item_name: Dict[str, str] = {}
+    try:
+        for gi_nm, gi_cat in master_db.query(
+            IndusCustomerGbpaInfra.item_name,
+            IndusCustomerGbpaInfra.infra_category,
+        ).all():
+            if gi_nm and gi_cat and str(gi_nm).strip() and str(gi_cat).strip():
+                gbpa_cat_by_item_name.setdefault(str(gi_nm).strip().lower(), str(gi_cat).strip())
+    except Exception:
+        pass
+
     changed = False
     for name, code, g in unique_gbpa:
-        cat_k = name.lower()
+        resolved_cat = gbpa_cat_by_item_name.get(name.lower())
+        if not resolved_cat:
+            resolved_cat = name.split(" - ", 1)[0].strip() if " - " in name else name
+        cat_k = resolved_cat.lower()
         matched_po = po_lines_by_code.get(code.lower(), []) if code else []
 
         # Ensure any existing rows for this category have document_type synced to GBPA infra_type
-        for er in existing_by_cat.get(cat_k, []):
+        for er in existing_by_cat.get(cat_k, []) + existing_by_cat.get(name.lower(), []):
             if str(er.document_type or "").strip().upper() != target_upper:
                 er.document_type = target_upper
                 er.infra_type = target_upper
+                changed = True
+            if str(er.infra_category or "").strip() != resolved_cat:
+                er.infra_category = resolved_cat
                 changed = True
 
         if matched_po:
@@ -4192,8 +4226,8 @@ def _sync_gbpa_infra_items_for_doc_type(
                         po_no=pl.po_no,
                         site_id=pl.site_id,
                         document_type=target_upper,
-                        infra_category=name,
-                        infra_description=None if target_upper in ("STN", "SRN") else (g.item_description or name),
+                        infra_category=resolved_cat,
+                        infra_description=None if target_upper in ("STN", "SRN") else (g.item_description or resolved_cat),
                         infra_type=target_upper,
                         uom=None if target_upper in ("STN", "SRN") else (g.uom or pl.uom or "Nos"),
                         qty=None if target_upper in ("STN", "SRN") else Decimal(str(pl.po_qty or 0)),

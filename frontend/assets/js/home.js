@@ -44135,19 +44135,24 @@ window.resolveWhMinStatusForSite = function(row) {
     if (!st) return '';
     if (['received', 'delivered', 'completed'].includes(st)) return 'Received';
     if (['in-transit', 'in transit', 'dispatched', 'to be receive', 'to be received', 'goods to be delivered'].includes(st)) return 'In-Transit';
-    return 'Dispatch Pending';
+    // Do NOT overwrite Materials column with 'Dispatch Pending' when moved to WH MIN (To Be Prepare)
+    return '';
   };
   const sName = String(row.siteName || row.site_name || '').trim().toLowerCase();
   const sId = String(row.siteId || row.site_id || '').trim().toLowerCase();
   const map = window._whMinStatusBySite || {};
   const fromMap = (sName && map[sName]) || (sId && map[sId]) || '';
-  if (fromMap) return mapWhStatus(fromMap);
+  const mappedFromMap = fromMap ? mapWhStatus(fromMap) : '';
+  if (mappedFromMap) return mappedFromMap;
   if (typeof wmMinDataStore !== 'undefined' && Array.isArray(wmMinDataStore)) {
     const match = wmMinDataStore.find(m =>
       (sName && String(m.siteName || '').trim().toLowerCase() === sName) ||
       (sId && String(m.siteId || '').trim().toLowerCase() === sId)
     );
-    if (match && match.status) return mapWhStatus(match.status);
+    if (match && match.status) {
+      const mappedMatch = mapWhStatus(match.status);
+      if (mappedMatch) return mappedMatch;
+    }
   }
   return row.materials || 'Not Required';
 };

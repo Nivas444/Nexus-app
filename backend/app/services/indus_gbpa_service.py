@@ -330,6 +330,22 @@ class IndusGbpaService:
         if not clean_name and not clean_code:
             return
 
+        # Resolve actual user-uploaded/typed infra_category from indus_customer_gbpa_infra (strip any ' - <suffix>' from item_name)
+        resolved_cat = clean_name
+        try:
+            from app.models.indus_gbpa_infra import IndusCustomerGbpaInfra
+            from sqlalchemy import func as _func
+            gi_row = self.db.query(IndusCustomerGbpaInfra.infra_category).filter(
+                _func.lower(_func.trim(IndusCustomerGbpaInfra.item_name)) == clean_name.lower()
+            ).first()
+            if gi_row and gi_row[0] and str(gi_row[0]).strip():
+                resolved_cat = str(gi_row[0]).strip()
+            elif " - " in resolved_cat:
+                resolved_cat = resolved_cat.split(" - ", 1)[0].strip()
+        except Exception:
+            if " - " in resolved_cat:
+                resolved_cat = resolved_cat.split(" - ", 1)[0].strip()
+
         try:
             from decimal import Decimal
             from sqlalchemy import func, or_
@@ -340,9 +356,11 @@ class IndusGbpaService:
             try:
                 # 1. Update document_type / infra_type on existing indus_project_infra rows for this item
                 name_filters = []
-                if clean_name:
+                if resolved_cat:
+                    name_filters.append(func.lower(func.trim(IndusProjectInfra.infra_category)) == resolved_cat.lower())
+                if clean_name and clean_name.lower() != resolved_cat.lower():
                     name_filters.append(func.lower(func.trim(IndusProjectInfra.infra_category)) == clean_name.lower())
-                if clean_old and clean_old.lower() != clean_name.lower():
+                if clean_old and clean_old.lower() not in (clean_name.lower(), resolved_cat.lower()):
                     name_filters.append(func.lower(func.trim(IndusProjectInfra.infra_category)) == clean_old.lower())
 
                 existing_rows = []
@@ -351,8 +369,8 @@ class IndusGbpaService:
                     for er in existing_rows:
                         er.document_type = clean_type
                         er.infra_type = clean_type
-                        if clean_name and er.infra_category != clean_name:
-                            er.infra_category = clean_name
+                        if resolved_cat and er.infra_category != resolved_cat:
+                            er.infra_category = resolved_cat
 
                 # 2. If infra_enabled & STN/SRN, ensure rows exist for matching PO lines (or standalone GBPA item)
                 if infra_enabled and clean_type in ("STN", "SRN", "STN / SRN"):
@@ -378,7 +396,7 @@ class IndusGbpaService:
                             k = (
                                 str(pl.po_no or "").strip().lower(),
                                 str(pl.site_id or "").strip().lower(),
-                                clean_name.lower(),
+                                resolved_cat.lower(),
                             )
                             if k not in existing_keys:
                                 existing_keys.add(k)
@@ -389,8 +407,8 @@ class IndusGbpaService:
                                         po_no=pl.po_no,
                                         site_id=pl.site_id,
                                         document_type=clean_type,
-                                        infra_category=clean_name,
-                                        infra_description=item_description or clean_name,
+                                        infra_category=resolved_cat,
+                                        infra_description=item_description or resolved_cat,
                                         infra_type=clean_type,
                                         uom=uom or pl.uom or "Nos",
                                         qty=Decimal(str(pl.po_qty or 0)),
@@ -405,8 +423,8 @@ class IndusGbpaService:
                                 po_no=None,
                                 site_id=None,
                                 document_type=clean_type,
-                                infra_category=clean_name,
-                                infra_description=item_description or clean_name,
+                                infra_category=resolved_cat,
+                                infra_description=item_description or resolved_cat,
                                 infra_type=clean_type,
                                 uom=uom or "Nos",
                                 qty=Decimal("0"),

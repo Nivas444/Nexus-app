@@ -4950,6 +4950,9 @@ def list_srn_infra_items(
             r.responsible = resolved_resp
             dirty_commit = True
         st_low = str(st or "").strip().lower()
+        # Rule: Completed SRN rows exit from SRN page
+        if st_low == "completed":
+            continue
         is_resp_pm = st_low in ("boq request pending", "boq pending", "document request pending", "document req pending") or (
             bool(pm_name_for_row) and str(resolved_resp or "").strip().lower() == pm_name_for_row.lower()
         )
@@ -5750,10 +5753,14 @@ def ensure_wh_infra_records(db: Session):
 
 
 @router.get("/wh/stn", summary="List Warehouse STN items from indus_project_infra")
-def list_warehouse_stn(db: Session = Depends(get_project_db)):
+def list_warehouse_stn(
+    db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
+):
     from app.models.commercial_project import IndusProjectInfra
 
     ensure_wh_infra_records(db)
+    by_po_site, by_po = _build_project_lookup_maps(db, master_db)
 
     rows = db.query(IndusProjectInfra).filter(
         IndusProjectInfra.document_type == "STN",
@@ -5768,14 +5775,23 @@ def list_warehouse_stn(db: Session = Depends(get_project_db)):
     result = []
     for r in rows:
         st = r.status or "To Be Receive"
+        if str(st).strip().lower() == "completed":
+            continue
+        pk = str(r.po_no or "").strip().lower()
+        sk = str(r.site_id or "").strip().lower()
+        pinfo = by_po_site.get((pk, sk)) or by_po.get(pk) or {}
+        resolved_site_name = pinfo.get("site_name") or ""
+        resolved_project_id = pinfo.get("project_code") or r.po_no or ""
+        resolved_pm = pinfo.get("project_manager") or r.received_by or ""
         result.append({
             "id": f"wm-stn-db-{r.infrastructure_management_id}",
             "infraId": r.infrastructure_management_id,
             "selected": False,
-            "siteName": r.site_id or "Indus Tower Site Delta-8",
+            "siteId": r.site_id or "",
+            "siteName": resolved_site_name,
             "stnNo": r.document_number or f"STN-2026-{r.infrastructure_management_id:03d}",
-            "projectId": r.po_no or "PRJ-IND-4091",
-            "projectManager": r.received_by or "Priya Sharma",
+            "projectId": resolved_project_id,
+            "projectManager": resolved_pm,
             "infraCategory": r.infra_category or "Electrical",
             "qty": float(r.qty or 0),
             "ageing": f"{r.boq_ageing or 2} Days",
@@ -5795,10 +5811,14 @@ def list_warehouse_stn(db: Session = Depends(get_project_db)):
 
 
 @router.get("/wh/srn", summary="List Warehouse SRN items from indus_project_infra")
-def list_warehouse_srn(db: Session = Depends(get_project_db)):
+def list_warehouse_srn(
+    db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
+):
     from app.models.commercial_project import IndusProjectInfra
 
     ensure_wh_infra_records(db)
+    by_po_site, by_po = _build_project_lookup_maps(db, master_db)
 
     rows = db.query(IndusProjectInfra).filter(
         IndusProjectInfra.document_type == "SRN",
@@ -5813,14 +5833,23 @@ def list_warehouse_srn(db: Session = Depends(get_project_db)):
     result = []
     for r in rows:
         st = r.status or "To Be Receive"
+        if str(st).strip().lower() == "completed":
+            continue
+        pk = str(r.po_no or "").strip().lower()
+        sk = str(r.site_id or "").strip().lower()
+        pinfo = by_po_site.get((pk, sk)) or by_po.get(pk) or {}
+        resolved_site_name = pinfo.get("site_name") or ""
+        resolved_project_id = pinfo.get("project_code") or r.po_no or ""
+        resolved_pm = pinfo.get("project_manager") or r.received_by or ""
         result.append({
             "id": f"wm-srn-db-{r.infrastructure_management_id}",
             "infraId": r.infrastructure_management_id,
             "selected": False,
-            "siteName": r.site_id or "Indus Tower Site Delta-8",
+            "siteId": r.site_id or "",
+            "siteName": resolved_site_name,
             "srnNo": r.document_number or f"SRN-2026-{r.infrastructure_management_id:03d}",
-            "projectId": r.po_no or "PRJ-IND-4091",
-            "projectManager": r.received_by or "Priya Sharma",
+            "projectId": resolved_project_id,
+            "projectManager": resolved_pm,
             "infraCategory": r.infra_category or "Electrical",
             "qty": float(r.qty or 0),
             "ageing": f"{r.boq_ageing or 3} Days",
@@ -5852,8 +5881,10 @@ def receive_infra_item(
         raise HTTPException(status_code=404, detail="Infra item not found")
 
     received_by = payload.received_by if (payload and payload.received_by) else "Warehouse Manager"
+    doc_type_upper = str(row.document_type or "").strip().upper()
+    next_status = "To Be Return" if doc_type_upper == "SRN" else "To Be Dispatch"
     row.received_by = received_by
-    row.status = "To Be Dispatch"
+    row.status = next_status
     row.received_location = "Warehouse"
     row.received_date = date.today()
     db.commit()
@@ -5861,7 +5892,7 @@ def receive_infra_item(
     return {
         "success": True,
         "message": f"{row.document_type} received by {received_by}",
-        "status": "To Be Dispatch",
+        "status": next_status,
         "received_by": row.received_by
     }
 

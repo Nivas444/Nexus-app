@@ -12032,7 +12032,7 @@ async function loadWorklistSrnFromApi() {
             norm.isGreenFont = true;
           }
           return norm;
-        });
+        }).filter(item => String(item.status || '').trim().toLowerCase() !== 'completed');
         window._srnLoadedFromApi = true;
         try {
           localStorage.setItem('worklistSrnData', JSON.stringify(worklistSrnData));
@@ -19850,57 +19850,37 @@ window.loadInventoryStockFromApi = async function() {
 
 window.loadMrnMaterialsFromApi = async function() {
   try {
-    const res = await fetch('/api/v1/purchase/mrn/materials');
+    const res = await fetch('/api/v1/purchase/mrn/materials', { cache: 'no-store' });
     const json = await res.json();
-    if (json && json.success && Array.isArray(json.materials) && json.materials.length > 0) {
-      const grouped = {};
-      json.materials.forEach(m => {
-        const siteKey = m.site_id || 'SITE-NEW';
-        if (!grouped[siteKey]) {
-          grouped[siteKey] = {
-            id: `wm-mrn-db-${siteKey.replace(/[^a-zA-Z0-9_-]/g, '')}`,
-            siteId: m.site_id,
-            siteName: `${m.site_id} Project Site`,
-            completionDate: m.request_date || new Date().toLocaleDateString('en-GB').replace(/\//g, '-'),
-            submitBy: m.request_by || 'Site Engineer',
-            projectId: `PRJ-${m.site_id}`,
-            projectType: 'Upgrade',
-            subProjectType: 'Installation',
-            poNo: m.po_no || 'PO-2026-0001',
-            ageing: '1 Day',
-            isHighlighted: false,
-            transport: {},
-            items: []
-          };
-        }
-        grouped[siteKey].items.push({
-          id: m.id,
-          selected: false,
-          isTicked: false,
-          isRejected: false,
-          materialDescription: m.material_description || m.material_name,
-          uom: m.uom || 'Nos',
-          stockQty: Number(m.stock_qty || 0),
-          mrrQty: Number(m.mrr_qty || 0),
-          mrnQty: Number(m.mrn_qty || m.mrr_qty || 0),
-          rate: Number(m.rate || 0),
-          amount: Number((m.mrn_qty || m.mrr_qty || 0) * (m.rate || 0))
-        });
-      });
-
-      const newRows = Object.values(grouped);
-      if (typeof wmMrnDataStore !== 'undefined' && Array.isArray(wmMrnDataStore)) {
-        newRows.forEach(nr => {
-          const idx = wmMrnDataStore.findIndex(r => r.siteId === nr.siteId || r.id === nr.id);
-          if (idx >= 0) {
-            wmMrnDataStore[idx].items = nr.items;
-          } else {
-            wmMrnDataStore.unshift(nr);
-          }
-        });
-      }
-      if (typeof currentWorklistView !== 'undefined' && (currentWorklistView === 'mrn' || currentWorklistView === 'mrn_detail')) {
-        renderApp();
+    if (json && json.success && Array.isArray(json.materials)) {
+      const prevSel = new Set((Array.isArray(wmMrnDataStore) ? wmMrnDataStore : []).filter(r => r.selected).map(r => r.id));
+      wmMrnDataStore = json.materials.map(m => ({
+        id: m.id,
+        selected: prevSel.has(m.id),
+        submittedBy: m.submittedBy || '',
+        projectManager: m.projectManager || '',
+        siteId: m.siteId || '',
+        siteName: m.siteName || '',
+        projectId: m.projectId || '',
+        projectType: m.projectType || '',
+        subProjectType: m.subProjectType || '',
+        materialDescription: m.materialDescription || '',
+        qty: Number(m.qty || 0),
+        minQty: Number(m.minQty || 0),
+        jmsQty: Number(m.jmsQty || 0),
+        rate: Number(m.rate || 0),
+        amount: Number(m.amount || 0),
+        poNo: m.poNo || '',
+        uom: m.uom || 'Nos',
+        isHighlighted: false,
+        transport: {}
+      }));
+      window._mrnMaterialsLoaded = true;
+      if (typeof currentWorklistView !== 'undefined' && currentWorklistView === 'mrn') {
+        currentDataset = wmMrnDataStore.map(item => ({ ...item }));
+        filteredDataset = [...currentDataset];
+        if (typeof renderWorklistTableBody === 'function') renderWorklistTableBody();
+        if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
       }
     }
   } catch(e) {
@@ -19918,8 +19898,8 @@ window.loadWmStnFromApi = async function() {
     const resp = await fetch(`${apiBase.replace(/\/api\/v1\/?$/, '')}/api/v1/commercial/wh/stn`);
     if (!resp.ok) return;
     const json = await resp.json();
-    if (json && json.success && Array.isArray(json.items) && json.items.length > 0) {
-      wmStnDataStore = json.items;
+    if (json && json.success && Array.isArray(json.items)) {
+      wmStnDataStore = json.items.filter(item => String(item.status || '').trim().toLowerCase() !== 'completed');
       if (currentWorklistView === 'stn') {
         currentDataset = wmStnDataStore.map(item => ({ ...item }));
         filteredDataset = [...currentDataset];
@@ -19942,8 +19922,8 @@ window.loadWmSrnFromApi = async function() {
     const resp = await fetch(`${apiBase.replace(/\/api\/v1\/?$/, '')}/api/v1/commercial/wh/srn`);
     if (!resp.ok) return;
     const json = await resp.json();
-    if (json && json.success && Array.isArray(json.items) && json.items.length > 0) {
-      wmSrnDataStore = json.items;
+    if (json && json.success && Array.isArray(json.items)) {
+      wmSrnDataStore = json.items.filter(item => String(item.status || '').trim().toLowerCase() !== 'completed');
       if (currentWorklistView === 'srn') {
         currentDataset = wmSrnDataStore.map(item => ({ ...item }));
         filteredDataset = [...currentDataset];
@@ -29147,182 +29127,7 @@ let wmGrnDataStore = [
 // Warehouse Manager MIN, MRN, MTN, STN, SRN Data Stores (Loaded from PostgreSQL project_materials via /api/v1/commercial/warehouse/min)
 let wmMinDataStore = [];
 
-let wmMrnDataStore = [
-  {
-    id: 'wm-mrn-1',
-    siteId: 'SITE-IND-105',
-    siteName: 'BSNL Phase IX Site 42',
-    completionDate: '08-10-2026',
-    submitBy: 'Amitabh Verma',
-    projectId: 'PRJ-IND-3910',
-    projectType: 'Upgrade',
-    subProjectType: 'Solar Power Hybrid 10kVA',
-    poNo: 'PO-2026-0792 (0-Opex)',
-    ageing: '3 Days',
-    isHighlighted: false,
-    transport: {
-      logisticsName: 'V-Trans Logistics Ltd',
-      freightCharges: 14500.00,
-      cgstIgst: 1305.00,
-      sgst: 1305.00,
-      totalAmount: 17110.00
-    },
-    items: [
-      {
-        id: 'mrn-1-1',
-        selected: false,
-        isTicked: false,
-        materialDescription: '48V 100Ah Lithium Ion Battery Module LFP',
-        uom: 'Nos',
-        stockQty: 8.00,
-        mrrQty: 4.00,
-        mrnQty: 4.00,
-        rate: 45000.00,
-        amount: 180000.00
-      },
-      {
-        id: 'mrn-1-2',
-        selected: false,
-        isTicked: false,
-        materialDescription: '5kW Hybrid Solar Inverter Pure Sine Wave',
-        uom: 'Nos',
-        stockQty: 4.00,
-        mrrQty: 2.00,
-        mrnQty: 2.00,
-        rate: 62000.00,
-        amount: 124000.00
-      },
-      {
-        id: 'mrn-1-3',
-        selected: false,
-        isTicked: false,
-        materialDescription: 'Mono PERC Solar PV Panels 540W Tier-1',
-        uom: 'Nos',
-        stockQty: 24.00,
-        mrrQty: 12.00,
-        mrnQty: 12.00,
-        rate: 11500.00,
-        amount: 138000.00
-      }
-    ]
-  },
-  {
-    id: 'wm-mrn-2',
-    siteId: 'SITE-IND-106',
-    siteName: 'Airtel Cell Site Pune North',
-    completionDate: '11-10-2026',
-    submitBy: 'Pooja Hegde',
-    projectId: 'PRJ-IND-3911',
-    projectType: 'Maintenance',
-    subProjectType: 'Tower Maintenance',
-    poNo: 'PO-2026-0793 (0-Opex)',
-    ageing: '1 Day',
-    isHighlighted: false,
-    transport: {
-      logisticsName: 'GATI KWE Logistics',
-      freightCharges: 12000.00,
-      cgstIgst: 1080.00,
-      sgst: 1080.00,
-      totalAmount: 14160.00
-    },
-    items: [
-      {
-        id: 'mrn-2-1',
-        selected: false,
-        isTicked: false,
-        materialDescription: 'Aviation LED Warning Obstruction Light',
-        uom: 'Nos',
-        stockQty: 6.00,
-        mrrQty: 2.00,
-        mrnQty: 2.00,
-        rate: 8500.00,
-        amount: 17000.00
-      },
-      {
-        id: 'mrn-2-2',
-        selected: false,
-        isTicked: false,
-        materialDescription: 'Lightning Arrester Copper Early Streamer 3M',
-        uom: 'Set',
-        stockQty: 5.00,
-        mrrQty: 1.00,
-        mrnQty: 1.00,
-        rate: 18500.00,
-        amount: 18500.00
-      },
-      {
-        id: 'mrn-2-3',
-        selected: false,
-        isTicked: false,
-        materialDescription: 'Heavy Galvanized Guy Wire Ropes 12mm x 100M',
-        uom: 'Roll',
-        stockQty: 10.00,
-        mrrQty: 3.00,
-        mrnQty: 3.00,
-        rate: 14200.00,
-        amount: 42600.00
-      }
-    ]
-  },
-  {
-    id: 'wm-mrn-3',
-    siteId: 'SITE-IND-107',
-    siteName: 'Indus Telecom Hub Delta-9',
-    completionDate: '06-10-2026',
-    submitBy: 'Sunil Narine',
-    projectId: 'PRJ-IND-3915',
-    projectType: 'New Build',
-    subProjectType: 'Ground Based Tower 40M',
-    poNo: 'PO-2026-0794 (0-Opex)',
-    ageing: '5 Days',
-    isHighlighted: false,
-    transport: {
-      logisticsName: 'TCI Freight Logistics',
-      freightCharges: 22000.00,
-      cgstIgst: 1980.00,
-      sgst: 1980.00,
-      totalAmount: 25960.00
-    },
-    items: [
-      {
-        id: 'mrn-3-1',
-        selected: false,
-        isTicked: false,
-        materialDescription: '40M Angular Galvanized Steel Tower Sections',
-        uom: 'Set',
-        stockQty: 3.00,
-        mrrQty: 1.00,
-        mrnQty: 1.00,
-        rate: 285000.00,
-        amount: 285000.00
-      },
-      {
-        id: 'mrn-3-2',
-        selected: false,
-        isTicked: false,
-        materialDescription: 'High Grade Anchor Foundation Bolts M36 x 1.5M',
-        uom: 'Set',
-        stockQty: 16.00,
-        mrrQty: 8.00,
-        mrnQty: 8.00,
-        rate: 7500.00,
-        amount: 60000.00
-      },
-      {
-        id: 'mrn-3-3',
-        selected: false,
-        isTicked: false,
-        materialDescription: 'Hot Dip Galvanized Ladder Cable Tray 300mm',
-        uom: 'Mtr',
-        stockQty: 120.00,
-        mrrQty: 40.00,
-        mrnQty: 40.00,
-        rate: 950.00,
-        amount: 38000.00
-      }
-    ]
-  }
-];
+let wmMrnDataStore = [];
 
 let wmMtnDataStore = [
   {
@@ -29687,18 +29492,43 @@ window.toggleWmRowSelected = function(rowId, isChecked) {
       return;
     }
   }
-  if (['srn', 'mtn'].includes(currentWorklistView)) {
+  if (['stn', 'srn'].includes(currentWorklistView)) {
+    if (isChecked && currentDataset) {
+      const clickedRow = currentDataset.find(r => r.id === rowId);
+      const targetStatus = clickedRow ? String(clickedRow.status || '').trim().toLowerCase() : '';
+      // Allow multiple select options with respect to same status only
+      currentDataset.forEach(r => {
+        if (r.id !== rowId && r.selected) {
+          const rStatus = String(r.status || '').trim().toLowerCase();
+          if (rStatus !== targetStatus) {
+            r.selected = false;
+          }
+        }
+      });
+      [wmStnDataStore, wmSrnDataStore].forEach(store => {
+        if (Array.isArray(store)) {
+          store.forEach(r => {
+            if (r.id !== rowId && r.selected) {
+              const rStatus = String(r.status || '').trim().toLowerCase();
+              if (rStatus !== targetStatus) {
+                r.selected = false;
+              }
+            }
+          });
+        }
+      });
+    }
+  }
+  if (currentWorklistView === 'mtn') {
     if (isChecked && currentDataset) {
       currentDataset.forEach(r => {
         if (r.id !== rowId) r.selected = false;
       });
-      [wmSrnDataStore, wmMtnDataStore].forEach(store => {
-        if (Array.isArray(store)) {
-          store.forEach(r => {
-            if (r.id !== rowId) r.selected = false;
-          });
-        }
-      });
+      if (Array.isArray(wmMtnDataStore)) {
+        wmMtnDataStore.forEach(r => {
+          if (r.id !== rowId) r.selected = false;
+        });
+      }
     }
   }
   if (currentDataset) {
@@ -29707,6 +29537,7 @@ window.toggleWmRowSelected = function(rowId, isChecked) {
   }
   const stores = [
     typeof wmMinDataStore !== 'undefined' ? wmMinDataStore : null,
+    typeof wmMrnDataStore !== 'undefined' ? wmMrnDataStore : null,
     typeof wmMtnDataStore !== 'undefined' ? wmMtnDataStore : null,
     typeof wmStnDataStore !== 'undefined' ? wmStnDataStore : null,
     typeof wmSrnDataStore !== 'undefined' ? wmSrnDataStore : null
@@ -29740,58 +29571,68 @@ window.handleWmTransferTransportClick = function(rowId) {
 };
 
 window.handleWmTransferReceiveTick = async function(rowId) {
-  const row = (currentDataset && currentDataset.find(r => r.id === rowId)) ||
-              (typeof wmStnDataStore !== 'undefined' && wmStnDataStore.find(r => r.id === rowId)) ||
-              (typeof wmSrnDataStore !== 'undefined' && wmSrnDataStore.find(r => r.id === rowId));
-  if (!row) {
+  const selectedRows = (currentDataset || []).filter(r => r.selected);
+  const fallbackRow = (currentDataset && currentDataset.find(r => r.id === rowId)) ||
+                      (typeof wmStnDataStore !== 'undefined' && wmStnDataStore.find(r => r.id === rowId)) ||
+                      (typeof wmSrnDataStore !== 'undefined' && wmSrnDataStore.find(r => r.id === rowId));
+  const targetRows = selectedRows.length > 0 ? selectedRows : (fallbackRow ? [fallbackRow] : []);
+  if (targetRows.length === 0) {
     if (typeof showToast === 'function') showToast('Please select a row first.');
     return;
   }
   const authUser = (typeof getAuthenticatedUser === 'function') ? getAuthenticatedUser() : null;
   const managerName = (authUser && (authUser.name || authUser.username)) ? (authUser.name || authUser.username) : 'Warehouse Manager';
+  const isSrnView = currentWorklistView === 'srn';
+  const defaultNextStatus = isSrnView ? 'To Be Return' : 'To Be Dispatch';
 
-  const infraId = row.infraId || parseInt(String(row.id).replace(/\D/g, ''), 10) || 1;
-  try {
-    const apiBase = (typeof getCommercialApiBaseUrl === 'function')
-      ? getCommercialApiBaseUrl()
-      : ((typeof window !== 'undefined' && window.NexusApi && window.NexusApi.baseUrl)
-          ? window.NexusApi.baseUrl
-          : '');
-    const resp = await fetch(`${apiBase.replace(/\/api\/v1\/?$/, '')}/api/v1/commercial/infra/${infraId}/receive`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ received_by: managerName })
-    });
-    if (resp.ok) {
-      const data = await resp.json();
-      row.status = data.status || 'To Be Dispatch';
-      row.receivedBy = data.received_by || managerName;
-    } else {
-      row.status = 'To Be Dispatch';
+  const apiBase = (typeof getCommercialApiBaseUrl === 'function')
+    ? getCommercialApiBaseUrl()
+    : ((typeof window !== 'undefined' && window.NexusApi && window.NexusApi.baseUrl)
+        ? window.NexusApi.baseUrl
+        : '');
+
+  for (const row of targetRows) {
+    const infraId = row.infraId || parseInt(String(row.id).replace(/\D/g, ''), 10) || 1;
+    try {
+      const resp = await fetch(`${apiBase.replace(/\/api\/v1\/?$/, '')}/api/v1/commercial/infra/${infraId}/receive`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ received_by: managerName })
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        row.status = data.status || defaultNextStatus;
+        row.receivedBy = data.received_by || managerName;
+      } else {
+        row.status = defaultNextStatus;
+        row.receivedBy = managerName;
+      }
+    } catch (e) {
+      console.warn('Error marking infra item as received:', e);
+      row.status = defaultNextStatus;
       row.receivedBy = managerName;
     }
-  } catch(e) {
-    console.warn('Error marking infra item as received:', e);
-    row.status = 'To Be Dispatch';
-    row.receivedBy = managerName;
-  }
 
-  [wmStnDataStore, wmSrnDataStore].forEach(store => {
-    if (Array.isArray(store)) {
-      const target = store.find(r => r.id === row.id || (r.infraId && r.infraId === row.infraId));
-      if (target) {
-        target.status = row.status;
-        target.receivedBy = row.receivedBy;
+    [wmStnDataStore, wmSrnDataStore].forEach(store => {
+      if (Array.isArray(store)) {
+        const target = store.find(r => r.id === row.id || (r.infraId && r.infraId === row.infraId));
+        if (target) {
+          target.status = row.status;
+          target.receivedBy = row.receivedBy;
+        }
       }
-    }
-  });
+    });
+  }
 
   renderWorklistTableBody();
   if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
+  const labelText = targetRows.length === 1
+    ? `${targetRows[0].stnNo || targetRows[0].srnNo || 'Item'}`
+    : `${targetRows.length} items`;
   if (typeof showSvgSuccessPopup === 'function') {
-    showSvgSuccessPopup(`${row.stnNo || row.srnNo || 'Item'} received by ${managerName}! Status changed to To Be Dispatch`, 'Received Successfully');
+    showSvgSuccessPopup(`${labelText} received by ${managerName}! Status changed to ${defaultNextStatus}`, 'Received Successfully');
   } else if (typeof showToast === 'function') {
-    showToast(`${row.stnNo || row.srnNo || 'Item'} received by ${managerName}! Status: To Be Dispatch`);
+    showToast(`${labelText} received by ${managerName}! Status: ${defaultNextStatus}`);
   }
 };
 
@@ -29867,11 +29708,8 @@ window.handleWmMinVehicleTickClick = function(rowId) {
   if (targetRows.length > 0) {
     window._wmMinSelectedTransportRows = targetRows;
     activeWmMinRowId = targetRows[0].id;
-    if (typeof openWmMinEwayModal === 'function') {
-      openWmMinEwayModal();
-    } else {
-      openWmMinTransportModal(targetRows[0]);
-    }
+    // Open Transport Details tab directly (E-Way Bill is already set inside the MIN detail subpage)
+    openWmMinTransportModal(targetRows[0]);
   }
 };
 
@@ -31023,7 +30861,7 @@ window.saveWmTransportDetails = function() {
       row.transport.whatsappNo = whatsappNoVal;
       row.transport.ewayBill = Boolean((row.transport && row.transport.ewayBill) || row.ewayBill);
 
-      const targetStnRows = (currentWorklistView === 'stn' && Array.isArray(window._wmStnSelectedTransportRows) && window._wmStnSelectedTransportRows.length > 0)
+      const targetStnRows = (['stn', 'srn'].includes(currentWorklistView) && Array.isArray(window._wmStnSelectedTransportRows) && window._wmStnSelectedTransportRows.length > 0)
         ? window._wmStnSelectedTransportRows
         : [row];
       targetStnRows.forEach(sRow => {
@@ -31033,13 +30871,13 @@ window.saveWmTransportDetails = function() {
         sRow.selected = false;
       });
 
-      if (currentWorklistView === 'stn') {
+      if (currentWorklistView === 'stn' || currentWorklistView === 'srn') {
         try {
           fetch('/api/v1/commercial/warehouse/dispatch-tasks', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              docType: 'STN',
+              docType: currentWorklistView === 'srn' ? 'SRN' : 'STN',
               driverName: driverNameVal,
               transporterName: transporterNameVal,
               vehicleNo: vehicleNoVal,
@@ -44907,25 +44745,38 @@ function renderWorklistToolbar() {
       const statusLower = ((selectedRow && selectedRow.status) || '').toLowerCase().trim();
       const isToBeReceive = selectedRow && statusLower.includes('receive');
       const isToBeDispatch = selectedRow && statusLower.includes('dispatch');
+      const isToBeReturn = selectedRow && statusLower.includes('return');
 
       toolbar.style.display = 'flex';
       toolbar.style.minHeight = '52px';
       if (isStnView) {
-        // Warehouse STN: remove Tick & Submit icons; show only Transport Tick icon when row(s) selected
+        // Warehouse STN:
+        // - To Be Receive -> show Tick icon (changes status to To Be Dispatch)
+        // - To Be Dispatch -> show Vehicle icon (Vehicle.svg, not vehicle tick.svg)
         toolbar.innerHTML = `
           <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;"></div>
           <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto;">
-            ${selectedRow ? `
-              <button type="button" class="toolbar-icon-btn" id="btnWmTransferVehicleTick" title="Transport Details" aria-label="Transport Details"
+            ${selectedRow && isToBeReceive ? `
+              <button type="button" class="toolbar-icon-btn" id="btnWmTransferReceiveTick" title="Approve & Receive" aria-label="Approve"
+                style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
+                onclick="handleWmTransferReceiveTick('${selectedRow.id}')">
+                <img src="icons/Approve.svg" alt="Approve" width="34" height="34" style="display: block;">
+              </button>
+            ` : ''}
+            ${selectedRow && isToBeDispatch ? `
+              <button type="button" class="toolbar-icon-btn" id="btnWmTransferVehicle" title="Transport Details" aria-label="Transport Details"
                 style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
                 onclick="handleWmTransferVehicleTickClick('${selectedRow.id}')">
-                <img src="icons/vehicle tick.svg" alt="Transport Details" width="34" height="34" style="display: block;">
+                <img src="icons/Vehicle.svg" alt="Vehicle" width="34" height="34" style="display: block;">
               </button>
             ` : ''}
           </div>
         `;
         return;
       }
+      // Warehouse SRN:
+      // - To Be Receive -> show Transport icon + Tick icon (changes status to To Be Return)
+      // - To Be Return -> show Vehicle with Tick icon (opens E-Way Bill tab, then Transport Details tab)
       toolbar.innerHTML = `
         <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;"></div>
         <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto;">
@@ -44941,16 +44792,11 @@ function renderWorklistToolbar() {
               <img src="icons/Approve.svg" alt="Approve" width="34" height="34" style="display: block;">
             </button>
           ` : ''}
-          ${selectedRow && isToBeDispatch ? `
-            <button type="button" class="toolbar-icon-btn" id="btnWmTransferVehicleTick" title="Transport Details" aria-label="Transport Details"
+          ${selectedRow && isToBeReturn ? `
+            <button type="button" class="toolbar-icon-btn" id="btnWmTransferVehicleTick" title="E-Way Bill & Transport Details" aria-label="Transport Details"
               style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
               onclick="handleWmTransferVehicleTickClick('${selectedRow.id}')">
               <img src="icons/vehicle tick.svg" alt="Transport Details" width="34" height="34" style="display: block;">
-            </button>
-            <button type="button" class="toolbar-icon-btn" id="btnWmTransferDispatchTick" title="Approve & Dispatch" aria-label="Approve"
-              style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
-              onclick="handleWmTransferDispatchTick('${selectedRow.id}')">
-              <img src="icons/Approve.svg" alt="Approve" width="34" height="34" style="display: block;">
             </button>
           ` : ''}
         </div>
@@ -45220,6 +45066,22 @@ function renderWorklistToolbar() {
           }
         } catch (e) {}
       }
+      let hasBulkUploadedReceivable = Array.isArray(window.bulkUploadReceivableRecords) && window.bulkUploadReceivableRecords.length > 0;
+      if (!hasBulkUploadedReceivable) {
+        try {
+          if (localStorage.getItem('nexus_receivable_bulk_uploaded') === 'true') {
+            hasBulkUploadedReceivable = true;
+          } else {
+            const storedRecs = localStorage.getItem('nexus_receivable_bulk_records');
+            const parsedRecs = storedRecs ? JSON.parse(storedRecs) : [];
+            if (Array.isArray(parsedRecs) && parsedRecs.length > 0) {
+              window.bulkUploadReceivableRecords = parsedRecs;
+              hasBulkUploadedReceivable = true;
+            }
+          }
+        } catch (e) {}
+      }
+      const showPaymentIcons = hasBulkUploadedReceivable || hasTreds;
       toolbar.innerHTML = `
         <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;">
           <div class="metric-item metric-total" style="display: flex; align-items: center; gap: 8px; margin-left: 8px;" title="Total Sum of Receivable">
@@ -45231,7 +45093,10 @@ function renderWorklistToolbar() {
           <button type="button" class="toolbar-icon-btn btn-dashboard-action" id="btnReceivableDashboard" data-tooltip="Dashboard" title="Dashboard" aria-label="Dashboard" style="cursor: pointer;" onclick="openCommercialDashboard('Receivable')">
             <img src="icons/Dash board.svg" alt="Dashboard" class="toolbar-icon-img" width="28" height="28">
           </button>
-          ${hasTreds ? `
+          ${showPaymentIcons ? `
+          <button type="button" class="toolbar-icon-btn btn-indus-payment-action" id="btnReceivableIndusPayment" data-tooltip="Indus Payment Receipt" title="Indus Payment Receipt" aria-label="Indus Payment Receipt" style="cursor: pointer;" onclick="openIndusPaymentReceiptModal()">
+            <img src="icons/indus tower-receipt.svg" alt="Indus Payment Receipt" class="toolbar-icon-img" width="28" height="28" style="width: 28px; height: 28px; display: block; object-fit: contain;">
+          </button>
           <button type="button" class="toolbar-icon-btn btn-m1-action" id="btnReceivableM1Payment" data-tooltip="M1 Payment Receipt" title="M1 Payment Receipt" aria-label="M1 Payment Receipt" style="cursor: pointer;" onclick="openMiPaymentReceiptModal()">
             <img src="icons/M1-receipt.svg" alt="M1 Payment Receipt" class="toolbar-icon-img" width="28" height="28" style="width: 28px; height: 28px; display: block; object-fit: contain;">
           </button>
@@ -47611,52 +47476,84 @@ function renderWorklistTableHead() {
     if (currentWorklistView === 'mrn') {
       thead.innerHTML = `
         <tr class="master-view-header">
-          <!-- 1. Site Name: 25ch, centered header, filterable -->
+          <!-- 1. Select: 70px, centered header, NO radio on header -->
+          <th style="width: 70px; min-width: 70px; max-width: 70px; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 6px;">
+            <div class="th-content-wrap" style="justify-content: center; text-align: center;">
+              <span>Select</span>
+            </div>
+          </th>
+          <!-- 2. Submitted By: 22ch, centered header, filterable -->
+          <th style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Submitted By</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['submittedBy'] ? 'has-active-filter' : ''}" data-filter-col="submittedBy" title="Filter Submitted By">&#9660;</button>
+            </div>
+          </th>
+          <!-- 3. Project Manager: 22ch, centered header, filterable -->
+          <th style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Project Manager</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['projectManager'] ? 'has-active-filter' : ''}" data-filter-col="projectManager" title="Filter Project Manager">&#9660;</button>
+            </div>
+          </th>
+          <!-- 4. Site ID: 15ch, centered header, filterable -->
+          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Site ID</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['siteId'] ? 'has-active-filter' : ''}" data-filter-col="siteId" title="Filter Site ID">&#9660;</button>
+            </div>
+          </th>
+          <!-- 5. Site Name: 25ch, centered header, filterable -->
           <th style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Site Name</span>
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['siteName'] ? 'has-active-filter' : ''}" data-filter-col="siteName" title="Filter Site Name">&#9660;</button>
             </div>
           </th>
-          <!-- 2. Completion Date: 15ch, centered header, NO filter -->
-          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
-            <div class="th-content-wrap" style="justify-content: center; text-align: center;">
-              <span>Completion Date</span>
-            </div>
-          </th>
-          <!-- 3. Submit By: 25ch, centered header, filterable -->
-          <th style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
-            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
-              <span>Submit By</span>
-              <button type="button" class="filter-funnel-btn ${activeColumnFilters['submitBy'] ? 'has-active-filter' : ''}" data-filter-col="submitBy" title="Filter Submit By">&#9660;</button>
-            </div>
-          </th>
-          <!-- 4. Project ID: 15ch, centered header, filterable -->
+          <!-- 6. Project ID: 15ch, centered header, filterable -->
           <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Project ID</span>
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['projectId'] ? 'has-active-filter' : ''}" data-filter-col="projectId" title="Filter Project ID">&#9660;</button>
             </div>
           </th>
-          <!-- 5. Project Type: 15ch, centered header, filterable -->
+          <!-- 7. Project Type: 15ch, centered header, filterable -->
           <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Project Type</span>
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['projectType'] ? 'has-active-filter' : ''}" data-filter-col="projectType" title="Filter Project Type">&#9660;</button>
             </div>
           </th>
-          <!-- 6. Sub-project Type: 25ch, centered header, filterable -->
-          <th style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
+          <!-- 8. Sub-Project Type: 22ch, centered header, filterable -->
+          <th style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
-              <span>Sub-project Type</span>
-              <button type="button" class="filter-funnel-btn ${activeColumnFilters['subProjectType'] ? 'has-active-filter' : ''}" data-filter-col="subProjectType" title="Filter Sub-project Type">&#9660;</button>
+              <span>Sub-Project Type</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['subProjectType'] ? 'has-active-filter' : ''}" data-filter-col="subProjectType" title="Filter Sub-Project Type">&#9660;</button>
             </div>
           </th>
-          <!-- 7. Ageing: 10ch, centered header, filterable -->
-          <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
+          <!-- 9. Material Description: 35ch, centered header, filterable -->
+          <th style="width: 35ch; min-width: 35ch; max-width: 35ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
-              <span>Ageing</span>
-              <button type="button" class="filter-funnel-btn ${activeColumnFilters['ageing'] ? 'has-active-filter' : ''}" data-filter-col="ageing" title="Filter Ageing">&#9660;</button>
+              <span>Material Description</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['materialDescription'] ? 'has-active-filter' : ''}" data-filter-col="materialDescription" title="Filter Material Description">&#9660;</button>
+            </div>
+          </th>
+          <!-- 10. Qty: 10ch, centered header -->
+          <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
+            <div class="th-content-wrap" style="justify-content: center; text-align: center;">
+              <span>Qty</span>
+            </div>
+          </th>
+          <!-- 11. Rate: 14ch, centered header -->
+          <th style="width: 14ch; min-width: 14ch; max-width: 14ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
+            <div class="th-content-wrap" style="justify-content: center; text-align: center;">
+              <span>Rate</span>
+            </div>
+          </th>
+          <!-- 12. Amount: 15ch, centered header -->
+          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
+            <div class="th-content-wrap" style="justify-content: center; text-align: center;">
+              <span>Amount</span>
             </div>
           </th>
         </tr>
@@ -47733,7 +47630,14 @@ function renderWorklistTableHead() {
               <span>Select</span>
             </div>
           </th>
-          <!-- 2. Site name: 25ch, centered header, filterable -->
+          <!-- 2. Site ID: 15ch, centered header, filterable -->
+          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Site ID</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['siteId'] ? 'has-active-filter' : ''}" data-filter-col="siteId" title="Filter Site ID">&#9660;</button>
+            </div>
+          </th>
+          <!-- 3. Site name: 25ch, centered header, filterable -->
           <th style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Site name</span>
@@ -47801,7 +47705,14 @@ function renderWorklistTableHead() {
               <span>Select</span>
             </div>
           </th>
-          <!-- 2. Site name: 25ch, centered header, filterable -->
+          <!-- 2. Site ID: 15ch, centered header, filterable -->
+          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Site ID</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['siteId'] ? 'has-active-filter' : ''}" data-filter-col="siteId" title="Filter Site ID">&#9660;</button>
+            </div>
+          </th>
+          <!-- 3. Site name: 25ch, centered header, filterable -->
           <th style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Site name</span>
@@ -48226,6 +48137,13 @@ function renderWorklistTableHead() {
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['projectId'] ? 'has-active-filter' : ''}" data-filter-col="projectId" title="Filter Project ID">&#9660;</button>
             </div>
           </th>
+          <!-- 4b. Site ID: 15ch, center, filterable -->
+          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Site ID</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['siteId'] ? 'has-active-filter' : ''}" data-filter-col="siteId" title="Filter Site ID">&#9660;</button>
+            </div>
+          </th>
           <!-- 5. Site Name: 25ch, left content, center header, filterable -->
           <th style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
@@ -48314,6 +48232,13 @@ function renderWorklistTableHead() {
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Project ID</span>
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['projectId'] ? 'has-active-filter' : ''}" data-filter-col="projectId" title="Filter Project ID">&#9660;</button>
+            </div>
+          </th>
+          <!-- 4b. Site ID: 15ch, center, filterable -->
+          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>Site ID</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['siteId'] ? 'has-active-filter' : ''}" data-filter-col="siteId" title="Filter Site ID">&#9660;</button>
             </div>
           </th>
           <!-- 5. Site Name: 25ch, left content, center header, filterable -->
@@ -51045,7 +50970,7 @@ function applyFiltersAndRender() {
       if (!filteredDataset || filteredDataset.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="7" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">
+            <td colspan="12" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">
               No matching records found.
             </td>
           </tr>
@@ -51055,40 +50980,59 @@ function applyFiltersAndRender() {
 
       tbody.innerHTML = filteredDataset.map(row => {
         const isHighlighted = !!row.isHighlighted;
-        const rowBg = isHighlighted ? '#dcfce7 !important' : '#ffffff';
+        const isRowSelected = !!row.selected;
+        const rowBg = isHighlighted ? '#dcfce7 !important' : (isRowSelected ? '#f0fdf4' : '#ffffff');
         const rowBorder = isHighlighted ? 'border-left: 4px solid #10b981; font-weight: 600;' : '';
 
         return `
           <tr data-row-id="${row.id}" style="border-bottom: 1px solid #e2e8f0; background-color: ${rowBg}; ${rowBorder}">
-            <!-- 1. Site Name: 25ch & left, clickable to open MRN detail subpage -->
-            <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; vertical-align: middle; padding: 10px 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-              <a href="#" onclick="openWmMrnDetail('${row.id}'); return false;" style="color: #0454e4; font-weight: 600; text-decoration: none; cursor: pointer;" title="${(row.siteName || '').replace(/"/g, '&quot;')}">
-                ${row.siteName || ''}
-              </a>
+            <!-- 1. Select: circle radio with green marker -->
+            <td style="width: 70px; min-width: 70px; max-width: 70px; text-align: center !important; vertical-align: middle; padding: 10px 6px;">
+              <input type="checkbox" class="pm-circle-radio" data-row-id="${row.id}" ${isRowSelected ? 'checked' : ''} onchange="toggleWmRowSelected('${row.id}', this.checked)">
             </td>
-            <!-- 2. Completion Date: 15ch & left -->
-            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: left !important; vertical-align: middle; padding: 10px 14px; color: #1e293b; font-weight: 500;">
-              ${row.completionDate || ''}
+            <!-- 2. Submitted By: 22ch & left -->
+            <td style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: left !important; vertical-align: middle; padding: 10px 12px; color: #1e293b; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.submittedBy || '').replace(/"/g, '&quot;')}">
+              ${row.submittedBy || ''}
             </td>
-            <!-- 3. Submit By: 25ch & left -->
-            <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; vertical-align: middle; padding: 10px 14px; color: #1e293b; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.submitBy || '').replace(/"/g, '&quot;')}">
-              ${row.submitBy || ''}
+            <!-- 3. Project Manager: 22ch & left -->
+            <td style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: left !important; vertical-align: middle; padding: 10px 12px; color: #1e293b; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.projectManager || '').replace(/"/g, '&quot;')}">
+              ${row.projectManager || ''}
             </td>
-            <!-- 4. Project ID: 15ch & center -->
+            <!-- 4. Site ID: 15ch & center -->
+            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: #1e293b; font-weight: 500;">
+              ${row.siteId || ''}
+            </td>
+            <!-- 5. Site Name: 25ch & left -->
+            <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; vertical-align: middle; padding: 10px 12px; color: #1e293b; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.siteName || '').replace(/"/g, '&quot;')}">
+              ${row.siteName || ''}
+            </td>
+            <!-- 6. Project ID: 15ch & center -->
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: #1e293b; font-weight: 500;">
               ${row.projectId || ''}
             </td>
-            <!-- 5. Project Type: 15ch & center -->
+            <!-- 7. Project Type: 15ch & center -->
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: #1e293b; font-weight: 500;">
               ${row.projectType || ''}
             </td>
-            <!-- 6. Sub-project Type: 25ch & left -->
-            <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; vertical-align: middle; padding: 10px 14px; color: #1e293b; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.subProjectType || '').replace(/"/g, '&quot;')}">
+            <!-- 8. Sub-Project Type: 22ch & left -->
+            <td style="width: 22ch; min-width: 22ch; max-width: 22ch; text-align: left !important; vertical-align: middle; padding: 10px 12px; color: #1e293b; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.subProjectType || '').replace(/"/g, '&quot;')}">
               ${row.subProjectType || ''}
             </td>
-            <!-- 7. Ageing: 10ch & center -->
-            <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: #64748b; font-weight: 500;">
-              ${row.ageing || ''}
+            <!-- 9. Material Description: 35ch & left -->
+            <td style="width: 35ch; min-width: 35ch; max-width: 35ch; text-align: left !important; vertical-align: middle; padding: 10px 12px; color: #1e293b; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.materialDescription || '').replace(/"/g, '&quot;')}">
+              ${row.materialDescription || ''}
+            </td>
+            <!-- 10. Qty: 10ch & right -->
+            <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; vertical-align: middle; padding: 10px 12px; color: #1e293b; font-weight: 500;">
+              ${Number(row.qty || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </td>
+            <!-- 11. Rate: 14ch & right -->
+            <td style="width: 14ch; min-width: 14ch; max-width: 14ch; text-align: right !important; vertical-align: middle; padding: 10px 12px; color: #1e293b; font-weight: 500;">
+              ${Number(row.rate || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </td>
+            <!-- 12. Amount: 15ch & right -->
+            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; vertical-align: middle; padding: 10px 12px; color: #1e293b; font-weight: 600;">
+              ${Number(row.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </td>
           </tr>
         `;
@@ -51182,6 +51126,7 @@ function applyFiltersAndRender() {
 
     if (currentWorklistView === 'stn') {
       filteredDataset = (currentDataset || []).filter(row => {
+        if (String(row.status || '').trim().toLowerCase() === 'completed') return false;
         for (const [colKey, allowedSet] of Object.entries(activeColumnFilters)) {
           let cellVal = row[colKey] !== undefined ? row[colKey] : '';
           if (colKey === 'qty' && typeof cellVal === 'number') {
@@ -51197,7 +51142,7 @@ function applyFiltersAndRender() {
       if (!filteredDataset || filteredDataset.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="9" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">
+            <td colspan="10" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">
               No matching records found.
             </td>
           </tr>
@@ -51217,7 +51162,11 @@ function applyFiltersAndRender() {
             <td style="width: 70px; min-width: 70px; max-width: 70px; text-align: center !important; vertical-align: middle; padding: 10px 6px;">
               <input type="checkbox" class="pm-circle-radio" data-row-id="${row.id}" ${isRowSelected ? 'checked' : ''} onchange="toggleWmRowSelected('${row.id}', this.checked)">
             </td>
-            <!-- 2. Site name: 25ch & left -->
+            <!-- 2. Site ID: 15ch & center -->
+            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: #1e293b; font-weight: 500;">
+              ${row.siteId || ''}
+            </td>
+            <!-- 3. Site name: 25ch & left -->
             <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; vertical-align: middle; padding: 10px 14px; color: #1e293b; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.siteName || '').replace(/"/g, '&quot;')}">
               ${row.siteName || ''}
             </td>
@@ -51265,6 +51214,7 @@ function applyFiltersAndRender() {
 
     if (currentWorklistView === 'srn') {
       filteredDataset = (currentDataset || []).filter(row => {
+        if (String(row.status || '').trim().toLowerCase() === 'completed') return false;
         for (const [colKey, allowedSet] of Object.entries(activeColumnFilters)) {
           let cellVal = row[colKey] !== undefined ? row[colKey] : '';
           if (colKey === 'qty' && typeof cellVal === 'number') {
@@ -51280,7 +51230,7 @@ function applyFiltersAndRender() {
       if (!filteredDataset || filteredDataset.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="9" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">
+            <td colspan="10" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">
               No matching records found.
             </td>
           </tr>
@@ -51300,35 +51250,39 @@ function applyFiltersAndRender() {
             <td style="width: 70px; min-width: 70px; max-width: 70px; text-align: center !important; vertical-align: middle; padding: 10px 6px;">
               <input type="checkbox" class="pm-circle-radio" data-row-id="${row.id}" ${isRowSelected ? 'checked' : ''} onchange="toggleWmRowSelected('${row.id}', this.checked)">
             </td>
-            <!-- 2. Site name: 25ch & left -->
+            <!-- 2. Site ID: 15ch & center -->
+            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: #1e293b; font-weight: 500;">
+              ${row.siteId || ''}
+            </td>
+            <!-- 3. Site name: 25ch & left -->
             <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; vertical-align: middle; padding: 10px 14px; color: #1e293b; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.siteName || '').replace(/"/g, '&quot;')}">
               ${row.siteName || ''}
             </td>
-            <!-- 3. SRN No: 10ch & left -->
+            <!-- 4. SRN No: 10ch & left -->
             <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: #1e293b; font-weight: 500;">
               ${row.srnNo || ''}
             </td>
-            <!-- 4. Project ID: 15ch & center -->
+            <!-- 5. Project ID: 15ch & center -->
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: #1e293b; font-weight: 500;">
               ${row.projectId || ''}
             </td>
-            <!-- 5. Project Manager: 25ch & left -->
+            <!-- 6. Project Manager: 25ch & left -->
             <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; vertical-align: middle; padding: 10px 14px; color: #1e293b; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.projectManager || '').replace(/"/g, '&quot;')}">
               ${row.projectManager || ''}
             </td>
-            <!-- 6. Infra Category: 15ch & left -->
+            <!-- 7. Infra Category: 15ch & left -->
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: left !important; vertical-align: middle; padding: 10px 10px; color: #1e293b; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.infraCategory || '').replace(/"/g, '&quot;')}">
               ${row.infraCategory || ''}
             </td>
-            <!-- 7. Qty: 10ch & right as decimal .00 -->
+            <!-- 8. Qty: 10ch & right as decimal .00 -->
             <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: right !important; vertical-align: middle; padding: 10px 12px; color: #1e293b; font-weight: 500;">
               ${Number(row.qty || 0).toFixed(2)}
             </td>
-            <!-- 8. Ageing: 10ch & center -->
+            <!-- 9. Ageing: 10ch & center -->
             <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: #64748b; font-weight: 500;">
               ${row.ageing || ''}
             </td>
-            <!-- 9. Status: 20ch & left (Categories: To Be Dispatch, To Be Receive) -->
+            <!-- 10. Status: 20ch & left -->
             <td style="width: 20ch; min-width: 20ch; max-width: 20ch; text-align: left !important; vertical-align: middle; padding: 10px 14px; color: #1e293b; font-weight: 500;">
               ${row.status || ''}
             </td>
@@ -51336,18 +51290,8 @@ function applyFiltersAndRender() {
         `;
       }).join('');
 
-      const hasSrnSelected = filteredDataset.some(r => r.selected);
-      const submitSrnRowHtml = hasSrnSelected ? `
-        <tr id="wmSrnSubmitRow" style="background: transparent !important; border: none !important;">
-          <td colspan="9" style="text-align: center !important; vertical-align: middle; padding: 20px 0 14px 0; border: none !important; background: transparent !important;">
-            <button type="button" id="btnWmSrnSubmitRow" onclick="submitWmSrnRows()" title="Submit SRN" aria-label="Submit" style="background: transparent; border: none; padding: 4px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.15s ease;">
-              <img src="icons/Submit.svg" alt="Submit" width="34" height="34" style="display: block;">
-            </button>
-          </td>
-        </tr>
-      ` : '';
-
-      tbody.innerHTML = rowsSrnHtml + submitSrnRowHtml;
+      // Warehouse SRN: Submit icon removed when selecting rows
+      tbody.innerHTML = rowsSrnHtml;
 
       const srnSubmitArea = document.getElementById('wmSrnSubmitArea');
       if (srnSubmitArea) {
@@ -51771,6 +51715,9 @@ function applyFiltersAndRender() {
       }
 
       filteredDataset = currentDataset.filter(row => {
+        if (String(row.status || '').trim().toLowerCase() === 'completed') {
+          return false;
+        }
         for (const [colKey, allowedSet] of Object.entries(activeColumnFilters)) {
           const cellVal = String(row[colKey] !== undefined ? row[colKey] : '');
           if (!allowedSet.has(cellVal)) {
@@ -51783,7 +51730,7 @@ function applyFiltersAndRender() {
       if (filteredDataset.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="12" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No ${isStn ? 'STN' : 'SRN'} records match the filter criteria.</td>
+            <td colspan="${isStn ? 13 : 12}" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No ${isStn ? 'STN' : 'SRN'} records match the filter criteria.</td>
           </tr>
         `;
         updateWorklistSubmitVisibility();
@@ -51828,6 +51775,12 @@ function applyFiltersAndRender() {
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight};">
               ${row.projectId || ''}
             </td>
+            ${isStn ? `
+            <!-- 4b. Site ID: 15ch & center (STN) -->
+            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight};">
+              ${row.siteId || ''}
+            </td>
+            ` : ''}
             <!-- 5. Site Name: 25ch & left (STN and SRN) -->
             <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.siteName || '').replace(/"/g, '&quot;')}">
               ${row.siteName || ''}
@@ -75062,8 +75015,12 @@ window.submitBulkUploadReceivable = async function() {
     ];
   }
 
-  // Store records globally
+  // Store records globally and persist in localStorage so toolbar icons stay visible
   window.bulkUploadReceivableRecords = records;
+  try {
+    localStorage.setItem('nexus_receivable_bulk_records', JSON.stringify(records));
+    localStorage.setItem('nexus_receivable_bulk_uploaded', 'true');
+  } catch (e) {}
   console.log('Stored receivable uploaded records:', records);
 
   // Add bulk upload history record
@@ -75099,7 +75056,7 @@ window.submitBulkUploadReceivable = async function() {
     renderBulkUploadTable();
   }
 
-  // Close Add Bulk Upload card and side panel
+  // Close Add Bulk Upload card, side panel, and overlay cleanly
   const addCard = document.getElementById('addBulkUploadCard');
   if (addCard) addCard.style.display = 'none';
   const panel = document.getElementById('bulkUploadSidePanel');
@@ -75107,44 +75064,101 @@ window.submitBulkUploadReceivable = async function() {
     if (panel.classList) panel.classList.remove('card-dimmed-blurred');
     panel.style.display = 'none';
   }
+  const overlay = document.getElementById('sideFormOverlay');
+  if (overlay) overlay.style.display = 'none';
 
-  // Calculate summation of Approved Amount column across uploaded records
-  let sumApproved = 0;
-  if (resp && typeof resp.totalApprovedAmount === 'number' && resp.totalApprovedAmount > 0) {
-    sumApproved = resp.totalApprovedAmount;
-  } else {
-    records.forEach(r => {
-      let valStr = '';
-      for (const [k, v] of Object.entries(r)) {
-        if (k.toLowerCase().includes('approved') && k.toLowerCase().includes('amount')) {
-          valStr = String(v || '');
-          break;
+  // Re-render toolbar so Indus Payment and M1 icons appear and stay stably on the top right of the table
+  if (typeof renderWorklistToolbar === 'function') {
+    renderWorklistToolbar();
+  }
+
+  showToast('Uploaded successfully. Indus Payment and M1 icons are now available.');
+};
+
+window.computeIndusApprovedAmountForReceipt = function(receiptNo) {
+  if (!receiptNo) return 0;
+  const normRec = String(receiptNo).trim().toLowerCase();
+  if (!Array.isArray(window.bulkUploadReceivableRecords) || window.bulkUploadReceivableRecords.length === 0) {
+    try {
+      const stored = localStorage.getItem('nexus_receivable_bulk_records');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) window.bulkUploadReceivableRecords = parsed;
+      }
+    } catch (e) {}
+  }
+
+  const receivableList = (typeof commercialReceivableData !== 'undefined' && Array.isArray(commercialReceivableData) && commercialReceivableData.length > 0)
+    ? commercialReceivableData
+    : ((typeof currentDataset !== 'undefined' && Array.isArray(currentDataset)) ? currentDataset : []);
+
+  const parseAmtVal = (v) => {
+    if (v === undefined || v === null || v === '') return 0;
+    const n = parseFloat(String(v).replace(/[^0-9.-]+/g, ''));
+    return isNaN(n) ? 0 : n;
+  };
+
+  let totalApproved = 0;
+  const matchedInvoiceSet = new Set();
+
+  if (Array.isArray(window.bulkUploadReceivableRecords) && window.bulkUploadReceivableRecords.length > 0) {
+    window.bulkUploadReceivableRecords.forEach(r => {
+      const rNo = String(r['Payment Receipt No'] || r['payment_receipt_no'] || r['Invoice Receipt No'] || r.receiptNo || r['receipt_no'] || r['Invoice No'] || '').trim().toLowerCase();
+      if (rNo !== normRec) return;
+
+      const invNo = String(r['Invoice No'] || r['invoice_no'] || r.invoiceNo || '').trim().toLowerCase();
+      let invApproved = 0;
+      if (invNo && !matchedInvoiceSet.has(invNo)) {
+        const cMatch = receivableList.find(c => String(c.invoiceNo || c.invoice_no || '').trim().toLowerCase() === invNo);
+        if (cMatch) {
+          matchedInvoiceSet.add(invNo);
+          invApproved = (cMatch.rawApprovedAmount !== undefined && cMatch.rawApprovedAmount !== null && !isNaN(Number(cMatch.rawApprovedAmount)))
+            ? Number(cMatch.rawApprovedAmount)
+            : parseAmtVal(cMatch.approvedAmount);
         }
       }
-      if (!valStr && r['Approved Amount']) valStr = String(r['Approved Amount']);
-      const clean = valStr.replace(/[^0-9.-]+/g, '');
-      const num = parseFloat(clean);
-      if (!isNaN(num)) sumApproved += num;
+      if (invApproved === 0) {
+        for (const [k, v] of Object.entries(r)) {
+          if (k.toLowerCase().includes('approved') && k.toLowerCase().includes('amount')) {
+            invApproved = parseAmtVal(v);
+            break;
+          }
+        }
+      }
+      totalApproved += invApproved;
     });
   }
 
-  const formattedTotal = sumApproved > 0
-    ? sumApproved.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-    : '0.00';
+  if (totalApproved === 0 && receivableList.length > 0) {
+    receivableList.forEach(c => {
+      const cKey = String(c.receiptNo || c.voucherNumber || c.invoiceNo || '').trim().toLowerCase();
+      if (cKey === normRec) {
+        const amt = (c.rawApprovedAmount !== undefined && c.rawApprovedAmount !== null && !isNaN(Number(c.rawApprovedAmount)))
+          ? Number(c.rawApprovedAmount)
+          : parseAmtVal(c.approvedAmount);
+        totalApproved += amt;
+      }
+    });
+  }
 
-  // Simultaneously open Indus Payment Receipt modal with summation of approved amount
-  openIndusPaymentReceiptModal({
-    totalAmount: formattedTotal,
-    approvedAmount: formattedTotal !== '0.00' ? formattedTotal : ''
-  });
-
-  showToast('Uploaded successfully. Opening Indus Payment Receipt...');
+  return Math.round(totalApproved * 100) / 100;
 };
 
 window.openIndusPaymentReceiptModal = function(options = {}) {
   const overlay = document.getElementById('sideFormOverlay');
   const card = document.getElementById('indusPaymentReceiptCard');
   if (!overlay || !card) return;
+
+  // Restore persisted bulk upload records if not already in memory
+  if (!Array.isArray(window.bulkUploadReceivableRecords) || window.bulkUploadReceivableRecords.length === 0) {
+    try {
+      const stored = localStorage.getItem('nexus_receivable_bulk_records');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) window.bulkUploadReceivableRecords = parsed;
+      }
+    } catch (e) {}
+  }
 
   // Hide other cards in overlay
   if (overlay.querySelectorAll) {
@@ -75154,8 +75168,13 @@ window.openIndusPaymentReceiptModal = function(options = {}) {
     });
   }
 
+  const receivableList = (typeof commercialReceivableData !== 'undefined' && Array.isArray(commercialReceivableData) && commercialReceivableData.length > 0)
+    ? commercialReceivableData
+    : ((typeof currentDataset !== 'undefined' && Array.isArray(currentDataset)) ? currentDataset : []);
+
   // Populate Receipt No dropdown from bulk uploaded records ('Payment Receipt No')
   const selReceiptNo = document.getElementById('inpIndusReceiptNo');
+  let selectedReceiptVal = '';
   if (selReceiptNo) {
     selReceiptNo.innerHTML = '<option value="" disabled selected>Select Receipt No</option>';
     let receiptOptions = [];
@@ -75165,8 +75184,8 @@ window.openIndusPaymentReceiptModal = function(options = {}) {
         if (val && !receiptOptions.includes(val)) receiptOptions.push(val);
       });
     }
-    if (receiptOptions.length === 0 && Array.isArray(window.commercialReceivableData)) {
-      window.commercialReceivableData.forEach(r => {
+    if (receiptOptions.length === 0 && receivableList.length > 0) {
+      receivableList.forEach(r => {
         const val = r.receiptNo || r.voucherNumber || r.invoiceNo;
         if (val && !receiptOptions.includes(val)) receiptOptions.push(val);
       });
@@ -75182,15 +75201,19 @@ window.openIndusPaymentReceiptModal = function(options = {}) {
     const targetVal = options.receiptNo || (receiptOptions.length > 0 ? receiptOptions[0] : '');
     if (targetVal) {
       selReceiptNo.value = targetVal;
+      selectedReceiptVal = targetVal;
     }
   }
 
-  // Approved Amount: typeable field (empty by default when not present in uploaded template)
+  // Approved Amount: auto-populated with respect to Invoice Number(s) for the selected Receipt No
   const inpApprovedAmount = document.getElementById('inpIndusApprovedAmount');
   if (inpApprovedAmount) {
     inpApprovedAmount.readOnly = false;
     inpApprovedAmount.disabled = false;
-    if (options.approvedAmount && options.approvedAmount !== '0.00') {
+    const autoApproved = selectedReceiptVal ? computeIndusApprovedAmountForReceipt(selectedReceiptVal) : 0;
+    if (autoApproved > 0) {
+      inpApprovedAmount.value = autoApproved.toFixed(2);
+    } else if (options.approvedAmount && options.approvedAmount !== '0.00') {
       inpApprovedAmount.value = options.approvedAmount;
     } else {
       inpApprovedAmount.value = '';
@@ -75236,12 +75259,16 @@ window.openIndusPaymentReceiptModal = function(options = {}) {
 
 window.handleIndusReceiptNoSelected = function(receiptNo) {
   if (!receiptNo) return;
+  const receivableList = (typeof commercialReceivableData !== 'undefined' && Array.isArray(commercialReceivableData) && commercialReceivableData.length > 0)
+    ? commercialReceivableData
+    : ((typeof currentDataset !== 'undefined' && Array.isArray(currentDataset)) ? currentDataset : []);
+
   let match = null;
   if (Array.isArray(window.bulkUploadReceivableRecords)) {
     match = window.bulkUploadReceivableRecords.find(r => (r['Payment Receipt No'] || r['payment_receipt_no'] || r['Invoice Receipt No'] || r.receiptNo || r['Invoice No']) === receiptNo);
   }
-  if (!match && Array.isArray(window.commercialReceivableData)) {
-    match = window.commercialReceivableData.find(r => (r.receiptNo || r.voucherNumber || r.invoiceNo) === receiptNo);
+  if (!match && receivableList.length > 0) {
+    match = receivableList.find(r => (r.receiptNo || r.voucherNumber || r.invoiceNo) === receiptNo);
   }
 
   if (match) {
@@ -75260,11 +75287,12 @@ window.handleIndusReceiptNoSelected = function(receiptNo) {
         inpPaymentDate.value = displayDate;
       }
     }
-    const rawApproved = match['Approved Amount'] || match.rawApprovedAmount || match.approvedAmount;
-    const inpApproved = document.getElementById('inpIndusApprovedAmount');
-    if (rawApproved && inpApproved && (!inpApproved.value || inpApproved.value === '0.00' || inpApproved.value === '')) {
-      inpApproved.value = typeof rawApproved === 'number' ? rawApproved.toFixed(2) : String(rawApproved);
-    }
+  }
+
+  const inpApproved = document.getElementById('inpIndusApprovedAmount');
+  if (inpApproved) {
+    const autoApproved = computeIndusApprovedAmountForReceipt(receiptNo);
+    inpApproved.value = autoApproved > 0 ? autoApproved.toFixed(2) : '';
   }
 
   updateIndusProcessedAmount();
@@ -75382,6 +75410,9 @@ window.submitIndusPaymentReceipt = async function() {
   const indusProcessedAmount = isHold ? Math.abs(approvedNum - holdNum) : approvedNum;
 
   // Find invoices associated with this receipt from bulkUploadReceivableRecords
+  const receivableList = (typeof commercialReceivableData !== 'undefined' && Array.isArray(commercialReceivableData))
+    ? commercialReceivableData
+    : (Array.isArray(window.commercialReceivableData) ? window.commercialReceivableData : []);
   let matchedInvoices = [];
   if (Array.isArray(window.bulkUploadReceivableRecords) && window.bulkUploadReceivableRecords.length > 0) {
     window.bulkUploadReceivableRecords.forEach(r => {
@@ -75389,8 +75420,8 @@ window.submitIndusPaymentReceipt = async function() {
       if (rNo === receiptNo) {
         const invNo = r['Invoice No'] || r.invoiceNo || '';
         let invApproved = 0;
-        if (Array.isArray(window.commercialReceivableData)) {
-          const cMatch = window.commercialReceivableData.find(c => c.invoiceNo === invNo);
+        if (receivableList.length > 0) {
+          const cMatch = receivableList.find(c => String(c.invoiceNo || '').trim().toLowerCase() === String(invNo || '').trim().toLowerCase());
           if (cMatch) {
             invApproved = Number(cMatch.rawApprovedAmount) || 0;
           }

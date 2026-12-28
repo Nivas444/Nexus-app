@@ -8,7 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.cache import operational_data_cache
-from app.db.session import get_db, SessionLocal
+from app.db.session import get_db, get_project_db, SessionLocal
 from app.models.purchase import Purchase
 from app.services.purchase_service import PurchaseService
 from app.services.po_pdf_service import PurchaseOrderPdfService
@@ -533,55 +533,85 @@ def get_stored_lr_document(po_no: Optional[str] = Query(None), db: Session = Dep
     return {"success": True, "lr_document": fallback}
 
 
-@router.get("/mrn/materials", summary="Get project materials for WH MRN")
-def get_mrn_project_materials(db: Session = Depends(get_db)):
+@router.get("/mrn/materials", summary="Get completed project materials where MIN Qty > JMS Qty for WH MRN")
+def get_mrn_project_materials(
+    project_db: Session = Depends(get_project_db),
+    master_db: Session = Depends(get_db),
+):
     """
-    Fetches materials from nexus_project.project_materials linked to stock rates for WH MRN page.
+    Fetches materials from Project Login -> Active Projects where:
+    - Project status is Completed
+    - MIN Qty > JMS Qty
+    Returns flat rows for WH MRN table.
     """
     try:
-        sql = text("""
-            SELECT 
-                pm.material_management_id,
-                pm.po_no,
-                pm.site_id,
-                pm.request_by,
-                pm.request_date,
-                pm.materials_name,
-                pm.materials_description,
-                pm.uom,
-                COALESCE(pm.mrr_qty, 0) as mrr_qty,
-                COALESCE(pm.mrn_qty, 0) as mrn_qty,
-                COALESCE(sp.new_stock_price, s.stock_price, pm.rate, 450.00) as new_stock_rate,
-                COALESCE(inv.new_stock_qty, s.stock_qty, 100.00) as stock_qty
-            FROM nexus_project.project_materials pm
-            LEFT JOIN nexus_inventory.inventry inv 
-                ON LOWER(TRIM(inv.doc_no)) = LOWER(TRIM(pm.materials_description))
-                OR LOWER(TRIM(inv.doc_no)) = LOWER(TRIM(pm.materials_name))
-            LEFT JOIN nexus_inventory.stock s
-                ON LOWER(TRIM(s.product_description)) = LOWER(TRIM(pm.materials_description))
-                OR LOWER(TRIM(s.product_description)) = LOWER(TRIM(pm.materials_name))
-            LEFT JOIN nexus_inventory.stock_price sp
-                ON LOWER(TRIM(sp.product_description)) = LOWER(TRIM(pm.materials_description))
-                OR LOWER(TRIM(sp.product_description)) = LOWER(TRIM(pm.materials_name))
-            ORDER BY pm.material_management_id ASC
-        """)
-        rows = db.execute(sql).fetchall()
+        from app.models.commercial_project import TelecomProject
+        from app.services.commercial_project_service import CommercialProjectService
+        from app.api.v1.commercial_project import _build_project_lookup_maps
+
+        # Map completed projects from telecom_project
+        completed_by_po_site = {}
+        completed_by_po = {}
+        completed_by_site = {}
+        proj_rows = project_db.query(TelecomProject).all()
+        for p in proj_rows:
+            st = str(p.project_status or "").strip().lower()
+            if st != "completed":
+                continue
+            pk = str(p.po_no or "").strip().lower()
+            sk = str(p.site_id or "").strip().lower()
+            if pk and sk:
+                completed_by_po_site[(pk, sk)] = p
+            if pk and pk not in completed_by_po:
+                completed_by_po[pk] = p
+            if sk and sk not in completed_by_site:
+                completed_by_site[sk] = p
+
+        if not completed_by_po_site and not completed_by_po and not completed_by_site:
+            return {"success": True, "materials": []}
+
+        by_po_site, by_po = _build_project_lookup_maps(project_db, master_db)
+        service = CommercialProjectService(project_db)
+        all_mats = service.get_project_materials(master_db=master_db)
+
         materials = []
-        for r in rows:
+        for m in all_mats:
+            pk = str(m.get("poNo") or "").strip().lower()
+            sk = str(m.get("siteId") or "").strip().lower()
+            comp_proj = completed_by_po_site.get((pk, sk)) or completed_by_po.get(pk) or completed_by_site.get(sk)
+            if not comp_proj:
+                continue
+
+            min_qty = float(m.get("raw_min") or 0)
+            jms_qty = float(m.get("raw_jms") or 0)
+            if min_qty <= jms_qty:
+                continue
+
+            pinfo = by_po_site.get((pk, sk)) or by_po.get(pk) or {}
+            qty_diff = round(min_qty - jms_qty, 2)
+            rate_val = round(float(m.get("raw_rate") or 0), 2)
+            amount_val = round(qty_diff * rate_val, 2)
+
             materials.append({
-                "id": f"mrn-db-{r[0]}",
-                "po_no": r[1] or "",
-                "site_id": r[2] or "IN-123456",
-                "request_by": r[3] or "Project Site Engineer",
-                "request_date": r[4].strftime("%d-%m-%Y") if r[4] else "14-10-2026",
-                "material_name": r[5] or "Material",
-                "material_description": r[6] or r[5] or "Material Description",
-                "uom": r[7] or "Nos",
-                "mrr_qty": float(r[8] or 0),
-                "mrn_qty": float(r[9] or r[8] or 0),
-                "rate": float(r[10] or 450.00),
-                "stock_qty": float(r[11] or 100.00)
+                "id": f"wm-mrn-{m.get('materialManagementId') or m.get('id')}",
+                "materialManagementId": m.get("materialManagementId"),
+                "poNo": m.get("poNo") or comp_proj.po_no or "",
+                "submittedBy": m.get("requestBy") or "",
+                "projectManager": pinfo.get("project_manager") or comp_proj.responsible or "",
+                "siteId": m.get("siteId") or comp_proj.site_id or "",
+                "siteName": m.get("siteName") or pinfo.get("site_name") or comp_proj.site_name or "",
+                "projectId": m.get("projectId") or pinfo.get("project_code") or comp_proj.project_code or comp_proj.po_no or "",
+                "projectType": m.get("projectType") or comp_proj.project_type or "",
+                "subProjectType": m.get("subProjectType") or comp_proj.sub_project_type or "",
+                "materialDescription": m.get("materialsDescription") or m.get("materialName") or "",
+                "uom": m.get("uom") or "Nos",
+                "minQty": round(min_qty, 2),
+                "jmsQty": round(jms_qty, 2),
+                "qty": qty_diff,
+                "rate": rate_val,
+                "amount": amount_val,
             })
+
         return {"success": True, "materials": materials}
     except Exception as e:
         logger.warning(f"Error fetching MRN project materials: {e}")

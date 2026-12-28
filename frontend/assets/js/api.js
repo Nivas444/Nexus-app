@@ -99,7 +99,20 @@
       lower.includes('/download') ||
       lower.includes('/export') ||
       lower.includes('/pdf') ||
-      lower.includes('/template')
+      lower.includes('/template') ||
+      lower.includes('/commercial/') ||
+      lower.includes('/warehouse/') ||
+      lower.includes('/projects') ||
+      lower.includes('/dpr/') ||
+      lower.includes('/stn') ||
+      lower.includes('/srn') ||
+      lower.includes('/jms') ||
+      lower.includes('/wcc') ||
+      lower.includes('/invoice') ||
+      lower.includes('/receivable') ||
+      lower.includes('/po-amend') ||
+      lower.includes('/materials') ||
+      lower.includes('/payments')
     ) {
       return false;
     }
@@ -156,19 +169,11 @@
     if (typeof window !== 'undefined' && window.NexusCacheInvalidation) {
       window.NexusCacheInvalidation.invalidateForMutation(urlOrEndpoint);
     }
-    const prefix = _extractCachePrefix(urlOrEndpoint);
-    if (!prefix || prefix === '/') {
-      _clientGetCache.clear();
-      _fetchGetCache.clear();
-      return;
+    if (typeof window !== 'undefined' && window.NexusCache && typeof window.NexusCache.clear === 'function') {
+      try { window.NexusCache.clear(); } catch (e) {}
     }
-    const target = prefix.toLowerCase();
-    for (const k of _clientGetCache.keys()) {
-      if (k.toLowerCase().includes(target)) _clientGetCache.delete(k);
-    }
-    for (const k of _fetchGetCache.keys()) {
-      if (k.toLowerCase().includes(target)) _fetchGetCache.delete(k);
-    }
+    _clientGetCache.clear();
+    _fetchGetCache.clear();
   }
 
   // Purge any legacy insecure localStorage token keys

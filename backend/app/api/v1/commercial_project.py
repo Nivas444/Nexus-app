@@ -1645,6 +1645,55 @@ def submit_pm_materials_to_min(
     return {"success": True, "updated": updated, "minStatus": target_status}
 
 
+@router.put("/projects/materials/update-qty", summary="Update request_qty for selected PM material row(s)")
+def update_pm_material_qty(
+    payload: dict,
+    db: Session = Depends(get_project_db),
+    _auth: AuthenticatedUser = Depends(get_current_user)
+):
+    from decimal import Decimal
+    from app.models.commercial_project import ProjectMaterial
+
+    qty_raw = (payload or {}).get("qty")
+    if qty_raw is None or str(qty_raw).strip() == "":
+        raise HTTPException(status_code=400, detail="qty is required")
+    try:
+        new_qty = Decimal(str(qty_raw).replace(",", "").strip())
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid qty value")
+
+    mat_ids_raw = (payload or {}).get("materialManagementIds") or []
+    mat_ids = []
+    for mid in mat_ids_raw:
+        try:
+            mat_ids.append(int(mid))
+        except (ValueError, TypeError):
+            pass
+
+    po_no = str((payload or {}).get("poNo") or (payload or {}).get("po_no") or "").strip()
+    site_id = str((payload or {}).get("siteId") or (payload or {}).get("site_id") or "").strip()
+    desc = str((payload or {}).get("materialsDescription") or "").strip()
+
+    rows = []
+    if mat_ids:
+        rows = db.query(ProjectMaterial).filter(ProjectMaterial.material_management_id.in_(mat_ids)).order_by(ProjectMaterial.material_management_id.asc()).all()
+    elif po_no and desc:
+        q = db.query(ProjectMaterial).filter(ProjectMaterial.po_no == po_no, ProjectMaterial.materials_description == desc)
+        if site_id:
+            q = q.filter(ProjectMaterial.site_id == site_id)
+        rows = q.order_by(ProjectMaterial.material_management_id.asc()).all()
+
+    if not rows:
+        raise HTTPException(status_code=404, detail="Matching project material row not found")
+
+    # Set first matching row to exact new_qty and zero out any consolidated duplicate siblings so summed Qty matches
+    for idx, r in enumerate(rows):
+        r.request_qty = new_qty if idx == 0 else Decimal("0")
+
+    db.commit()
+    return {"success": True, "updated": len(rows), "qty": float(new_qty)}
+
+
 @router.get("/warehouse/min", summary="List Warehouse MIN site records from project_materials")
 def list_warehouse_min_records(
     db: Session = Depends(get_project_db),
@@ -4772,12 +4821,14 @@ def _resolve_srn_responsible(
     status_val: Optional[str],
     role_names: Optional[Dict[str, str]] = None,
     project_manager_name: Optional[str] = None,
+    saved_responsible: Optional[str] = None,
+    active_supervisors: Optional[set] = None,
 ) -> str:
     """
     Resolves the SRN Responsible column value strictly to active employee names:
       - BOQ Request Pending / BOQ Pending / Document Request Pending -> Project Manager name
       - Document Pending / Document To Be Process / E-Way Bill To Be Process -> I-Warehouse Manager name
-      - To Be Complete -> Supervisor name
+      - To Be Complete -> Assigned Supervisor name (if selected via Member tab), otherwise Project Manager name
       - To Be Return -> Warehouse Manager name
     """
     st = str(status_val or "").strip().lower()
@@ -4785,7 +4836,6 @@ def _resolve_srn_responsible(
     pm_name = str(project_manager_name or "").strip() or rn.get("project_manager") or ""
     iwh_name = rn.get("i_warehouse_manager") or ""
     wh_name = rn.get("warehouse_manager") or ""
-    sup_name = rn.get("supervisor") or ""
 
     if st in ("boq request pending", "boq pending", "document request pending", "document req pending"):
         return pm_name or "Project Manager"
@@ -4800,10 +4850,50 @@ def _resolve_srn_responsible(
     ):
         return iwh_name or "I-Warehouse Manager"
     if st in ("to be complete", "to be completed"):
-        return sup_name or "Supervisor"
+        saved_clean = str(saved_responsible or "").strip()
+        if saved_clean and active_supervisors and saved_clean.lower() in active_supervisors:
+            return saved_clean
+        return pm_name or "Project Manager"
     if st in ("to be return", "to be returned"):
         return wh_name or "Warehouse Manager"
     return ""
+
+
+def _get_active_supervisor_names(master_db: Optional[Session]) -> List[str]:
+    """Return active Supervisor employee names from Master `company_employee_details`."""
+    if master_db is None:
+        return []
+    names: List[str] = []
+    seen = set()
+    try:
+        import re as _re
+        from app.models.employee import CompanyEmployee
+        emps = master_db.query(
+            CompanyEmployee.employee_name,
+            CompanyEmployee.designation,
+            CompanyEmployee.status,
+        ).order_by(CompanyEmployee.employee_name.asc()).all()
+        for e in emps:
+            name = str(e.employee_name or "").strip()
+            if not name:
+                continue
+            stat_compact = _re.sub(r"[\s\-_]+", "", str(e.status or "").strip().lower())
+            is_active = (not stat_compact) or (stat_compact in ("active", "enabled"))
+            if not is_active:
+                continue
+            desig_compact = _re.sub(r"[\s\-_]+", "", str(e.designation or "").strip().lower())
+            if "supervisor" in desig_compact and name.lower() not in seen:
+                seen.add(name.lower())
+                names.append(name)
+    except Exception:
+        pass
+    return names
+
+
+@router.get("/srn/supervisors", summary="List active Supervisor employee names from Master DB")
+def list_active_srn_supervisors(master_db: Session = Depends(get_db)):
+    names = _get_active_supervisor_names(master_db)
+    return {"success": True, "data": names}
 
 
 @router.get("/srn", summary="List SRN items from indus_project_infra synced with GBPA infra_type=SRN")
@@ -4829,6 +4919,7 @@ def list_srn_infra_items(
     rows = q.order_by(IndusProjectInfra.infrastructure_management_id.desc()).all()
     by_po_site, by_po = _build_project_lookup_maps(db, master_db)
     role_names = _build_stn_role_name_map(master_db)
+    active_supervisors = {n.lower() for n in _get_active_supervisor_names(master_db)}
     resolve_infra_cat = _build_infra_category_resolver(db, master_db)
 
     dirty_commit = False
@@ -4848,7 +4939,13 @@ def list_srn_infra_items(
         else:
             st = r.status or "Document Request Pending"
         pm_name_for_row = str(pinfo.get("project_manager") or role_names.get("project_manager") or "").strip()
-        resolved_resp = _resolve_srn_responsible(st, role_names, pinfo.get("project_manager"))
+        resolved_resp = _resolve_srn_responsible(
+            st,
+            role_names,
+            pinfo.get("project_manager"),
+            saved_responsible=r.responsible,
+            active_supervisors=active_supervisors,
+        )
         if resolved_resp and (r.responsible or "").strip() != resolved_resp:
             r.responsible = resolved_resp
             dirty_commit = True
@@ -5243,6 +5340,7 @@ def update_srn_status(
     row_id = payload.get("id")
     srn_no = payload.get("srnNo") or payload.get("srn_no")
     req_status = payload.get("status")
+    explicit_resp = payload.get("responsible") or payload.get("supervisorName")
     received_by = payload.get("receivedBy") or payload.get("received_by") or payload.get("memberName")
     received_location = payload.get("receivedLocation") or payload.get("received_location") or payload.get("shipTo")
 
@@ -5259,7 +5357,25 @@ def update_srn_status(
         record = db.query(IndusProjectInfra).filter(IndusProjectInfra.document_number == str(srn_no).strip()).first()
 
     role_names = _build_stn_role_name_map(master_db)
-    resolved_resp = _resolve_srn_responsible(req_status, role_names)
+    active_supervisors = {n.lower() for n in _get_active_supervisor_names(master_db)}
+    pm_name_for_row = None
+    if record and (record.po_no or record.site_id):
+        by_po_site, by_po = _build_project_lookup_maps(db, master_db)
+        pk = str(record.po_no or "").strip().lower()
+        sk = str(record.site_id or "").strip().lower()
+        pinfo = by_po_site.get((pk, sk)) or by_po.get(pk) or {}
+        pm_name_for_row = pinfo.get("project_manager")
+
+    if explicit_resp and str(explicit_resp).strip():
+        resolved_resp = str(explicit_resp).strip()
+    else:
+        resolved_resp = _resolve_srn_responsible(
+            req_status,
+            role_names,
+            pm_name_for_row,
+            saved_responsible=(record.responsible if record else None),
+            active_supervisors=active_supervisors,
+        )
 
     if not record:
         record = IndusProjectInfra(

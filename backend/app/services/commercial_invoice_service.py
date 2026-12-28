@@ -291,11 +291,20 @@ class CommercialInvoiceService:
 
             po_no = p.po_no or f"PO-{p.project_id}"
             sales_row = sales_by_po.get(po_no.strip())
+            is_fresh_invoice_pending = t_low in ("to be submit", "invoice to be submit", "invoice to be raise", "wcc approved")
+            if sales_row and sales_row.voucher_number and sales_row.voucher_number.strip().lower() in received_invoices:
+                if is_fresh_invoice_pending:
+                    # Project was freshly routed into Invoice (e.g., from WCC Approval Pending):
+                    # do not reuse an already-received historical sales voucher; allocate a fresh Invoice No.
+                    sales_row = None
+                else:
+                    continue
+
             preferred_inv = sales_row.voucher_number.strip() if (sales_row and sales_row.voucher_number) else None
             invoice_no = _allocate_unique_invoice_no(preferred_inv)
 
-            # If this invoice or PO has already been moved to receipt_indus, exclude from invoice list
-            if (
+            # If this invoice or PO has already been moved to receipt_indus (and not freshly routed), exclude from invoice list
+            if not is_fresh_invoice_pending and (
                 invoice_no.strip().lower() in received_invoices
                 or (sales_row and sales_row.document_no and sales_row.document_no.strip().lower() in received_invoices)
                 or (po_no and po_no.strip().lower() in received_invoices)

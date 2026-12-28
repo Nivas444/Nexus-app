@@ -9438,7 +9438,10 @@ window.submitWccReceiptNoModal = async function() {
       showToast('Receipt submitted successfully! Routed to Invoice.');
     }
 
-    // 7. Return the user to the WCC page after successful submission and refresh the displayed data from the backend.
+    // 7. Return the user to the WCC page after successful submission and refresh WCC + Invoice live from the backend.
+    if (typeof loadCommercialInvoiceFromApi === 'function') {
+      loadCommercialInvoiceFromApi().catch(() => {});
+    }
     await backToWccList();
 
   } catch (err) {
@@ -9801,7 +9804,7 @@ async function loadCommercialInvoiceFromApi() {
             return;
           }
           const inReceivable = (typeof commercialReceivableData !== 'undefined' && Array.isArray(commercialReceivableData)) &&
-            commercialReceivableData.some(r => (live.poNo && r.poNo === live.poNo) || (live.invoiceNo && r.invoiceNo === live.invoiceNo));
+            commercialReceivableData.some(r => live.invoiceNo && r.invoiceNo === live.invoiceNo);
           if (inReceivable) {
             return;
           }
@@ -12110,7 +12113,7 @@ function resolveSrnResponsibleLabel(row) {
     return iwhName || 'I-Warehouse Manager';
   }
   if (st === 'to be complete' || st === 'to be completed') {
-    return supName || 'Supervisor';
+    return (row.projectManagerName || pmName || 'Project Manager');
   }
   if (st === 'to be return' || st === 'to be returned') {
     return whName || 'Warehouse Manager';
@@ -13971,25 +13974,28 @@ function renderApp() {
         const sId = window.selectedJmsSiteId || (parentRow ? (parentRow.siteId || 'IN-123456') : 'IN-123456');
         const sName = parentRow ? (parentRow.siteName || 'Guindy Hub') : 'Guindy Hub';
         const rId = parentRow && parentRow.id ? parentRow.id : '';
-        const poType = (parentRow && parentRow.poType) ? parentRow.poType : 'Capex';
+        const poBannerStr = typeof window.formatProjectPoBanner === 'function'
+          ? window.formatProjectPoBanner(parentRow || { poNo: pPo })
+          : `${pPo} (0-${(parentRow && parentRow.poType) ? parentRow.poType : 'Capex'})`;
+        const rawPoOnly = String(pPo || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
 
         bannerTitle.innerHTML = `
           <div class="project-details-banner-bar" style="width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 0 4px;">
             <div class="banner-item-with-copy" style="display: flex; align-items: center; gap: 8px;">
               <a href="#" onclick="openProjectInfoModal('${rId}'); return false;" class="banner-clickable-link" style="text-decoration: none !important; font-weight: 700; color: #ffffff; font-size: 1.05rem; cursor: pointer;" title="Open Project Details">${pId} / ${pType} / ${subType}</a>
-              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${pId} / ${pType} / ${subType}', event)" title="Copy Project Info" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
+              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${pId}', event)" title="Copy Project ID" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
                 <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 18px; height: 18px; display: block;">
               </button>
             </div>
             <div class="banner-item-with-copy" style="display: flex; align-items: center; gap: 8px;">
-              <a href="#" onclick="openPoCapexModal('${pPo} (${poType})'); return false;" class="banner-clickable-link" style="text-decoration: none !important; font-weight: 700; color: #ffffff; font-size: 1.05rem; cursor: pointer;" title="Open PO Details">${pPo} (${poType})</a>
-              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${pPo} (${poType})', event)" title="Copy PO Info" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
+              <a href="#" onclick="openPoCapexModal('${poBannerStr}'); return false;" class="banner-clickable-link" style="text-decoration: none !important; font-weight: 700; color: #ffffff; font-size: 1.05rem; cursor: pointer;" title="Open PO Details">${poBannerStr}</a>
+              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${rawPoOnly}', event)" title="Copy PO No" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
                 <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 18px; height: 18px; display: block;">
               </button>
             </div>
             <div class="banner-item-with-copy" style="display: flex; align-items: center; gap: 8px;">
               <a href="#" onclick="openSiteInfoModal('${sId} / ${sName}'); return false;" class="banner-clickable-link" style="text-decoration: none !important; font-weight: 700; color: #ffffff; font-size: 1.05rem; cursor: pointer;" title="Open Site Details">${sId} / ${sName}</a>
-              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${sId} / ${sName}', event)" title="Copy Site Info" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
+              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${sId}', event)" title="Copy Site ID" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
                 <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 18px; height: 18px; display: block;">
               </button>
             </div>
@@ -14004,27 +14010,28 @@ function renderApp() {
         const sId = parentRow ? (parentRow.siteId || 'IN-123456') : 'IN-123456';
         const sName = parentRow ? (parentRow.siteName || 'Guindy Hub') : 'Guindy Hub';
         const rId = parentRow && parentRow.id ? parentRow.id : '';
-        const revNo = (parentRow && (parentRow.poRevNo || parentRow.poRevisionNumber)) ? String(parentRow.poRevNo || parentRow.poRevisionNumber).trim() : '0';
-        const poTypeLabel = (parentRow && parentRow.poType) ? String(parentRow.poType).trim() : 'Opex';
-        const poBannerStr = `${pPo} (${revNo}-${poTypeLabel})`;
+        const poBannerStr = typeof window.formatProjectPoBanner === 'function'
+          ? window.formatProjectPoBanner(parentRow || { poNo: pPo })
+          : `${pPo} (${(parentRow && (parentRow.poRevNo || parentRow.poRevisionNumber)) || '0'}-${(parentRow && parentRow.poType) || 'Opex'})`;
+        const rawPoOnly = String(pPo || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
 
         bannerTitle.innerHTML = `
           <div class="project-details-banner-bar" style="width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 0 4px;">
             <div class="banner-item-with-copy" style="display: flex; align-items: center; gap: 8px;">
               <a href="#" onclick="openProjectInfoModal('${rId}'); return false;" class="banner-clickable-link" style="text-decoration: none !important; font-weight: 700; color: #ffffff; font-size: 1.05rem; cursor: pointer;" title="Open Project Details">${pId} / ${pType} / ${subType}</a>
-              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${pId} / ${pType} / ${subType}', event)" title="Copy Project Info" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
+              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${pId}', event)" title="Copy Project ID" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
                 <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 18px; height: 18px; display: block;">
               </button>
             </div>
             <div class="banner-item-with-copy" style="display: flex; align-items: center; gap: 8px;">
               <a href="#" onclick="openPoCapexModal('${poBannerStr}'); return false;" class="banner-clickable-link" style="text-decoration: none !important; font-weight: 700; color: #ffffff; font-size: 1.05rem; cursor: pointer;" title="Open PO Details">${poBannerStr}</a>
-              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${poBannerStr}', event)" title="Copy PO Info" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
+              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${rawPoOnly}', event)" title="Copy PO No" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
                 <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 18px; height: 18px; display: block;">
               </button>
             </div>
             <div class="banner-item-with-copy" style="display: flex; align-items: center; gap: 8px;">
               <a href="#" onclick="openSiteInfoModal('${sId} / ${sName}'); return false;" class="banner-clickable-link" style="text-decoration: none !important; font-weight: 700; color: #ffffff; font-size: 1.05rem; cursor: pointer;" title="Open Site Details">${sId} / ${sName}</a>
-              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${sId} / ${sName}', event)" title="Copy Site Info" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
+              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${sId}', event)" title="Copy Site ID" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
                 <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 18px; height: 18px; display: block;">
               </button>
             </div>
@@ -14039,27 +14046,28 @@ function renderApp() {
         const sId = parentRow ? (parentRow.siteId || 'IN-123456') : 'IN-123456';
         const sName = parentRow ? (parentRow.siteName || 'Guindy Hub') : 'Guindy Hub';
         const rId = parentRow && parentRow.id ? parentRow.id : '';
-        const revNo = (parentRow && (parentRow.poRevNo || parentRow.poRevisionNumber)) ? String(parentRow.poRevNo || parentRow.poRevisionNumber).trim() : '0';
-        const poTypeLabel = (parentRow && parentRow.poType) ? String(parentRow.poType).trim() : 'Opex';
-        const poBannerStr = `${pPo} (${revNo}-${poTypeLabel})`;
+        const poBannerStr = typeof window.formatProjectPoBanner === 'function'
+          ? window.formatProjectPoBanner(parentRow || { poNo: pPo })
+          : `${pPo} (${(parentRow && (parentRow.poRevNo || parentRow.poRevisionNumber)) || '0'}-${(parentRow && parentRow.poType) || 'Opex'})`;
+        const rawPoOnly = String(pPo || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
 
         bannerTitle.innerHTML = `
           <div class="project-details-banner-bar" style="width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 0 4px;">
             <div class="banner-item-with-copy" style="display: flex; align-items: center; gap: 8px;">
               <a href="#" onclick="openProjectInfoModal('${rId}'); return false;" class="banner-clickable-link" style="text-decoration: none !important; font-weight: 700; color: #ffffff; font-size: 1.05rem; cursor: pointer;" title="Open Project Details">${pId} / ${pType} / ${subType}</a>
-              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${pId} / ${pType} / ${subType}', event)" title="Copy Project Info" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
+              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${pId}', event)" title="Copy Project ID" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
                 <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 18px; height: 18px; display: block;">
               </button>
             </div>
             <div class="banner-item-with-copy" style="display: flex; align-items: center; gap: 8px;">
               <a href="#" onclick="openPoCapexModal('${poBannerStr}'); return false;" class="banner-clickable-link" style="text-decoration: none !important; font-weight: 700; color: #ffffff; font-size: 1.05rem; cursor: pointer;" title="Open PO Details">${poBannerStr}</a>
-              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${poBannerStr}', event)" title="Copy PO Info" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
+              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${rawPoOnly}', event)" title="Copy PO No" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
                 <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 18px; height: 18px; display: block;">
               </button>
             </div>
             <div class="banner-item-with-copy" style="display: flex; align-items: center; gap: 8px;">
               <a href="#" onclick="openSiteInfoModal('${sId} / ${sName}'); return false;" class="banner-clickable-link" style="text-decoration: none !important; font-weight: 700; color: #ffffff; font-size: 1.05rem; cursor: pointer;" title="Open Site Details">${sId} / ${sName}</a>
-              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${sId} / ${sName}', event)" title="Copy Site Info" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
+              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${sId}', event)" title="Copy Site ID" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
                 <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 18px; height: 18px; display: block;">
               </button>
             </div>
@@ -14201,28 +14209,29 @@ function renderApp() {
         const sName = activeRow.siteName || '';
 
         const projStr = `${pProjId} / ${pProjType} / ${pSubProjType}`;
-        const revNo = (activeRow.poRevNo || activeRow.poRevisionNumber) ? String(activeRow.poRevNo || activeRow.poRevisionNumber).trim() : '0';
-        const poCategory = (activeRow.poType === 'Capex') ? `${revNo}-Capex` : `${revNo}-Opex`;
-        const poStr = pPo.includes('(') ? pPo : `${pPo} ( ${poCategory} )`;
+        const rawPoOnly = String(pPo || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+        const poStr = typeof window.formatProjectPoBanner === 'function'
+          ? window.formatProjectPoBanner(activeRow)
+          : (pPo.includes('(') ? pPo : `${pPo} (0-${activeRow.poType || 'Opex'})`);
         const siteStr = `${sId} / ${sName}`;
 
         bannerTitle.innerHTML = `
           <div class="project-details-banner-bar" style="width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 0 4px;">
             <div class="banner-item-with-copy" style="display: flex; align-items: center; gap: 10px;">
               <a href="#" onclick="openProjectInfoModal('${activeRow.id || ''}'); return false;" class="banner-clickable-link" style="text-decoration: none !important; font-weight: 700; color: #ffffff; font-size: 1.12rem; cursor: pointer;" title="Open Details">${projStr}</a>
-              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${projStr}', event)" title="Copy" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
+              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${pProjId}', event)" title="Copy Project ID" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
                 <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 22px; height: 22px; display: block;">
               </button>
             </div>
             <div class="banner-item-with-copy" style="display: flex; align-items: center; gap: 10px;">
-              <a href="#" onclick="openPoCapexModal('${poStr}'); return false;" class="banner-clickable-link" style="text-decoration: none !important; font-weight: 700; color: #ffffff; font-size: 1.12rem; cursor: pointer;" title="Open Capex PO Details">${poStr}</a>
-              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${poStr}', event)" title="Copy" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
+              <a href="#" onclick="openPoCapexModal('${poStr}'); return false;" class="banner-clickable-link" style="text-decoration: none !important; font-weight: 700; color: #ffffff; font-size: 1.12rem; cursor: pointer;" title="Open PO Details">${poStr}</a>
+              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${rawPoOnly}', event)" title="Copy PO No" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
                 <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 22px; height: 22px; display: block;">
               </button>
             </div>
             <div class="banner-item-with-copy" style="display: flex; align-items: center; gap: 10px;">
               <a href="#" onclick="openSiteInfoModal('${siteStr}'); return false;" class="banner-clickable-link" style="text-decoration: none !important; font-weight: 700; color: #ffffff; font-size: 1.12rem; cursor: pointer;" title="Open Site Details">${siteStr}</a>
-              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${siteStr}', event)" title="Copy" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
+              <button type="button" class="btn-banner-copy" onclick="copyBannerText('${sId}', event)" title="Copy Site ID" style="background: transparent; border: none; cursor: pointer; padding: 0; display: inline-flex; align-items: center;">
                 <img src="icons/Copy (1).svg" alt="Copy" style="filter: brightness(0) invert(1); width: 22px; height: 22px; display: block;">
               </button>
             </div>
@@ -16152,29 +16161,75 @@ function renderCompanyHrFooter() {
 // ==========================================================================
 // 3B. PROJECTS MODULE RENDERERS
 // ==========================================================================
+window.formatProjectPoBanner = function(row) {
+  const r = row || {};
+  const rawPo = String(r.poNo || r.po_no || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+  const findMatch = () => {
+    const pools = [];
+    if (typeof commercialWorklistData !== 'undefined' && Array.isArray(commercialWorklistData)) pools.push(commercialWorklistData);
+    if (typeof pmStatusDataStore !== 'undefined' && Array.isArray(pmStatusDataStore)) pools.push(pmStatusDataStore);
+    if (typeof projectsMainData !== 'undefined' && Array.isArray(projectsMainData)) pools.push(projectsMainData);
+    const poLow = rawPo.toLowerCase();
+    for (const pool of pools) {
+      const m = pool.find(item =>
+        (poLow && String(item.poNo || item.po_no || '').replace(/\s*\([^)]*\)\s*$/, '').trim().toLowerCase() === poLow) ||
+        (r.id && String(item.id) === String(r.id))
+      );
+      if (m && (m.poType || m.po_type || m.poRevNo || m.poRevisionNumber)) return m;
+    }
+    return null;
+  };
+  let rawPoType = String(r.poType || r.po_type || '').trim();
+  let rawRev = String(r.poRevNo ?? r.poRevisionNumber ?? r.po_revision_number ?? '').trim();
+  if (!rawPoType || !rawRev) {
+    const m = findMatch();
+    if (m) {
+      if (!rawPoType) rawPoType = String(m.poType || m.po_type || '').trim();
+      if (!rawRev) rawRev = String(m.poRevNo ?? m.poRevisionNumber ?? m.po_revision_number ?? '').trim();
+    }
+  }
+  // Strip any leading "0-" if stored inside po_type
+  const revFromType = rawPoType.match(/^(\d+)\s*-\s*(.+)$/);
+  if (revFromType) {
+    if (!rawRev) rawRev = revFromType[1].trim();
+    rawPoType = revFromType[2].trim();
+  }
+  const revNo = rawRev || '0';
+  const lowType = rawPoType.toLowerCase();
+  const poTypeLabel = lowType.includes('capex')
+    ? 'Capex'
+    : (lowType.includes('opex') ? 'Opex' : rawPoType);
+  if (!rawPo) return '';
+  return poTypeLabel ? `${rawPo} (${revNo}-${poTypeLabel})` : rawPo;
+};
+
 window.copyBannerText = function(text, event) {
   if (event) {
     event.stopPropagation();
     event.preventDefault();
   }
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(() => {
-      showToast(`Copied: ${text}`);
-    }).catch(() => {
-      showToast(`Copied: ${text}`);
-    });
-  } else {
+  const str = String(text ?? '').trim();
+  if (!str) return;
+  const fallbackCopy = () => {
     const textarea = document.createElement('textarea');
-    textarea.value = text;
+    textarea.value = str;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
     document.body.appendChild(textarea);
+    textarea.focus();
     textarea.select();
     try {
       document.execCommand('copy');
-      showToast(`Copied: ${text}`);
-    } catch (err) {
-      showToast(`Copied: ${text}`);
-    }
+    } catch (err) {}
     document.body.removeChild(textarea);
+    showToast(`Copied: ${str}`);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(str).then(() => {
+      showToast(`Copied: ${str}`);
+    }).catch(fallbackCopy);
+  } else {
+    fallbackCopy();
   }
 };
 
@@ -16420,7 +16475,11 @@ window.openPmProjectDetailsModal = function(rowId) {
   if (lblProject) lblProject.textContent = `${pId} / ${pType} / ${subType}`;
 
   const lblPo = document.getElementById('lblPmHeaderPoInfo');
-  if (lblPo) lblPo.textContent = `${poNum} (${poCategory})`;
+  if (lblPo) {
+    lblPo.textContent = typeof window.formatProjectPoBanner === 'function'
+      ? window.formatProjectPoBanner(row)
+      : `${poNum} (${poCategory})`;
+  }
 
   const lblSite = document.getElementById('lblPmHeaderSiteInfo');
   if (lblSite) lblSite.textContent = `${sId} / ${sName}`;
@@ -16621,23 +16680,14 @@ window.copyPmHeaderValue = function(fieldKey, label) {
   if (!activePmModalRow) return;
   let textToCopy = '';
   if (fieldKey === 'projectId') {
-    textToCopy = activePmModalRow.projectId || 'PRJ-2026-001';
+    textToCopy = String(activePmModalRow.projectId || '').trim();
   } else if (fieldKey === 'poNo') {
-    textToCopy = activePmModalRow.poNo || '4500128934';
+    textToCopy = String(activePmModalRow.poNo || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
   } else if (fieldKey === 'siteId') {
-    textToCopy = activePmModalRow.siteId || 'IN-123456';
+    textToCopy = String(activePmModalRow.siteId || '').trim();
   }
-
   if (textToCopy) {
-    if (navigator && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      navigator.clipboard.writeText(textToCopy).then(() => {
-        showToast(`Copied ${label}: ${textToCopy}`);
-      }).catch(() => {
-        showToast(`Copied ${label}: ${textToCopy}`);
-      });
-    } else {
-      showToast(`Copied ${label}: ${textToCopy}`);
-    }
+    window.copyBannerText(textToCopy);
   }
 };
 
@@ -19074,7 +19124,9 @@ window.openPmMaterialsDetailModal = async function(rowId) {
 
   const poInfo = document.getElementById('lblPmMatHeaderPoInfo');
   if (poInfo) {
-    poInfo.textContent = `${row.poNo || ''} (0-Opex)`;
+    poInfo.textContent = typeof window.formatProjectPoBanner === 'function'
+      ? window.formatProjectPoBanner(projMatch ? { ...projMatch, ...row, poType: row.poType || projMatch.poType, poRevNo: row.poRevNo || projMatch.poRevNo } : row)
+      : (row.poNo || '');
   }
 
   const siteInfo = document.getElementById('lblPmMatHeaderSiteInfo');
@@ -19145,6 +19197,7 @@ window.openPmMaterialsDetailModal = async function(rowId) {
     : (pmMaterialsDetailStore[row.id] || []);
   window.currentPmMaterialItems = pmMaterialsDetailStore[row.id];
   window.activePmMaterialDetailFilters = {};
+  window._pmMatDetailEditing = false;
 
   renderPmMaterialDetailTable();
 
@@ -19164,11 +19217,102 @@ window.closePmMaterialsDetailModal = function() {
   if (overlay) overlay.style.display = 'none';
   window.activePmMaterialModalRow = null;
   window.activePmMaterialItemName = null;
+  window._pmMatDetailEditing = false;
+};
+
+window.togglePmMaterialDetailEditMode = async function() {
+  const allItems = window.currentPmMaterialItems || [];
+  const selectedRows = allItems.filter(it => !!it.selected && !it.highlighted);
+
+  if (!window._pmMatDetailEditing) {
+    if (selectedRows.length === 0) {
+      if (typeof showToast === 'function') showToast('Please select a row to edit Qty.');
+      return;
+    }
+    window._pmMatDetailEditing = true;
+    renderPmMaterialDetailTable();
+    const firstInput = document.querySelector('#tblPmMaterialDetailsBody .pm-mat-qty-input');
+    if (firstInput) {
+      firstInput.focus();
+      firstInput.select();
+    }
+    return;
+  }
+
+  // Save edited Qty values to table and Project DB
+  const inputs = Array.from(document.querySelectorAll('#tblPmMaterialDetailsBody .pm-mat-qty-input'));
+  const modalRow = window.activePmMaterialModalRow || {};
+  const token = (typeof getAuthToken === 'function' ? getAuthToken() : '') || localStorage.getItem('nexus_token') || sessionStorage.getItem('nexus_token') || '';
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  let savedCount = 0;
+  for (const inp of inputs) {
+    const itemId = inp.getAttribute('data-item-id');
+    const parsed = parseFloat(String(inp.value || '').replace(/,/g, '').trim());
+    if (isNaN(parsed) || parsed < 0) {
+      if (typeof showToast === 'function') showToast('Please enter a valid Qty.');
+      inp.focus();
+      return;
+    }
+    const item = allItems.find(it => String(it.id) === String(itemId));
+    if (!item) continue;
+
+    const formatted = parsed.toFixed(2);
+    item.qty = formatted;
+    item.selected = false;
+
+    // Also keep raw items synchronized for the inner Item Description -> Item Name tab
+    if (Array.isArray(window.currentPmMaterialRawItems)) {
+      const descLow = String(item.materialsDescription || item.materialName || '').trim().toLowerCase();
+      let firstMatched = true;
+      window.currentPmMaterialRawItems.forEach(rawIt => {
+        if (String(rawIt.materialsDescription || rawIt.materialName || '').trim().toLowerCase() === descLow) {
+          rawIt.qty = firstMatched ? formatted : '0.00';
+          firstMatched = false;
+        }
+      });
+    }
+
+    const matIds = Array.from(new Set(
+      (Array.isArray(item._materialManagementIds) && item._materialManagementIds.length > 0
+        ? item._materialManagementIds
+        : [item.materialManagementId]
+      ).filter(v => v !== undefined && v !== null)
+    ));
+    try {
+      const res = await fetch('/api/v1/commercial/projects/materials/update-qty', {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({
+          materialManagementIds: matIds,
+          poNo: modalRow.poNo || '',
+          siteId: modalRow.siteId || '',
+          materialsDescription: item.materialsDescription || '',
+          qty: parsed
+        })
+      });
+      if (res.ok) savedCount += 1;
+    } catch (err) {
+      console.warn('Error saving edited material Qty:', err);
+    }
+  }
+
+  window._pmMatDetailEditing = false;
+  if (modalRow.id && typeof pmMaterialsDetailStore !== 'undefined') {
+    pmMaterialsDetailStore[modalRow.id] = allItems;
+  }
+  renderPmMaterialDetailTable();
+  if (typeof showToast === 'function') {
+    showToast(savedCount > 0 ? 'Qty updated successfully!' : 'Qty updated in table.');
+  }
 };
 
 window.renderPmMaterialDetailTable = function() {
   const tbody = document.getElementById('tblPmMaterialDetailsBody');
   const tickBtn = document.getElementById('btnPmMatDetailTick');
+  const editBtn = document.getElementById('btnPmMatDetailEdit');
+  const editIcon = document.getElementById('imgPmMatDetailEditIcon');
   const submitWrap = document.getElementById('pmMatDetailSubmitContainer');
   if (!tbody) return;
 
@@ -19196,47 +19340,53 @@ window.renderPmMaterialDetailTable = function() {
   }
 
   const hasSelected = allItems.some(it => !!it.selected && !it.highlighted);
+  if (!hasSelected && window._pmMatDetailEditing) {
+    window._pmMatDetailEditing = false;
+  }
+  if (editBtn) {
+    editBtn.style.display = (hasSelected || window._pmMatDetailEditing) ? 'inline-flex' : 'none';
+    editBtn.title = window._pmMatDetailEditing ? 'Save Qty' : 'Edit Qty';
+    editBtn.setAttribute('aria-label', window._pmMatDetailEditing ? 'Save Qty' : 'Edit Qty');
+  }
+  if (editIcon) {
+    editIcon.src = window._pmMatDetailEditing ? 'icons/Save.svg' : 'icons/Edit.svg';
+    editIcon.alt = window._pmMatDetailEditing ? 'Save' : 'Edit';
+  }
   if (tickBtn) {
-    tickBtn.style.display = hasSelected ? 'inline-flex' : 'none';
+    tickBtn.style.display = (hasSelected && !window._pmMatDetailEditing) ? 'inline-flex' : 'none';
   }
 
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 32px; color: #64748b; font-size: 0.95rem;">No material items available.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="4" style="text-align: center; padding: 32px; color: #64748b; font-size: 0.95rem;">No material items available.</td></tr>`;
     if (submitWrap) submitWrap.style.display = 'none';
     return;
   }
 
   const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const fmtMoney = (n) => {
-    const num = parseFloat(String(n ?? '0').replace(/,/g, '').trim());
-    if (isNaN(num)) return '0.00';
-    return num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  };
 
   tbody.innerHTML = filtered.map(item => {
     const rawQty = parseFloat(String(item.qty ?? '0').replace(/,/g, '').trim());
-    const qtyNum = !isNaN(rawQty) ? rawQty : 0;
     const formattedQty = !isNaN(rawQty) ? rawQty.toFixed(2) : (item.qty || '0.00');
-    const rateNum = parseFloat(String(item.rate ?? '0').replace(/,/g, '').trim()) || 0;
-    const amtNum = qtyNum * rateNum;
     const isSelected = !!item.selected;
     const isHighlighted = !!item.highlighted;
+    const isEditingRow = !!window._pmMatDetailEditing && isSelected && !isHighlighted;
     const desc = String(item.materialsDescription || item.materialName || '').trim();
     const rowBg = isHighlighted
       ? 'background-color: #dcfce7 !important;'
       : (isSelected ? 'background-color: rgba(0, 203, 160, 0.08) !important;' : 'background-color: #ffffff;');
+    const qtyCellHtml = isEditingRow
+      ? `<input type="number" step="any" min="0" class="pm-mat-qty-input" data-item-id="${esc(item.id)}" value="${esc(formattedQty)}" onclick="event.stopPropagation()" style="width: 92px; height: 30px; text-align: right; border: 1.5px solid #0454e4; border-radius: 6px; padding: 0 8px; font-weight: 600; color: #0f172a; outline: none;">`
+      : formattedQty;
     return `
       <tr class="${isSelected ? 'row-selected' : ''} ${isHighlighted ? 'row-highlighted' : ''}" style="border-bottom: 1px solid #e2e8f0; ${rowBg}">
-        <td class="td-select" style="width: 7%; text-align: center !important; vertical-align: middle; padding: 10px 6px;">
+        <td class="td-select" style="width: 10%; text-align: center !important; vertical-align: middle; padding: 10px 6px;">
           ${isHighlighted ? '' : `<div class="radio-select-indicator ${isSelected ? 'selected' : ''}" onclick="togglePmMaterialItemRowSelect('${String(item.id).replace(/'/g, "\\'")}')" aria-label="Select row" style="margin: 0 auto; cursor: pointer;"></div>`}
         </td>
-        <td style="width: 45%; text-align: left !important; vertical-align: middle; padding: 10px 10px; font-weight: 500; color: #0454e4; white-space: normal; word-break: break-word;" title="${esc(desc)}">
+        <td style="width: 58%; text-align: left !important; vertical-align: middle; padding: 10px 10px; font-weight: 500; color: #0454e4; white-space: normal; word-break: break-word;" title="${esc(desc)}">
           <a href="#" class="clickable-project-link" data-item-desc="${esc(desc)}" onclick="event.stopPropagation(); openPmMaterialItemDetailModal(this.dataset.itemDesc); return false;" style="color: #0454e4; font-weight: 600; text-decoration: none; cursor: pointer;">${esc(desc)}</a>
         </td>
-        <td style="width: 10%; text-align: center !important; vertical-align: middle; padding: 10px 6px; color: #334155;">${esc(item.uom || '')}</td>
-        <td style="width: 12%; text-align: right !important; vertical-align: middle; padding: 10px 8px; font-weight: 600; color: #0f172a;">${formattedQty}</td>
-        <td style="width: 13%; text-align: right !important; vertical-align: middle; padding: 10px 8px; color: #1e293b;">${fmtMoney(rateNum)}</td>
-        <td style="width: 13%; text-align: right !important; vertical-align: middle; padding: 10px 8px; font-weight: 600; color: #0f172a;">${fmtMoney(amtNum)}</td>
+        <td style="width: 14%; text-align: center !important; vertical-align: middle; padding: 10px 6px; color: #334155;">${esc(item.uom || '')}</td>
+        <td style="width: 18%; text-align: right !important; vertical-align: middle; padding: 10px 8px; font-weight: 600; color: #0f172a;">${qtyCellHtml}</td>
       </tr>
     `;
   }).join('');
@@ -19862,23 +20012,14 @@ window.copyPmMatHeaderValue = function(fieldKey, label) {
   const row = window.activePmMaterialModalRow;
   let textToCopy = '';
   if (fieldKey === 'projectInfo') {
-    textToCopy = `${row.projectId || 'PRJ-2026-001'} / ${row.projectType || 'New Build'} / ${row.subProjectType || 'Civil Foundation'}`;
+    textToCopy = String(row.projectId || '').trim();
   } else if (fieldKey === 'poNo') {
-    textToCopy = `${row.poNo || 'PO-2026-001'} (0-Opex)`;
+    textToCopy = String(row.poNo || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
   } else if (fieldKey === 'siteInfo') {
-    textToCopy = `${row.siteId || 'IN-123456'} / ${row.siteName || 'Guindy Hub'}`;
+    textToCopy = String(row.siteId || '').trim();
   }
-
   if (textToCopy) {
-    if (navigator && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      navigator.clipboard.writeText(textToCopy).then(() => {
-        showToast(`Copied ${label}: ${textToCopy}`);
-      }).catch(() => {
-        showToast(`Copied ${label}: ${textToCopy}`);
-      });
-    } else {
-      showToast(`Copied ${label}: ${textToCopy}`);
-    }
+    window.copyBannerText(textToCopy);
   }
 };
 
@@ -40082,6 +40223,10 @@ function loadWorklistDataset() {
         const s = (item.projectStatus || item.status || '').trim();
         return !s || s === 'New' || s === 'Pending';
       });
+      if (typeof loadCommercialProjectsFromApi === 'function' && !window._fetchingCommercialProjects) {
+        window._fetchingCommercialProjects = true;
+        loadCommercialProjectsFromApi().finally(() => { window._fetchingCommercialProjects = false; });
+      }
       currentDataset = pendingProjects.map(item => {
         const liveAgeing = computeDynamicPoAgeing(item.date || item.poDate || item.po_date);
         item.ageing = liveAgeing;
@@ -40930,36 +41075,30 @@ window.openSrnMemberModal = async function() {
   modal.style.display = 'block';
   overlay.style.display = 'flex';
 
-  const firstRow = selectedRows[0];
-  const siteId = firstRow ? (firstRow.siteId || firstRow.siteName || '') : '';
-  const poNo = firstRow ? (firstRow.poNo || firstRow.projectId || '') : '';
-  const renderOpts = (members) => {
+  const renderOpts = (supervisors) => {
     if (!selMember) return;
     const esc = v => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    selMember.innerHTML = (members.length > 0 ? '<option value="">Select Member</option>' : '<option value="">No members assigned</option>') +
-      members.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+    selMember.innerHTML = (supervisors.length > 0 ? '<option value="">Select Name</option>' : '<option value="">No active supervisors found</option>') +
+      supervisors.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
   };
 
-  let members = [];
+  let supervisors = [];
   if (selMember) {
-    selMember.innerHTML = '<option value="">Loading Members...</option>';
+    selMember.innerHTML = '<option value="">Loading Supervisors...</option>';
   }
 
   try {
-    const params = new URLSearchParams();
-    if (poNo) params.set('po_no', poNo);
-    if (siteId) params.set('site_id', siteId);
-    const res = await fetch(`/api/v1/commercial/dpr/members?${params.toString()}`, { cache: 'no-store' });
+    const res = await fetch('/api/v1/commercial/srn/supervisors', { cache: 'no-store' });
     if (res.ok) {
       const json = await res.json();
       if (Array.isArray(json.data) && json.data.length > 0) {
-        members = json.data.map(m => m.name || m.employeeName).filter(Boolean);
+        supervisors = json.data.map(n => String(n || '').trim()).filter(Boolean);
       }
     }
   } catch (e) {
-    console.warn('Error fetching DPR members for SRN:', e);
+    console.warn('Error fetching active supervisors for SRN:', e);
   }
-  renderOpts([...new Set(members)]);
+  renderOpts([...new Set(supervisors)]);
 };
 
 window.closeSrnMemberModal = function() {
@@ -40971,18 +41110,58 @@ window.closeSrnMemberModal = function() {
   window._selectedSrnMemberName = '';
 };
 
-window.submitSrnMemberStep = function() {
+window.submitSrnMemberStep = async function() {
   const selMember = document.getElementById('selSrnMemberName');
-  const memberName = selMember ? selMember.value.trim() : '';
-  if (!memberName) {
-    showToast('Please select a Member.');
+  const supervisorName = selMember ? selMember.value.trim() : '';
+  if (!supervisorName) {
+    showToast('Please select a Name.');
     if (selMember) selMember.focus();
     return;
   }
-  window._selectedSrnMemberName = memberName;
-  const memModal = document.getElementById('modalSrnMember');
-  if (memModal) memModal.style.display = 'none';
-  openSrnShipToModal();
+
+  const targetRows = window._pendingSrnCompleteRows || (currentDataset || []).filter(r => {
+    if (!r.selected) return false;
+    const s = String(r.status || '').trim().toLowerCase();
+    return s === 'to be complete' || s === 'to be completed';
+  });
+  if (!targetRows || targetRows.length === 0) {
+    closeSrnMemberModal();
+    return;
+  }
+
+  for (const row of targetRows) {
+    row.responsible = supervisorName;
+    row.isResponsibleProjectManager = false;
+    row.selected = false;
+
+    const storeRow = (worklistSrnData || []).find(sr => String(sr.id) === String(row.id));
+    if (storeRow) {
+      storeRow.responsible = supervisorName;
+      storeRow.isResponsibleProjectManager = false;
+      storeRow.selected = false;
+    }
+
+    try {
+      await fetch('/api/v1/commercial/srn/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: row.id,
+          srnNo: row.srnNo,
+          status: row.status || 'To Be Complete',
+          responsible: supervisorName
+        })
+      });
+    } catch (e) {
+      console.warn('API error updating SRN responsible supervisor:', e);
+    }
+  }
+
+  closeSrnMemberModal();
+  applyFiltersAndRender();
+  renderWorklistToolbar();
+  updateWorklistSubmitVisibility();
+  showToast(`Assigned ${supervisorName} as Responsible.`);
 };
 
 window.handleSrnShipToChange = function() {
@@ -44816,8 +44995,8 @@ function renderWorklistToolbar() {
     });
     const hasStnTakenSelected = isStn && (currentDataset || []).some(r => r.selected && !r.isPermanentHighlighted && String(r.status || '').trim().toLowerCase() === 'taken');
     const hasDispatchedOrCompleteSelected = isStn
-      ? (currentDataset || []).some(r => r.selected && r.status === 'Dispatched')
-      : (currentDataset || []).some(r => r.selected && (r.status === 'To Be Complete' || r.status === 'To Be Completed'));
+      ? (currentDataset || []).some(r => r.selected && String(r.status || '').trim().toLowerCase() === 'dispatched')
+      : (currentDataset || []).some(r => r.selected && ['to be complete', 'to be completed'].includes(String(r.status || '').trim().toLowerCase()));
     toolbar.innerHTML = `
       <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;"></div>
       <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto;">
@@ -67217,7 +67396,16 @@ function showToast(message) {
   const toast = document.getElementById('homeToast');
   if (!toast) return;
 
-  toast.textContent = message;
+  const msg = String(message ?? '').replace(/&bull;/gi, '•').trim();
+  if (!msg) return;
+
+  // Suppress noisy navigation/tab/page switching notifications
+  if (/^(switched to|navigated to|returned to|viewing\b|opened\b)/i.test(msg) ||
+      /\b(tab|modal|popup|view|page)\s+(opened|closed)\.?$/i.test(msg)) {
+    return;
+  }
+
+  toast.textContent = msg;
   toast.classList.add('show');
 
   if (toastTimeout) clearTimeout(toastTimeout);

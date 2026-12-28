@@ -450,6 +450,10 @@ class CommercialProjectService:
 
 
 
+            poRevNo=str(p.po_revision_number).strip() if p.po_revision_number is not None and str(p.po_revision_number).strip() != "" else "0",
+
+
+
             poAmount=float(p.po_amount) if p.po_amount is not None else 0.0,
 
 
@@ -2872,6 +2876,7 @@ class CommercialProjectService:
                 tp.project_type,
                 tp.sub_project_type,
                 tp.po_type,
+                tp.po_revision_number,
                 tp.po_date,
                 tp.completion_date,
                 tp.current_task,
@@ -2897,7 +2902,7 @@ class CommercialProjectService:
         for r in rows:
             (
                 first_po_id, po_no, site_id, customer_name, total_amount, line_count, first_created_at,
-                project_id, project_code, site_name, project_type, sub_project_type, po_type,
+                project_id, project_code, site_name, project_type, sub_project_type, po_type, po_revision_number,
                 po_date, completion_date, current_task, project_status, support_required, pending_with, remarks,
                 po_amendment_ref_id, po_reference_number, wcc_no, wcc_submission_date, receipt_no,
                 total_jms_qty
@@ -2976,6 +2981,7 @@ class CommercialProjectService:
                 "projectType": project_type or "",
                 "subProjectType": sub_project_type or "",
                 "poType": po_type or "",
+                "poRevNo": str(po_revision_number).strip() if po_revision_number is not None and str(po_revision_number).strip() != "" else "0",
                 "supportRequired": support_required or "",
                 "pendingWith": pending_with or "",
                 "remarks": remarks or "",

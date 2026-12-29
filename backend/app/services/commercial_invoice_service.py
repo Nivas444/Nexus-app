@@ -475,9 +475,19 @@ class CommercialInvoiceService:
             else:
                 deduction_amt = 5000.0
 
-            # 3. Deduction Subtab Details (from receipt_indus table)
+            # 3. Deduction / Indus / M1 columns (from receipt_indus table)
             tds_sub = float(r.tds) if r.tds is not None else deduction_amt
-            dn_sub = float(r.dn_amount) if r.dn_amount is not None else 0.0
+            raw_hold_or_dn = float(r.dn_amount) if r.dn_amount is not None else 0.0
+            dn_rem_low = str(r.dn_remarks or "").strip().lower()
+            if "debit note" in dn_rem_low:
+                dn_sub = raw_hold_or_dn
+                hold_sub = 0.0
+            elif dn_rem_low:
+                dn_sub = 0.0
+                hold_sub = raw_hold_or_dn
+            else:
+                dn_sub = raw_hold_or_dn
+                hold_sub = 0.0
             discount_sub = float(r.treds_discount_amount) if r.treds_discount_amount is not None else 0.0
             treds_fee_sub = float(r.treds_processing_fee) if r.treds_processing_fee is not None else 0.0
 
@@ -534,6 +544,8 @@ class CommercialInvoiceService:
                 rawDnAmount=dn_sub,
                 discount=format_currency_inr(discount_sub),
                 rawDiscount=discount_sub,
+                holdAmount=format_currency_inr(hold_sub),
+                rawHoldAmount=hold_sub,
                 tredsFee=format_currency_inr(treds_fee_sub),
                 rawTredsFee=treds_fee_sub,
                 receivedDate=received_date_str

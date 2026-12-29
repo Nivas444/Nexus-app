@@ -10720,12 +10720,14 @@ async function loadCommercialReceivableFromApi() {
               rawIgst: live.rawIgst,
               tds: live.tds,
               rawTds: live.rawTds,
-              dnAmount: live.dnAmount,
-              rawDnAmount: live.rawDnAmount,
-              discount: live.discount,
-              rawDiscount: live.rawDiscount,
-              tredsFee: live.tredsFee,
-              rawTredsFee: live.rawTredsFee,
+              dnAmount: live.dnAmount || (typeof formatJmsSum === 'function' ? formatJmsSum(live.rawDnAmount || 0) : "0.00"),
+              rawDnAmount: Number(live.rawDnAmount || 0),
+              discount: live.discount || (typeof formatJmsSum === 'function' ? formatJmsSum(live.rawDiscount || 0) : "0.00"),
+              rawDiscount: Number(live.rawDiscount || 0),
+              holdAmount: live.holdAmount || (typeof formatJmsSum === 'function' ? formatJmsSum(live.rawHoldAmount || 0) : "0.00"),
+              rawHoldAmount: Number(live.rawHoldAmount || 0),
+              tredsFee: live.tredsFee || (typeof formatJmsSum === 'function' ? formatJmsSum(live.rawTredsFee || 0) : "0.00"),
+              rawTredsFee: Number(live.rawTredsFee || 0),
               receivedDate: live.receivedDate
             });
           }
@@ -11226,57 +11228,8 @@ window.submitReceivableInvoiceAmountModal = function() {
 };
 
 window.openReceivableDeductionModal = function(rowId) {
-  selectedReceivableRowId = rowId;
-  const overlay = document.getElementById('sideFormOverlay');
-  const panel = document.getElementById('receivableDeductionPanel');
-  if (!overlay || !panel) return;
-
-  document.querySelectorAll('.side-form-card').forEach(card => card.style.display = 'none');
-
-  const row = (currentDataset || []).find(r => String(r.id) === String(rowId)) || (commercialReceivableData || []).find(r => String(r.id) === String(rowId)) || defaultReceivableItems[0];
-
-  const lblTotal = document.getElementById('lblReceivableDeductionModalTotal');
-  if (lblTotal) {
-    lblTotal.textContent = row.deduction || (typeof formatJmsSum === 'function' ? formatJmsSum(row.rawDeduction || 5000) : "5,000.00");
-  }
-
-  // Deduction subtab details sourced from receipt_indus table
-  const rawDed = (row.rawDeduction !== undefined && row.rawDeduction !== null) ? Number(row.rawDeduction) : 5000;
-  const tds = (row.rawTds !== undefined && row.rawTds !== null) ? Number(row.rawTds) : (rawDed * 0.50);
-  const dn = (row.rawDnAmount !== undefined && row.rawDnAmount !== null) ? Number(row.rawDnAmount) : (rawDed * 0.25);
-  const discount = (row.rawDiscount !== undefined && row.rawDiscount !== null) ? Number(row.rawDiscount) : (rawDed * 0.15);
-  const tredsFee = (row.rawTredsFee !== undefined && row.rawTredsFee !== null) ? Number(row.rawTredsFee) : (rawDed * 0.10);
-
-  const inpTds = document.getElementById('inpRecvDedTds');
-  if (inpTds) {
-    inpTds.value = Number(tds).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    inpTds.readOnly = true;
-    inpTds.oninput = null;
-  }
-
-  const inpDn = document.getElementById('inpRecvDedDn');
-  if (inpDn) {
-    inpDn.value = Number(dn).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    inpDn.readOnly = true;
-    inpDn.oninput = null;
-  }
-
-  const inpDiscount = document.getElementById('inpRecvDedDiscount');
-  if (inpDiscount) {
-    inpDiscount.value = Number(discount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    inpDiscount.readOnly = true;
-    inpDiscount.oninput = null;
-  }
-
-  const inpTreds = document.getElementById('inpRecvDedTredsFee');
-  if (inpTreds) {
-    inpTreds.value = Number(tredsFee).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    inpTreds.readOnly = true;
-    inpTreds.oninput = null;
-  }
-
-  panel.style.display = 'block';
-  overlay.style.display = 'flex';
+  // Deduction tab removed; DN Amount, Discount, Hold Amount, and Treds Fees are shown directly as table columns.
+  return;
 };
 
 window.closeReceivableDeductionModal = function() {
@@ -19900,6 +19853,7 @@ window.loadWmStnFromApi = async function() {
     const json = await resp.json();
     if (json && json.success && Array.isArray(json.items)) {
       wmStnDataStore = json.items.filter(item => String(item.status || '').trim().toLowerCase() !== 'completed');
+      try { sessionStorage.setItem('nexus_wm_stn_data', JSON.stringify(wmStnDataStore)); } catch (e) {}
       if (currentWorklistView === 'stn') {
         currentDataset = wmStnDataStore.map(item => ({ ...item }));
         filteredDataset = [...currentDataset];
@@ -19924,6 +19878,7 @@ window.loadWmSrnFromApi = async function() {
     const json = await resp.json();
     if (json && json.success && Array.isArray(json.items)) {
       wmSrnDataStore = json.items.filter(item => String(item.status || '').trim().toLowerCase() !== 'completed');
+      try { sessionStorage.setItem('nexus_wm_srn_data', JSON.stringify(wmSrnDataStore)); } catch (e) {}
       if (currentWorklistView === 'srn') {
         currentDataset = wmSrnDataStore.map(item => ({ ...item }));
         filteredDataset = [...currentDataset];
@@ -29165,83 +29120,27 @@ let wmMtnDataStore = [
   }
 ];
 
-let wmStnDataStore = [
-  {
-    id: 'wm-stn-1',
-    selected: false,
-    siteName: 'Indus Tower Site Delta-8',
-    stnNo: 'STN-2026-001',
-    projectId: 'PRJ-IND-4091',
-    projectManager: 'Nivas Kumar',
-    infraCategory: 'Electrical',
-    qty: 250.00,
-    ageing: '2 Days',
-    status: 'To Be Dispatch'
-  },
-  {
-    id: 'wm-stn-2',
-    selected: false,
-    siteName: 'Vi Telemetry Hub Kolhapur',
-    stnNo: 'STN-2026-002',
-    projectId: 'PRJ-IND-4093',
-    projectManager: 'Anand Verma',
-    infraCategory: 'Civil & Tower',
-    qty: 75.00,
-    ageing: '5 Days',
-    status: 'To Be Receive'
-  },
-  {
-    id: 'wm-stn-3',
-    selected: false,
-    siteName: 'Airtel Micro Hub Nagpur',
-    stnNo: 'STN-2026-003',
-    projectId: 'PRJ-IND-4096',
-    projectManager: 'Priya Sharma',
-    infraCategory: 'Optical Fiber',
-    qty: 120.00,
-    ageing: '1 Day',
-    status: 'To Be Dispatch'
-  }
-];
+let wmStnDataStore = (function() {
+  try {
+    const cached = sessionStorage.getItem('nexus_wm_stn_data');
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) {}
+  return [];
+})();
 
-let wmSrnDataStore = [
-  {
-    id: 'wm-srn-1',
-    selected: false,
-    siteName: 'Indus Tower Site Delta-8',
-    srnNo: 'SRN-2026-001',
-    projectId: 'PRJ-IND-4091',
-    projectManager: 'Nivas Kumar',
-    infraCategory: 'Electrical',
-    qty: 150.00,
-    ageing: '3 Days',
-    status: 'To Be Dispatch'
-  },
-  {
-    id: 'wm-srn-2',
-    selected: false,
-    siteName: 'Vi Telemetry Hub Kolhapur',
-    srnNo: 'SRN-2026-002',
-    projectId: 'PRJ-IND-4093',
-    projectManager: 'Anand Verma',
-    infraCategory: 'Civil & Tower',
-    qty: 60.00,
-    ageing: '6 Days',
-    status: 'To Be Receive'
-  },
-  {
-    id: 'wm-srn-3',
-    selected: false,
-    siteName: 'Airtel Micro Hub Nagpur',
-    srnNo: 'SRN-2026-003',
-    projectId: 'PRJ-IND-4096',
-    projectManager: 'Priya Sharma',
-    infraCategory: 'Optical Fiber',
-    qty: 90.00,
-    ageing: '2 Days',
-    status: 'To Be Dispatch'
-  }
-];
+let wmSrnDataStore = (function() {
+  try {
+    const cached = sessionStorage.getItem('nexus_wm_srn_data');
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) {}
+  return [];
+})();
 
 let wmPaymentDataStore = [
   {
@@ -32526,26 +32425,61 @@ window.submitWmTransportPayment = async function() {
     } else if (ben === 'New Account') {
       payeeName = document.getElementById('inpWmPaymentNewAccountName')?.value || 'New Transport Payee';
     }
-    const amt = parseFloat(document.getElementById('inpWmPaymentFreightCharges')?.value) || 22000.00;
+    const amt = parseFloat(document.getElementById('inpWmPaymentFreightCharges')?.value) || 0.00;
     const adv = parseFloat(document.getElementById('inpWmPaymentAdvancePayment')?.value) || 0.00;
-    const payable = Math.max(0, amt - adv);
 
     const now = new Date();
     const dateStr = `${String(now.getDate()).padStart(2, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${now.getFullYear()}`;
 
-    const newPaymentRow = {
-      id: 'wm-pay-' + (wmPaymentDataStore.length + 1),
-      requestDate: dateStr,
-      expenseName: 'Transport & Logistics Freight',
-      transferTo: payeeName,
-      requestAmount: amt,
-      approvedAmount: amt,
-      paidAmount: adv,
-      payableAmount: payable,
-      pendingWith: 'Accounts Dept',
-      ageing: '0 Days'
-    };
-    wmPaymentDataStore.unshift(newPaymentRow);
+    const expenseRows = (typeof wmExpensesDataStore !== 'undefined' && Array.isArray(wmExpensesDataStore))
+      ? [...wmExpensesDataStore]
+      : [];
+
+    if (expenseRows.length > 0) {
+      const totalExpAmt = expenseRows.reduce((s, r) => s + (parseFloat(String(r.amount || 0).replace(/,/g, '')) || 0), 0);
+      expenseRows.forEach((exp, idx) => {
+        const rowAmt = parseFloat(String(exp.amount || 0).replace(/,/g, '')) || 0;
+        const rowPaid = totalExpAmt > 0 && adv > 0 ? Math.round(((adv * rowAmt) / totalExpAmt) * 100) / 100 : (expenseRows.length === 1 ? adv : 0);
+        const rowPayable = Math.max(0, rowAmt - rowPaid);
+        wmPaymentDataStore.unshift({
+          id: `wm-pay-${Date.now()}-${idx + 1}`,
+          requestDate: dateStr,
+          expenseName: exp.description || exp.category || 'Warehouse Expense',
+          transferTo: payeeName,
+          requestAmount: rowAmt,
+          approvedAmount: rowAmt,
+          paidAmount: rowPaid,
+          payableAmount: rowPayable,
+          pendingWith: 'Accounts Dept',
+          ageing: '0 Days'
+        });
+      });
+      // Move out of Add Expense tab so rows do not stay in Add Expense table
+      wmExpensesDataStore.length = 0;
+      if (typeof window.renderWmExpensesTable === 'function') {
+        window.renderWmExpensesTable();
+      }
+    } else {
+      const fallbackAmt = amt > 0 ? amt : 22000.00;
+      const payable = Math.max(0, fallbackAmt - adv);
+      wmPaymentDataStore.unshift({
+        id: 'wm-pay-' + Date.now(),
+        requestDate: dateStr,
+        expenseName: 'Transport & Logistics Freight',
+        transferTo: payeeName,
+        requestAmount: fallbackAmt,
+        approvedAmount: fallbackAmt,
+        paidAmount: adv,
+        payableAmount: payable,
+        pendingWith: 'Accounts Dept',
+        ageing: '0 Days'
+      });
+    }
+
+    try {
+      sessionStorage.setItem('nexus_wm_payment_data', JSON.stringify(wmPaymentDataStore));
+    } catch (e) {}
+
     currentDataset = wmPaymentDataStore.map(item => ({ ...item }));
     filteredDataset = [...currentDataset];
 
@@ -32557,9 +32491,9 @@ window.submitWmTransportPayment = async function() {
     renderWorklistTableBody();
 
     if (typeof showSvgSuccessPopup === 'function') {
-      showSvgSuccessPopup('Transport Payment completed and submitted successfully!', 'Task Completed');
+      showSvgSuccessPopup('Expenses submitted and moved to Payment page successfully!', 'Task Completed');
     } else if (typeof showToast === 'function') {
-      showToast('Task completed successfully!');
+      showToast('Expenses moved to Payment page successfully!');
     }
     return;
   }
@@ -44751,12 +44685,17 @@ function renderWorklistToolbar() {
       toolbar.style.minHeight = '52px';
       if (isStnView) {
         // Warehouse STN:
-        // - To Be Receive -> show Tick icon (changes status to To Be Dispatch)
-        // - To Be Dispatch -> show Vehicle icon (Vehicle.svg, not vehicle tick.svg)
+        // - To Be Receive -> show Vehicle icon + Tick icon (changes status to To Be Dispatch)
+        // - To Be Dispatch -> show Vehicle icon + Tick icon
         toolbar.innerHTML = `
           <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;"></div>
           <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto;">
             ${selectedRow && isToBeReceive ? `
+              <button type="button" class="toolbar-icon-btn" id="btnWmTransferVehicle" title="Transport Details" aria-label="Transport Details"
+                style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
+                onclick="handleWmTransferTransportClick('${selectedRow.id}')">
+                <img src="icons/Vehicle.svg" alt="Vehicle" width="34" height="34" style="display: block;">
+              </button>
               <button type="button" class="toolbar-icon-btn" id="btnWmTransferReceiveTick" title="Approve & Receive" aria-label="Approve"
                 style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
                 onclick="handleWmTransferReceiveTick('${selectedRow.id}')">
@@ -44768,6 +44707,11 @@ function renderWorklistToolbar() {
                 style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
                 onclick="handleWmTransferVehicleTickClick('${selectedRow.id}')">
                 <img src="icons/Vehicle.svg" alt="Vehicle" width="34" height="34" style="display: block;">
+              </button>
+              <button type="button" class="toolbar-icon-btn" id="btnWmTransferDispatchTick" title="Approve & Dispatch" aria-label="Approve"
+                style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
+                onclick="handleWmTransferDispatchTick('${selectedRow.id}')">
+                <img src="icons/Approve.svg" alt="Approve" width="34" height="34" style="display: block;">
               </button>
             ` : ''}
           </div>
@@ -45081,7 +45025,7 @@ function renderWorklistToolbar() {
           }
         } catch (e) {}
       }
-      const showPaymentIcons = hasBulkUploadedReceivable || hasTreds;
+      const showIndusPaymentIcon = hasBulkUploadedReceivable || hasTreds;
       toolbar.innerHTML = `
         <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;">
           <div class="metric-item metric-total" style="display: flex; align-items: center; gap: 8px; margin-left: 8px;" title="Total Sum of Receivable">
@@ -45093,12 +45037,14 @@ function renderWorklistToolbar() {
           <button type="button" class="toolbar-icon-btn btn-dashboard-action" id="btnReceivableDashboard" data-tooltip="Dashboard" title="Dashboard" aria-label="Dashboard" style="cursor: pointer;" onclick="openCommercialDashboard('Receivable')">
             <img src="icons/Dash board.svg" alt="Dashboard" class="toolbar-icon-img" width="28" height="28">
           </button>
-          ${showPaymentIcons ? `
+          ${showIndusPaymentIcon ? `
           <button type="button" class="toolbar-icon-btn btn-indus-payment-action" id="btnReceivableIndusPayment" data-tooltip="Indus Payment Receipt" title="Indus Payment Receipt" aria-label="Indus Payment Receipt" style="cursor: pointer;" onclick="openIndusPaymentReceiptModal()">
-            <img src="icons/indus tower-receipt.svg" alt="Indus Payment Receipt" class="toolbar-icon-img" width="28" height="28" style="width: 28px; height: 28px; display: block; object-fit: contain;">
+            <img src="icons/indus tower-receipt.svg?v=20261229" alt="Indus Payment Receipt" class="toolbar-icon-img" style="height: 30px; width: auto; display: block; object-fit: contain;">
           </button>
+          ` : ''}
+          ${hasTreds ? `
           <button type="button" class="toolbar-icon-btn btn-m1-action" id="btnReceivableM1Payment" data-tooltip="M1 Payment Receipt" title="M1 Payment Receipt" aria-label="M1 Payment Receipt" style="cursor: pointer;" onclick="openMiPaymentReceiptModal()">
-            <img src="icons/M1-receipt.svg" alt="M1 Payment Receipt" class="toolbar-icon-img" width="28" height="28" style="width: 28px; height: 28px; display: block; object-fit: contain;">
+            <img src="icons/M1-receipt.svg?v=20261229" alt="M1 Payment Receipt" class="toolbar-icon-img" style="height: 30px; width: auto; display: block; object-fit: contain;">
           </button>
           ` : ''}
           <button type="button" class="toolbar-icon-btn btn-doc-upload-action" id="btnReceivableBulkUpload" data-tooltip="Bulk Upload" title="Bulk Upload" aria-label="Bulk Upload" style="cursor: pointer;" onclick="openBulkUploadModal('Receivable')">
@@ -48947,6 +48893,22 @@ function renderWorklistTableHead() {
           <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
             <span>Deduction</span>
           </th>
+          <!-- 6b. DN Amount: 15ch, center header, NO filter -->
+          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
+            <span>DN Amount</span>
+          </th>
+          <!-- 6c. Discount: 15ch, center header, NO filter -->
+          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
+            <span>Discount</span>
+          </th>
+          <!-- 6d. Hold Amount: 15ch, center header, NO filter -->
+          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
+            <span>Hold Amount</span>
+          </th>
+          <!-- 6e. Treds Fees: 15ch, center header, NO filter -->
+          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
+            <span>Treds Fees</span>
+          </th>
           <!-- 7. Approved Amount: 15ch, center header, NO filter -->
           <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
             <span>Approved Amount</span>
@@ -52115,7 +52077,7 @@ function applyFiltersAndRender() {
       if (filteredDataset.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="10" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No records match the filter criteria.</td>
+            <td colspan="14" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No records match the filter criteria.</td>
           </tr>
         `;
         return;
@@ -52753,7 +52715,7 @@ function applyFiltersAndRender() {
       if (filteredDataset.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="10" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No records match the filter criteria.</td>
+            <td colspan="14" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No records match the filter criteria.</td>
           </tr>
         `;
         return;
@@ -52834,7 +52796,7 @@ function applyFiltersAndRender() {
       if (filteredDataset.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="10" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No records match the filter criteria.</td>
+            <td colspan="14" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No records match the filter criteria.</td>
           </tr>
         `;
         return;
@@ -52863,9 +52825,25 @@ function applyFiltersAndRender() {
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px;">
               <span onclick="openReceivableInvoiceAmountModal('${row.id}')" style="color: #0454e4; font-weight: 500; cursor: pointer;" title="View Invoice Amount Breakdown">${row.invoiceAmount || ''}</span>
             </td>
-            <!-- 6. Deduction: 15ch & right, clickable to open Deduction Modal -->
-            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px;">
-              <span onclick="openReceivableDeductionModal('${row.id}')" style="color: #dc2626; font-weight: 500; cursor: pointer;" title="View Deduction Breakdown">${row.deduction || ''}</span>
+            <!-- 6. Deduction: 15ch & right (Deduction tab removed) -->
+            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px; color: #dc2626;">
+              ${row.deduction || '0.00'}
+            </td>
+            <!-- 6b. DN Amount: 15ch & right -->
+            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px; color: #1e293b;">
+              ${row.dnAmount || '0.00'}
+            </td>
+            <!-- 6c. Discount: 15ch & right -->
+            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px; color: #1e293b;">
+              ${row.discount || '0.00'}
+            </td>
+            <!-- 6d. Hold Amount: 15ch & right -->
+            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px; color: #1e293b;">
+              ${row.holdAmount || '0.00'}
+            </td>
+            <!-- 6e. Treds Fees: 15ch & right -->
+            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px; color: #1e293b;">
+              ${row.tredsFee || '0.00'}
             </td>
             <!-- 7. Approved Amount: 15ch & right -->
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px; color: #1e293b;">
@@ -52977,7 +52955,7 @@ function applyFiltersAndRender() {
       if (filteredDataset.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="10" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No records match the filter criteria.</td>
+            <td colspan="14" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No records match the filter criteria.</td>
           </tr>
         `;
         return;
@@ -75072,7 +75050,7 @@ window.submitBulkUploadReceivable = async function() {
     renderWorklistToolbar();
   }
 
-  showToast('Uploaded successfully. Indus Payment and M1 icons are now available.');
+  showToast('Uploaded successfully. Indus Payment icon is now available.');
 };
 
 window.computeIndusApprovedAmountForReceipt = function(receiptNo) {
@@ -75529,27 +75507,55 @@ window.submitIndusPaymentReceipt = async function() {
     localStorage.setItem('nexus_indus_payment_receipts', JSON.stringify(window.indusPaymentReceiptsList));
   } catch (e) {}
 
-  // Update in commercialReceivableData if exists
-  if (Array.isArray(window.commercialReceivableData)) {
+  // Update in commercialReceivableData and currentDataset
+  const isDebitNoteReason = isHold && String(holdReason || '').trim().toLowerCase() === 'debit note';
+  const fmtVal = (v) => (typeof formatJmsSum === 'function' ? formatJmsSum(v) : Number(v || 0).toFixed(2));
+  const targetLists = [];
+  if (typeof commercialReceivableData !== 'undefined' && Array.isArray(commercialReceivableData)) targetLists.push(commercialReceivableData);
+  if (Array.isArray(currentDataset) && currentWorklistView === 'receivable') targetLists.push(currentDataset);
+  targetLists.forEach(list => {
     invoicePayload.forEach(inv => {
-      const cMatch = window.commercialReceivableData.find(c => c.invoiceNo === inv.invoiceNo || (c.receiptNo || c.voucherNumber) === receiptNo);
+      const invNorm = String(inv.invoiceNo || '').trim().toLowerCase();
+      const cMatch = list.find(c =>
+        (invNorm && String(c.invoiceNo || '').trim().toLowerCase() === invNorm) ||
+        String(c.receiptNo || c.voucherNumber || '').trim().toLowerCase() === String(receiptNo || '').trim().toLowerCase()
+      );
       if (cMatch) {
         cMatch.treds = isTreds;
         cMatch.dn = isHold;
-        cMatch.dnAmount = inv.dnAmount;
-        cMatch.rawDnAmount = inv.dnAmount;
+        if (isDebitNoteReason) {
+          cMatch.rawDnAmount = inv.dnAmount;
+          cMatch.dnAmount = fmtVal(inv.dnAmount);
+          cMatch.rawHoldAmount = 0;
+          cMatch.holdAmount = '0.00';
+        } else if (isHold) {
+          cMatch.rawHoldAmount = inv.dnAmount;
+          cMatch.holdAmount = fmtVal(inv.dnAmount);
+          cMatch.rawDnAmount = 0;
+          cMatch.dnAmount = '0.00';
+        } else {
+          cMatch.rawDnAmount = 0;
+          cMatch.dnAmount = '0.00';
+          cMatch.rawHoldAmount = 0;
+          cMatch.holdAmount = '0.00';
+        }
         cMatch.indusProcessedAmount = inv.indusProcessedAmount;
         cMatch.indus_processed_amount = inv.indusProcessedAmount;
         if (!isTreds && paymentDate) {
           cMatch.receivedDate = paymentDate;
           cMatch.rawReceivedAmount = inv.indusProcessedAmount;
-          cMatch.receivedAmount = typeof formatIndianCurrency === 'function' ? formatIndianCurrency(inv.indusProcessedAmount) : String(inv.indusProcessedAmount);
+          cMatch.receivedAmount = fmtVal(inv.indusProcessedAmount);
         }
       }
     });
-    try {
-      localStorage.setItem('commercialReceivableData', JSON.stringify(window.commercialReceivableData));
-    } catch (e) {}
+  });
+  try {
+    if (typeof commercialReceivableData !== 'undefined' && Array.isArray(commercialReceivableData)) {
+      localStorage.setItem('commercialReceivableData', JSON.stringify(commercialReceivableData));
+    }
+  } catch (e) {}
+  if (typeof renderWorklistTableBody === 'function' && currentWorklistView === 'receivable') {
+    renderWorklistTableBody();
   }
 
   // Re-render toolbar so M1 icon appears immediately if TREDS is enabled for any receipt
@@ -75843,25 +75849,38 @@ window.submitMiPaymentReceipt = async function() {
     } catch (e) {}
   }
 
-  // Update in commercialReceivableData: discount, processing fee, treds processed amount, and received date
-  if (Array.isArray(window.commercialReceivableData)) {
+  // Update in commercialReceivableData and currentDataset: discount, processing fee, treds processed amount, and received date
+  const fmtM1Val = (v) => (typeof formatJmsSum === 'function' ? formatJmsSum(v) : Number(v || 0).toFixed(2));
+  const m1TargetLists = [];
+  if (typeof commercialReceivableData !== 'undefined' && Array.isArray(commercialReceivableData)) m1TargetLists.push(commercialReceivableData);
+  if (Array.isArray(currentDataset) && currentWorklistView === 'receivable') m1TargetLists.push(currentDataset);
+  m1TargetLists.forEach(list => {
     invoicePayload.forEach(inv => {
-      const cMatch = window.commercialReceivableData.find(c => c.invoiceNo === inv.invoiceNo || (c.receiptNo || c.voucherNumber) === indusReceiptNo);
+      const invNorm = String(inv.invoiceNo || '').trim().toLowerCase();
+      const cMatch = list.find(c =>
+        (invNorm && String(c.invoiceNo || '').trim().toLowerCase() === invNorm) ||
+        String(c.receiptNo || c.voucherNumber || '').trim().toLowerCase() === String(indusReceiptNo || '').trim().toLowerCase()
+      );
       if (cMatch) {
-        cMatch.discount = inv.discountAmount;
         cMatch.rawDiscount = inv.discountAmount;
-        cMatch.tredsFee = inv.processingFee;
+        cMatch.discount = fmtM1Val(inv.discountAmount);
         cMatch.rawTredsFee = inv.processingFee;
+        cMatch.tredsFee = fmtM1Val(inv.processingFee);
         cMatch.tredsProcessedAmount = inv.tredsProcessedAmount;
         cMatch.treds_processed_amount = inv.tredsProcessedAmount;
         cMatch.receivedDate = receivedDate;
         cMatch.rawReceivedAmount = inv.tredsProcessedAmount;
-        cMatch.receivedAmount = typeof formatIndianCurrency === 'function' ? formatIndianCurrency(inv.tredsProcessedAmount) : String(inv.tredsProcessedAmount);
+        cMatch.receivedAmount = fmtM1Val(inv.tredsProcessedAmount);
       }
     });
-    try {
-      localStorage.setItem('commercialReceivableData', JSON.stringify(window.commercialReceivableData));
-    } catch (e) {}
+  });
+  try {
+    if (typeof commercialReceivableData !== 'undefined' && Array.isArray(commercialReceivableData)) {
+      localStorage.setItem('commercialReceivableData', JSON.stringify(commercialReceivableData));
+    }
+  } catch (e) {}
+  if (typeof renderWorklistTableBody === 'function' && currentWorklistView === 'receivable') {
+    renderWorklistTableBody();
   }
 
   console.log('Submitted M1 Payment Receipt:', miRecord);

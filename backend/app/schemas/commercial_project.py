@@ -582,6 +582,8 @@ class CommercialReceivableItem(BaseModel):
     rawDnAmount: Optional[float] = None
     discount: Optional[str] = None
     rawDiscount: Optional[float] = None
+    holdAmount: Optional[str] = None
+    rawHoldAmount: Optional[float] = None
     tredsFee: Optional[str] = None
     rawTredsFee: Optional[float] = None
     # Subtab details: Received amount date from receipt_indus table

@@ -5752,6 +5752,67 @@ def ensure_wh_infra_records(db: Session):
     return
 
 
+def _build_wh_infra_lookup_maps(rows, db: Session, master_db: Optional[Session]):
+    """Fast targeted lookup of site_name, project_code, and project_manager for only the given WH STN/SRN rows."""
+    from app.models.commercial_project import TelecomProject
+    from app.models.indus_site import IndusSite
+
+    po_set = {str(r.po_no).strip() for r in rows if r.po_no and str(r.po_no).strip()}
+    site_set = {str(r.site_id).strip() for r in rows if r.site_id and str(r.site_id).strip()}
+
+    by_po_site = {}
+    by_po = {}
+    by_site = {}
+
+    if po_set or site_set:
+        filters = []
+        if po_set:
+            filters.append(TelecomProject.po_no.in_(list(po_set)))
+        if site_set:
+            filters.append(TelecomProject.site_id.in_(list(site_set)))
+        proj_rows = db.query(
+            TelecomProject.po_no,
+            TelecomProject.site_id,
+            TelecomProject.site_name,
+            TelecomProject.project_code,
+            TelecomProject.responsible,
+        ).filter(or_(*filters)).all()
+        for p_po, p_sid, p_sname, p_code, p_resp in proj_rows:
+            pk = str(p_po or "").strip().lower()
+            sk = str(p_sid or "").strip().lower()
+            sn = str(p_sname or "").strip()
+            if sn and sk and sn.lower() == sk:
+                sn = ""
+            info = {
+                "site_name": sn,
+                "project_code": str(p_code or "").strip(),
+                "project_manager": str(p_resp or "").strip(),
+            }
+            if pk and sk and (pk, sk) not in by_po_site:
+                by_po_site[(pk, sk)] = info
+            if pk and pk not in by_po:
+                by_po[pk] = info
+            if sk and sk not in by_site:
+                by_site[sk] = info
+
+    master_site_name_by_code = {}
+    if master_db is not None and site_set:
+        try:
+            site_rows = master_db.query(
+                IndusSite.site_id,
+                IndusSite.site_name,
+            ).filter(IndusSite.site_id.in_(list(site_set))).all()
+            for sid, sname in site_rows:
+                sk = str(sid or "").strip().lower()
+                sn = str(sname or "").strip()
+                if sk and sn and sk not in master_site_name_by_code:
+                    master_site_name_by_code[sk] = sn
+        except Exception:
+            pass
+
+    return by_po_site, by_po, by_site, master_site_name_by_code
+
+
 @router.get("/wh/stn", summary="List Warehouse STN items from indus_project_infra")
 def list_warehouse_stn(
     db: Session = Depends(get_project_db),
@@ -5760,7 +5821,6 @@ def list_warehouse_stn(
     from app.models.commercial_project import IndusProjectInfra
 
     ensure_wh_infra_records(db)
-    by_po_site, by_po = _build_project_lookup_maps(db, master_db)
 
     rows = db.query(IndusProjectInfra).filter(
         IndusProjectInfra.document_type == "STN",
@@ -5772,6 +5832,8 @@ def list_warehouse_stn(
         )
     ).order_by(IndusProjectInfra.infrastructure_management_id.asc()).all()
 
+    by_po_site, by_po, by_site, master_site_names = _build_wh_infra_lookup_maps(rows, db, master_db)
+
     result = []
     for r in rows:
         st = r.status or "To Be Receive"
@@ -5779,8 +5841,8 @@ def list_warehouse_stn(
             continue
         pk = str(r.po_no or "").strip().lower()
         sk = str(r.site_id or "").strip().lower()
-        pinfo = by_po_site.get((pk, sk)) or by_po.get(pk) or {}
-        resolved_site_name = pinfo.get("site_name") or ""
+        pinfo = by_po_site.get((pk, sk)) or by_po.get(pk) or by_site.get(sk) or {}
+        resolved_site_name = pinfo.get("site_name") or master_site_names.get(sk, "")
         resolved_project_id = pinfo.get("project_code") or r.po_no or ""
         resolved_pm = pinfo.get("project_manager") or r.received_by or ""
         result.append({
@@ -5818,7 +5880,6 @@ def list_warehouse_srn(
     from app.models.commercial_project import IndusProjectInfra
 
     ensure_wh_infra_records(db)
-    by_po_site, by_po = _build_project_lookup_maps(db, master_db)
 
     rows = db.query(IndusProjectInfra).filter(
         IndusProjectInfra.document_type == "SRN",
@@ -5830,6 +5891,8 @@ def list_warehouse_srn(
         )
     ).order_by(IndusProjectInfra.infrastructure_management_id.asc()).all()
 
+    by_po_site, by_po, by_site, master_site_names = _build_wh_infra_lookup_maps(rows, db, master_db)
+
     result = []
     for r in rows:
         st = r.status or "To Be Receive"
@@ -5837,8 +5900,8 @@ def list_warehouse_srn(
             continue
         pk = str(r.po_no or "").strip().lower()
         sk = str(r.site_id or "").strip().lower()
-        pinfo = by_po_site.get((pk, sk)) or by_po.get(pk) or {}
-        resolved_site_name = pinfo.get("site_name") or ""
+        pinfo = by_po_site.get((pk, sk)) or by_po.get(pk) or by_site.get(sk) or {}
+        resolved_site_name = pinfo.get("site_name") or master_site_names.get(sk, "")
         resolved_project_id = pinfo.get("project_code") or r.po_no or ""
         resolved_pm = pinfo.get("project_manager") or r.received_by or ""
         result.append({

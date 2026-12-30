@@ -895,8 +895,29 @@ tr.tr-sub-headers th,
   border-right: none !important;
   vertical-align: middle;
   text-align: center !important;
-  /* All tables center aligned */
+  /* All tables center aligned; prevent any cell value from overlapping adjacent cells */
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
+  line-height: 1.35;
+}
+
+.worklist-table-full tbody td > a,
+.worklist-table-full tbody td > span {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+.worklist-table-full thead th,
+.contact-custom-table tbody td,
+.side-form-card table tbody td {
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Status Badges in Master Table */

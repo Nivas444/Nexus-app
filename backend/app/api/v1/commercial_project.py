@@ -4784,16 +4784,20 @@ def list_stn_infra_items(
         else:
             st = r.status or "Dispatch Request Pending"
         has_ship_to = bool(r.received_location and str(r.received_location).strip())
-        resolved_resp = _resolve_stn_responsible(
-            st,
-            role_names,
-            pinfo.get("project_manager"),
-            has_ship_to=has_ship_to,
-            received_location=r.received_location,
-        )
-        if resolved_resp and (r.responsible or "").strip() != resolved_resp:
-            r.responsible = resolved_resp
-            dirty_commit = True
+        saved_db_resp = str(r.responsible or "").strip()
+        if saved_db_resp:
+            resolved_resp = saved_db_resp
+        else:
+            resolved_resp = _resolve_stn_responsible(
+                st,
+                role_names,
+                pinfo.get("project_manager"),
+                has_ship_to=has_ship_to,
+                received_location=r.received_location,
+            )
+            if resolved_resp:
+                r.responsible = resolved_resp
+                dirty_commit = True
         # Replace any legacy mock recipient name with the actual assigned member for this project/site
         rec_by_val = str(r.received_by or "").strip()
         if rec_by_val.lower() in _mock_recipient_names:
@@ -4967,16 +4971,20 @@ def list_srn_infra_items(
         else:
             st = r.status or "Document Request Pending"
         pm_name_for_row = str(pinfo.get("project_manager") or role_names.get("project_manager") or "").strip()
-        resolved_resp = _resolve_srn_responsible(
-            st,
-            role_names,
-            pinfo.get("project_manager"),
-            saved_responsible=r.responsible,
-            active_supervisors=active_supervisors,
-        )
-        if resolved_resp and (r.responsible or "").strip() != resolved_resp:
-            r.responsible = resolved_resp
-            dirty_commit = True
+        saved_db_resp = str(r.responsible or "").strip()
+        if saved_db_resp:
+            resolved_resp = saved_db_resp
+        else:
+            resolved_resp = _resolve_srn_responsible(
+                st,
+                role_names,
+                pinfo.get("project_manager"),
+                saved_responsible=r.responsible,
+                active_supervisors=active_supervisors,
+            )
+            if resolved_resp:
+                r.responsible = resolved_resp
+                dirty_commit = True
         st_low = str(st or "").strip().lower()
         # Rule: Completed SRN rows exit from SRN page
         if st_low == "completed":

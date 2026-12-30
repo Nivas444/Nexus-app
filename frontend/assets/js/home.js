@@ -12035,11 +12035,33 @@ function normalizeWorklistSrnItem(item, idx = 0) {
   return normalized;
 }
 
-let worklistSrnData = [];
+let worklistSrnData = (function() {
+  try {
+    const cached = sessionStorage.getItem('nexus_pm_srn_data');
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) {}
+  return [];
+})();
 
 async function loadWorklistSrnFromApi() {
   try {
-    const res = await fetch('/api/v1/commercial/srn', { cache: 'no-store' });
+    const getAuthHeaders = () => {
+      const token = (typeof window !== 'undefined')
+        ? ((window.NexusApi && typeof window.NexusApi.getToken === 'function' && window.NexusApi.getToken())
+            || (window.sessionStorage && (window.sessionStorage.getItem('nexus_token') || window.sessionStorage.getItem('nexus_access_token')))
+            || (window.localStorage && (window.localStorage.getItem('nexus_token') || window.localStorage.getItem('nexus_access_token') || window.localStorage.getItem('access_token')))
+            || '')
+        : '';
+      return token ? { Authorization: `Bearer ${token}` } : {};
+    };
+    let res = await fetch('/api/v1/commercial/srn', { cache: 'no-store', credentials: 'include', headers: getAuthHeaders() });
+    if (res.status === 401 && typeof NexusApi !== 'undefined' && NexusApi.auth && typeof NexusApi.auth.me === 'function') {
+      await NexusApi.auth.me().catch(() => null);
+      res = await fetch('/api/v1/commercial/srn', { cache: 'no-store', credentials: 'include', headers: getAuthHeaders() });
+    }
     if (res.ok) {
       const json = await res.json();
       if (json && json.roleNames && typeof json.roleNames === 'object') {
@@ -12066,12 +12088,16 @@ async function loadWorklistSrnFromApi() {
         }).filter(item => String(item.status || '').trim().toLowerCase() !== 'completed');
         window._srnLoadedFromApi = true;
         try {
+          sessionStorage.setItem('nexus_pm_srn_data', JSON.stringify(worklistSrnData));
           localStorage.setItem('worklistSrnData', JSON.stringify(worklistSrnData));
         } catch(e) {}
         if (typeof currentWorklistView !== 'undefined' && currentWorklistView === 'srn') {
-          currentDataset = worklistSrnData.map(r => ({ ...r }));
+          currentDataset = (typeof sortSrnByStatusOrder === 'function')
+            ? sortSrnByStatusOrder(worklistSrnData.map(r => ({ ...r })))
+            : worklistSrnData.map(r => ({ ...r }));
           filteredDataset = [...currentDataset];
           if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+          if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
         }
         if (typeof renderWorklistFooter === 'function') renderWorklistFooter();
       }
@@ -12120,23 +12146,17 @@ function computeStnAgeingFromBoqDate(boqDateStr) {
 
 function resolveSrnResponsibleLabel(row) {
   if (!row) return '';
+  // Always keep the name stored in the DB `responsible` column without overriding it
+  const savedResp = String(row.responsible || '').trim();
+  if (savedResp) {
+    return savedResp;
+  }
   const st = String(row.status || '').trim().toLowerCase();
   const rn = window._srnRoleNameMap || window._stnRoleNameMap || {};
   const pmName = rn.project_manager || '';
   const iwhName = rn.i_warehouse_manager || '';
   const whName = rn.warehouse_manager || '';
-  const supName = rn.supervisor || '';
 
-  const savedResp = String(row.responsible || '').trim();
-  const savedLow = savedResp.toLowerCase();
-  const isGenericRole = [
-    'project manager', 'i-warehouse manager', 'i - wh manager', 'warehouse manager',
-    'wh manager', 'supervisor', 'warehouse / i-warehouse manager', 'warehouse', 'site'
-  ].includes(savedLow);
-  const siteLow = String(row.siteName || row.siteId || '').trim().toLowerCase();
-  if (savedResp && !isGenericRole && (!siteLow || savedLow !== siteLow)) {
-    return savedResp;
-  }
   if (st === 'boq request pending' || st === 'boq pending' || st === 'document request pending' || st === 'document req pending') {
     return pmName || 'Project Manager';
   }
@@ -12149,11 +12169,16 @@ function resolveSrnResponsibleLabel(row) {
   if (st === 'to be return' || st === 'to be returned') {
     return whName || 'Warehouse Manager';
   }
-  return isGenericRole ? '' : savedResp;
+  return '';
 }
 
 function resolveStnResponsibleLabel(row) {
   if (!row) return '';
+  // Always keep the name stored in the DB `responsible` column without overriding it
+  const savedResp = String(row.responsible || '').trim();
+  if (savedResp) {
+    return savedResp;
+  }
   const st = String(row.status || '').trim().toLowerCase();
   const rn = window._stnRoleNameMap || window._srnRoleNameMap || {};
   const pmName = String(row.projectManagerName || '').trim() || rn.project_manager || '';
@@ -12162,7 +12187,6 @@ function resolveStnResponsibleLabel(row) {
   const supName = rn.supervisor || '';
   const hasShipTo = Boolean(row.receivedLocation || row.received_location || row.isPermanentHighlighted);
 
-  // Always resolve strictly from current status & DB role/project tables so reverted statuses immediately update Responsible
   if (st === 'boq request pending' || st === 'boq pending' || st === 'dispatch pending') {
     return pmName || 'Project Manager';
   }
@@ -12183,11 +12207,6 @@ function resolveStnResponsibleLabel(row) {
   }
   if (st === 'i-map pending' || st === 'imap pending' || st === 'i map pending') {
     return supName || 'Supervisor';
-  }
-  const savedResp = String(row.responsible || '').trim();
-  const siteLow = String(row.siteName || row.siteId || '').trim().toLowerCase();
-  if (savedResp && savedResp.toLowerCase() !== 'warehouse' && savedResp.toLowerCase() !== 'site' && (!siteLow || savedResp.toLowerCase() !== siteLow)) {
-    return savedResp;
   }
   return '';
 }
@@ -12227,11 +12246,33 @@ function normalizeWorklistStnItem(item, idx = 0) {
   return normalized;
 }
 
-let worklistStnData = [];
+let worklistStnData = (function() {
+  try {
+    const cached = sessionStorage.getItem('nexus_pm_stn_data');
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) {}
+  return [];
+})();
 
 async function loadWorklistStnFromApi() {
   try {
-    const res = await fetch('/api/v1/commercial/stn', { cache: 'no-store' });
+    const getAuthHeaders = () => {
+      const token = (typeof window !== 'undefined')
+        ? ((window.NexusApi && typeof window.NexusApi.getToken === 'function' && window.NexusApi.getToken())
+            || (window.sessionStorage && (window.sessionStorage.getItem('nexus_token') || window.sessionStorage.getItem('nexus_access_token')))
+            || (window.localStorage && (window.localStorage.getItem('nexus_token') || window.localStorage.getItem('nexus_access_token') || window.localStorage.getItem('access_token')))
+            || '')
+        : '';
+      return token ? { Authorization: `Bearer ${token}` } : {};
+    };
+    let res = await fetch('/api/v1/commercial/stn', { cache: 'no-store', credentials: 'include', headers: getAuthHeaders() });
+    if (res.status === 401 && typeof NexusApi !== 'undefined' && NexusApi.auth && typeof NexusApi.auth.me === 'function') {
+      await NexusApi.auth.me().catch(() => null);
+      res = await fetch('/api/v1/commercial/stn', { cache: 'no-store', credentials: 'include', headers: getAuthHeaders() });
+    }
     if (res.ok) {
       const json = await res.json();
       if (json && json.roleNames && typeof json.roleNames === 'object') {
@@ -12243,12 +12284,16 @@ async function loadWorklistStnFromApi() {
           .filter(item => String(item.status || '').trim().toLowerCase() !== 'completed');
         window._stnLoadedFromApi = true;
         try {
+          sessionStorage.setItem('nexus_pm_stn_data', JSON.stringify(worklistStnData));
           localStorage.setItem('worklistStnData', JSON.stringify(worklistStnData));
         } catch(e) {}
         if (typeof currentWorklistView !== 'undefined' && currentWorklistView === 'stn') {
-          currentDataset = worklistStnData.map(r => ({ ...r }));
+          currentDataset = (typeof sortStnByStatusOrder === 'function')
+            ? sortStnByStatusOrder(worklistStnData.map(r => ({ ...r })))
+            : worklistStnData.map(r => ({ ...r }));
           filteredDataset = [...currentDataset];
           if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+          if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
         }
         if (typeof renderWorklistFooter === 'function') renderWorklistFooter();
       }
@@ -15449,12 +15494,11 @@ function downloadMasterSubpageCsv(subpage) {
     products: {
       label: 'Products',
       filePrefix: 'Master_Products',
-      headers: ['Product Name', 'Product Category', 'Product Head', 'Product Code', 'HSN Code', 'GST', 'Price'],
+      headers: ['Product Name', 'Product Category', 'Product Head', 'HSN Code', 'GST', 'Price'],
       mapRow: (row) => [
         row.productName || row.productHead || '',
         row.productCategory || row.category || 'Telecom',
         row.productHead || row.productName || '',
-        row.productCode || '',
         row.hsnCode || '',
         row.gst || row.gstRate || '18%',
         row.price || row.stockPrices || ''
@@ -15736,7 +15780,7 @@ function renderMasterTableHead() {
     rebindFilterButtons();
     return;
   } else if (currentMasterSubpage === 'products') {
-    // Products Table Headers: Product Name 30ch, Product Category 20ch, Product Head 20ch, Product Code 15ch, HSN Code 15ch, GST 12ch, Price 12ch (All headers centered)
+    // Products Table Headers: Product Name 30ch, Product Category 20ch, Product Head 20ch, HSN Code 15ch, GST 12ch, Price 12ch (All headers centered)
     thead.innerHTML = `
       <tr class="master-view-header">
         <th style="width: 30ch; min-width: 30ch; max-width: 30ch; text-align: center !important;">
@@ -15755,11 +15799,6 @@ function renderMasterTableHead() {
           <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: center; gap: 6px; position: relative;">
             <span>Product Head</span>
             <button type="button" class="filter-funnel-btn ${activeColumnFilters['productHead'] ? 'has-active-filter' : ''}" data-filter-col="productHead" title="Filter Product Head">&#9660;</button>
-          </div>
-        </th>
-        <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important;">
-          <div class="th-content-wrap" style="display: flex; align-items: center; justify-content: center;">
-            <span>Product Code</span>
           </div>
         </th>
         <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important;">
@@ -40591,7 +40630,10 @@ function isSelectableStnStatus(statusOrRow, maybeRow) {
     return false;
   }
   const s = String(status || '').trim().toLowerCase();
-  if (['boq request pending', 'boq pending', 'dispatch request pending', 'dispatch planned', 'taken'].includes(s)) {
+  if (s === 'dispatch planned' || s === 'dispatched planned') {
+    return false;
+  }
+  if (['boq request pending', 'boq pending', 'dispatch request pending', 'taken'].includes(s)) {
     return true;
   }
   if (s === 'dispatched') {
@@ -53654,7 +53696,7 @@ function applyFiltersAndRender() {
         `;
       }).join('');
     } else if (currentMasterSubpage === 'products') {
-      // Render Products Rows: Product Name 30ch, Product Category 20ch, Product Head 20ch, Product Code 15ch, HSN Code 15ch, GST 12ch, Price 12ch
+      // Render Products Rows: Product Name 30ch, Product Category 20ch, Product Head 20ch, HSN Code 15ch, GST 12ch, Price 12ch
       tbody.innerHTML = filteredDataset.map(row => {
         return `
           <tr data-row-id="${row.id}" style="border-bottom: 1px solid #e2e8f0;">
@@ -53663,7 +53705,6 @@ function applyFiltersAndRender() {
             </td>
             <td style="width: 20ch; min-width: 20ch; max-width: 20ch; text-align: left !important; padding: 10px 14px; white-space: nowrap; color: #1e293b; font-weight: 500; overflow: hidden; text-overflow: ellipsis;" title="${(row.productCategory || row.category || 'Telecom').replace(/"/g, '&quot;')}">${row.productCategory || row.category || 'Telecom'}</td>
             <td style="width: 20ch; min-width: 20ch; max-width: 20ch; text-align: left !important; padding: 10px 14px; white-space: nowrap; color: #1e293b; font-weight: 500; overflow: hidden; text-overflow: ellipsis;" title="${(row.productHead || row.productName || '').replace(/"/g, '&quot;')}">${row.productHead || row.productName || ''}</td>
-            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 8px; white-space: nowrap; color: #1e293b; font-weight: 500; font-family: monospace;">${row.productCode || ''}</td>
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; padding: 10px 8px; white-space: nowrap; color: #1e293b; font-weight: 500;">${row.hsnCode || ''}</td>
             <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; padding: 10px 8px; white-space: nowrap; color: #1e293b; font-weight: 500;">${row.gst || row.gstRate || '18%'}</td>
             <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: right !important; padding: 10px 14px; white-space: nowrap; color: #0454e4; font-weight: 500;">

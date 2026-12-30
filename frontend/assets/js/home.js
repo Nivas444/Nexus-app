@@ -11723,12 +11723,9 @@ const STN_STATUS_RANK = {
 };
 
 function sortStnByStatusOrder(items) {
+  // Preserve exact row position when status changes so rows do not jump up or down
   if (!Array.isArray(items)) return items;
-  return [...items].sort((a, b) => {
-    const rankA = STN_STATUS_RANK[a.status] !== undefined ? STN_STATUS_RANK[a.status] : 99;
-    const rankB = STN_STATUS_RANK[b.status] !== undefined ? STN_STATUS_RANK[b.status] : 99;
-    return rankA - rankB;
-  });
+  return [...items];
 }
 
 const defaultWorklistStnItems = [
@@ -11996,12 +11993,9 @@ const SRN_STATUS_RANK = {
 };
 
 function sortSrnByStatusOrder(items) {
+  // Preserve exact row position when status changes so rows do not jump up or down
   if (!Array.isArray(items)) return items;
-  return [...items].sort((a, b) => {
-    const rankA = SRN_STATUS_RANK[a.status] !== undefined ? SRN_STATUS_RANK[a.status] : 99;
-    const rankB = SRN_STATUS_RANK[b.status] !== undefined ? SRN_STATUS_RANK[b.status] : 99;
-    return rankA - rankB;
-  });
+  return [...items];
 }
 
 function normalizeWorklistSrnItem(item, idx = 0) {
@@ -12046,65 +12040,91 @@ let worklistSrnData = (function() {
   return [];
 })();
 
+let _srnFetchInFlight = null;
 async function loadWorklistSrnFromApi() {
-  try {
-    const getAuthHeaders = () => {
-      const token = (typeof window !== 'undefined')
-        ? ((window.NexusApi && typeof window.NexusApi.getToken === 'function' && window.NexusApi.getToken())
-            || (window.sessionStorage && (window.sessionStorage.getItem('nexus_token') || window.sessionStorage.getItem('nexus_access_token')))
-            || (window.localStorage && (window.localStorage.getItem('nexus_token') || window.localStorage.getItem('nexus_access_token') || window.localStorage.getItem('access_token')))
-            || '')
-        : '';
-      return token ? { Authorization: `Bearer ${token}` } : {};
-    };
-    let res = await fetch('/api/v1/commercial/srn', { cache: 'no-store', credentials: 'include', headers: getAuthHeaders() });
-    if (res.status === 401 && typeof NexusApi !== 'undefined' && NexusApi.auth && typeof NexusApi.auth.me === 'function') {
-      await NexusApi.auth.me().catch(() => null);
-      res = await fetch('/api/v1/commercial/srn', { cache: 'no-store', credentials: 'include', headers: getAuthHeaders() });
-    }
-    if (res.ok) {
-      const json = await res.json();
-      if (json && json.roleNames && typeof json.roleNames === 'object') {
-        window._srnRoleNameMap = json.roleNames;
+  if (_srnFetchInFlight) return _srnFetchInFlight;
+  _srnFetchInFlight = (async () => {
+    try {
+      const apiBase = (typeof getCommercialApiBaseUrl === 'function')
+        ? getCommercialApiBaseUrl()
+        : ((typeof window !== 'undefined' && window.NexusApi && window.NexusApi.baseUrl) ? window.NexusApi.baseUrl : '/api/v1');
+      const getAuthHeaders = () => {
+        const token = (typeof window !== 'undefined')
+          ? ((window.NexusApi && typeof window.NexusApi.getToken === 'function' && window.NexusApi.getToken())
+              || (window.sessionStorage && (window.sessionStorage.getItem('nexus_token') || window.sessionStorage.getItem('nexus_access_token')))
+              || (window.localStorage && (window.localStorage.getItem('nexus_token') || window.localStorage.getItem('nexus_access_token') || window.localStorage.getItem('access_token')))
+              || '')
+          : '';
+        return token ? { Authorization: `Bearer ${token}` } : {};
+      };
+      const url = `${apiBase.replace(/\/$/, '')}/commercial/srn`;
+      let res = await fetch(url, { cache: 'no-store', credentials: 'include', headers: getAuthHeaders() });
+      if (res.status === 401 && typeof NexusApi !== 'undefined' && NexusApi.auth && typeof NexusApi.auth.me === 'function') {
+        await NexusApi.auth.me().catch(() => null);
+        res = await fetch(url, { cache: 'no-store', credentials: 'include', headers: getAuthHeaders() });
       }
-      if (Array.isArray(json.data)) {
-        const existingGreenMap = new Map();
-        if (Array.isArray(worklistSrnData)) {
-          worklistSrnData.forEach(r => {
-            if (r.isGreenFont) {
+      if (res.ok) {
+        const json = await res.json();
+        if (json && json.roleNames && typeof json.roleNames === 'object') {
+          window._srnRoleNameMap = json.roleNames;
+        }
+        if (Array.isArray(json.data)) {
+          const existingGreenMap = new Map();
+          const prevOrderIndex = new Map();
+          if (Array.isArray(worklistSrnData)) {
+            worklistSrnData.forEach((r, i) => {
               const k = String(r.id || r.srnNo || '').trim();
-              if (k) existingGreenMap.set(k, true);
-            }
-          });
-        }
-        worklistSrnData = json.data.map((item, idx) => {
-          const norm = normalizeWorklistSrnItem(item, idx);
-          norm.siteName = item.siteName || item.site_name || norm.siteName || '';
-          const k = String(norm.id || norm.srnNo || '').trim();
-          if (existingGreenMap.has(k) || item.isGreenFont) {
-            norm.isGreenFont = true;
+              if (k && !prevOrderIndex.has(k)) prevOrderIndex.set(k, i);
+              if (r.isGreenFont && k) existingGreenMap.set(k, true);
+            });
           }
-          return norm;
-        }).filter(item => String(item.status || '').trim().toLowerCase() !== 'completed');
-        window._srnLoadedFromApi = true;
-        try {
-          sessionStorage.setItem('nexus_pm_srn_data', JSON.stringify(worklistSrnData));
-          localStorage.setItem('worklistSrnData', JSON.stringify(worklistSrnData));
-        } catch(e) {}
-        if (typeof currentWorklistView !== 'undefined' && currentWorklistView === 'srn') {
-          currentDataset = (typeof sortSrnByStatusOrder === 'function')
-            ? sortSrnByStatusOrder(worklistSrnData.map(r => ({ ...r })))
-            : worklistSrnData.map(r => ({ ...r }));
-          filteredDataset = [...currentDataset];
-          if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
-          if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
+          const nextRows = json.data.map((item, idx) => {
+            const norm = normalizeWorklistSrnItem(item, idx);
+            norm.siteName = item.siteName || item.site_name || norm.siteName || '';
+            const k = String(norm.id || norm.srnNo || '').trim();
+            if (existingGreenMap.has(k) || item.isGreenFont) {
+              norm.isGreenFont = true;
+            }
+            return norm;
+          }).filter(item => String(item.status || '').trim().toLowerCase() !== 'completed');
+
+          // Preserve existing row order if rows were already displayed
+          if (prevOrderIndex.size > 0) {
+            nextRows.sort((a, b) => {
+              const ka = String(a.id || a.srnNo || '').trim();
+              const kb = String(b.id || b.srnNo || '').trim();
+              const ia = prevOrderIndex.has(ka) ? prevOrderIndex.get(ka) : -1;
+              const ib = prevOrderIndex.has(kb) ? prevOrderIndex.get(kb) : -1;
+              if (ia === -1 && ib === -1) return 0;
+              if (ia === -1) return -1;
+              if (ib === -1) return 1;
+              return ia - ib;
+            });
+          }
+
+          worklistSrnData = nextRows;
+          window._srnLoadedFromApi = true;
+          try {
+            sessionStorage.setItem('nexus_pm_srn_data', JSON.stringify(worklistSrnData));
+            localStorage.setItem('worklistSrnData', JSON.stringify(worklistSrnData));
+          } catch(e) {}
+          if (typeof currentWorklistView !== 'undefined' && currentWorklistView === 'srn') {
+            currentDataset = worklistSrnData.map(r => ({ ...r }));
+            filteredDataset = [...currentDataset];
+            if (typeof renderWorklistTableHead === 'function') renderWorklistTableHead();
+            if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+            if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
+          }
+          if (typeof renderWorklistFooter === 'function') renderWorklistFooter();
         }
-        if (typeof renderWorklistFooter === 'function') renderWorklistFooter();
       }
+    } catch (err) {
+      console.warn('Error loading SRN data from API:', err);
+    } finally {
+      _srnFetchInFlight = null;
     }
-  } catch (err) {
-    console.warn('Error loading SRN data from API:', err);
-  }
+  })();
+  return _srnFetchInFlight;
 }
 window.loadWorklistSrnFromApi = loadWorklistSrnFromApi;
 
@@ -12257,50 +12277,83 @@ let worklistStnData = (function() {
   return [];
 })();
 
+let _stnFetchInFlight = null;
 async function loadWorklistStnFromApi() {
-  try {
-    const getAuthHeaders = () => {
-      const token = (typeof window !== 'undefined')
-        ? ((window.NexusApi && typeof window.NexusApi.getToken === 'function' && window.NexusApi.getToken())
-            || (window.sessionStorage && (window.sessionStorage.getItem('nexus_token') || window.sessionStorage.getItem('nexus_access_token')))
-            || (window.localStorage && (window.localStorage.getItem('nexus_token') || window.localStorage.getItem('nexus_access_token') || window.localStorage.getItem('access_token')))
-            || '')
-        : '';
-      return token ? { Authorization: `Bearer ${token}` } : {};
-    };
-    let res = await fetch('/api/v1/commercial/stn', { cache: 'no-store', credentials: 'include', headers: getAuthHeaders() });
-    if (res.status === 401 && typeof NexusApi !== 'undefined' && NexusApi.auth && typeof NexusApi.auth.me === 'function') {
-      await NexusApi.auth.me().catch(() => null);
-      res = await fetch('/api/v1/commercial/stn', { cache: 'no-store', credentials: 'include', headers: getAuthHeaders() });
-    }
-    if (res.ok) {
-      const json = await res.json();
-      if (json && json.roleNames && typeof json.roleNames === 'object') {
-        window._stnRoleNameMap = json.roleNames;
+  if (_stnFetchInFlight) return _stnFetchInFlight;
+  _stnFetchInFlight = (async () => {
+    try {
+      const apiBase = (typeof getCommercialApiBaseUrl === 'function')
+        ? getCommercialApiBaseUrl()
+        : ((typeof window !== 'undefined' && window.NexusApi && window.NexusApi.baseUrl) ? window.NexusApi.baseUrl : '/api/v1');
+      const getAuthHeaders = () => {
+        const token = (typeof window !== 'undefined')
+          ? ((window.NexusApi && typeof window.NexusApi.getToken === 'function' && window.NexusApi.getToken())
+              || (window.sessionStorage && (window.sessionStorage.getItem('nexus_token') || window.sessionStorage.getItem('nexus_access_token')))
+              || (window.localStorage && (window.localStorage.getItem('nexus_token') || window.localStorage.getItem('nexus_access_token') || window.localStorage.getItem('access_token')))
+              || '')
+          : '';
+        return token ? { Authorization: `Bearer ${token}` } : {};
+      };
+      const url = `${apiBase.replace(/\/$/, '')}/commercial/stn`;
+      let res = await fetch(url, { cache: 'no-store', credentials: 'include', headers: getAuthHeaders() });
+      if (res.status === 401 && typeof NexusApi !== 'undefined' && NexusApi.auth && typeof NexusApi.auth.me === 'function') {
+        await NexusApi.auth.me().catch(() => null);
+        res = await fetch(url, { cache: 'no-store', credentials: 'include', headers: getAuthHeaders() });
       }
-      if (Array.isArray(json.data)) {
-        worklistStnData = json.data
-          .map((item, idx) => normalizeWorklistStnItem(item, idx))
-          .filter(item => String(item.status || '').trim().toLowerCase() !== 'completed');
-        window._stnLoadedFromApi = true;
-        try {
-          sessionStorage.setItem('nexus_pm_stn_data', JSON.stringify(worklistStnData));
-          localStorage.setItem('worklistStnData', JSON.stringify(worklistStnData));
-        } catch(e) {}
-        if (typeof currentWorklistView !== 'undefined' && currentWorklistView === 'stn') {
-          currentDataset = (typeof sortStnByStatusOrder === 'function')
-            ? sortStnByStatusOrder(worklistStnData.map(r => ({ ...r })))
-            : worklistStnData.map(r => ({ ...r }));
-          filteredDataset = [...currentDataset];
-          if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
-          if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
+      if (res.ok) {
+        const json = await res.json();
+        if (json && json.roleNames && typeof json.roleNames === 'object') {
+          window._stnRoleNameMap = json.roleNames;
         }
-        if (typeof renderWorklistFooter === 'function') renderWorklistFooter();
+        if (Array.isArray(json.data)) {
+          const prevOrderIndex = new Map();
+          if (Array.isArray(worklistStnData)) {
+            worklistStnData.forEach((r, i) => {
+              const k = String(r.id || r.stnNo || '').trim();
+              if (k && !prevOrderIndex.has(k)) prevOrderIndex.set(k, i);
+            });
+          }
+          const nextRows = json.data
+            .map((item, idx) => normalizeWorklistStnItem(item, idx))
+            .filter(item => String(item.status || '').trim().toLowerCase() !== 'completed');
+
+          // Preserve existing row order if rows were already displayed
+          if (prevOrderIndex.size > 0) {
+            nextRows.sort((a, b) => {
+              const ka = String(a.id || a.stnNo || '').trim();
+              const kb = String(b.id || b.stnNo || '').trim();
+              const ia = prevOrderIndex.has(ka) ? prevOrderIndex.get(ka) : -1;
+              const ib = prevOrderIndex.has(kb) ? prevOrderIndex.get(kb) : -1;
+              if (ia === -1 && ib === -1) return 0;
+              if (ia === -1) return -1;
+              if (ib === -1) return 1;
+              return ia - ib;
+            });
+          }
+
+          worklistStnData = nextRows;
+          window._stnLoadedFromApi = true;
+          try {
+            sessionStorage.setItem('nexus_pm_stn_data', JSON.stringify(worklistStnData));
+            localStorage.setItem('worklistStnData', JSON.stringify(worklistStnData));
+          } catch(e) {}
+          if (typeof currentWorklistView !== 'undefined' && currentWorklistView === 'stn') {
+            currentDataset = worklistStnData.map(r => ({ ...r }));
+            filteredDataset = [...currentDataset];
+            if (typeof renderWorklistTableHead === 'function') renderWorklistTableHead();
+            if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+            if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
+          }
+          if (typeof renderWorklistFooter === 'function') renderWorklistFooter();
+        }
       }
+    } catch (err) {
+      console.warn('Error loading STN data from API:', err);
+    } finally {
+      _stnFetchInFlight = null;
     }
-  } catch (err) {
-    console.warn('Error loading STN data from API:', err);
-  }
+  })();
+  return _stnFetchInFlight;
 }
 window.loadWorklistStnFromApi = loadWorklistStnFromApi;
 
@@ -40616,6 +40669,37 @@ window.toggleSelectAllPmStatus = function(selectAll) {
   renderWorklistToolbar();
 };
 
+function isResponsibleProjectManager(row, isStn) {
+  if (!row) return false;
+  const respText = String(
+    isStn
+      ? (typeof resolveStnResponsibleLabel === 'function' ? resolveStnResponsibleLabel(row) : row.responsible)
+      : (typeof resolveSrnResponsibleLabel === 'function' ? resolveSrnResponsibleLabel(row) : row.responsible)
+  ).trim().toLowerCase();
+  if (!respText) return false;
+  if (respText === 'project manager') return true;
+
+  const pmNames = new Set();
+  const addName = (v) => {
+    const clean = String(v || '').trim().toLowerCase();
+    if (clean) pmNames.add(clean);
+  };
+  addName(row.projectManagerName);
+  if (window._stnRoleNameMap) addName(window._stnRoleNameMap.project_manager);
+  if (window._srnRoleNameMap) addName(window._srnRoleNameMap.project_manager);
+  try {
+    const rawUser = sessionStorage.getItem('nexus_user');
+    if (rawUser && rawUser.startsWith('{')) {
+      const u = JSON.parse(rawUser);
+      if (String(u.role || '').trim().toLowerCase() === 'project manager') {
+        addName(u.name || u.full_name || u.employee_name || u.username);
+      }
+    }
+  } catch (e) {}
+
+  return pmNames.has(respText);
+}
+
 function isSelectableStnStatus(statusOrRow, maybeRow) {
   let status = '';
   let row = null;
@@ -40633,12 +40717,9 @@ function isSelectableStnStatus(statusOrRow, maybeRow) {
   if (s === 'dispatch planned' || s === 'dispatched planned') {
     return false;
   }
-  if (['boq request pending', 'boq pending', 'dispatch request pending', 'taken'].includes(s)) {
-    return true;
-  }
-  if (s === 'dispatched') {
-    const loc = row ? String(row.receivedLocation || row.received_location || '').trim().toLowerCase() : '';
-    return loc === 'warehouse';
+  // Allow Select column access ONLY when Responsible column shows Project Manager's name
+  if (row) {
+    return isResponsibleProjectManager(row, true);
   }
   return false;
 }
@@ -40654,25 +40735,14 @@ function isSelectableSrnStatus(statusOrRow, maybeRow) {
     row = maybeRow || null;
   }
   const s = String(status || '').trim().toLowerCase();
-  // Never selectable in To Be Return status
   if (s === 'to be returned' || s === 'to be return' || s.includes('return')) {
     return false;
   }
-  // Allow selection ONLY when the Responsible column shows the Project Manager's name
+  // Allow Select column access ONLY when Responsible column shows Project Manager's name
   if (row) {
-    if (typeof row.isResponsibleProjectManager === 'boolean') {
-      return row.isResponsibleProjectManager;
-    }
-    const respText = String((typeof resolveSrnResponsibleLabel === 'function' ? resolveSrnResponsibleLabel(row) : row.responsible) || '').trim().toLowerCase();
-    const pmName = String(row.projectManagerName || (typeof window.worklistSrnRoleNames === 'object' && window.worklistSrnRoleNames?.project_manager) || '').trim().toLowerCase();
-    if (pmName && respText) {
-      return respText === pmName;
-    }
-    if (respText === 'project manager') {
-      return true;
-    }
+    return isResponsibleProjectManager(row, false);
   }
-  return ['boq request pending', 'boq pending', 'document request pending', 'document req pending'].includes(s);
+  return false;
 }
 
 window.toggleWorklistRowSelected = function(rowId, isChecked) {
@@ -51774,7 +51844,8 @@ function applyFiltersAndRender() {
       const isStn = currentWorklistView === 'stn';
       const isSrn = currentWorklistView === 'srn';
       const sourceStore = isStn ? worklistStnData : worklistSrnData;
-      if (!currentDataset || currentDataset.length === 0 || !currentDataset.some(r => r.id !== undefined)) {
+      const expectedKey = isStn ? 'stnNo' : 'srnNo';
+      if (!currentDataset || currentDataset.length === 0 || !currentDataset.some(r => r && (expectedKey in r))) {
         currentDataset = sourceStore.map(item => ({ ...item }));
       }
 

@@ -433,9 +433,24 @@ class CommercialInvoiceService:
         seen_invs = set()
 
         for idx, r in enumerate(receipt_records):
-            inv_no = r.invoice_no or r.voucher_number or f"INV-REC-{r.receipt_id}"
-            seen_invs.add(inv_no.strip().lower())
-            sales_row = sales_map.get(inv_no)
+            raw_inv = str(r.invoice_no or "").strip()
+            raw_voucher = str(r.voucher_number or "").strip()
+            raw_receipt_no = str(r.indus_payment_receipt_number or "").strip()
+
+            # Skip receipt-level summary rows that are not actual invoices (where invoice_no is empty
+            # and voucher_number is a receipt number rather than a sales invoice)
+            if not raw_inv:
+                if not raw_voucher or (raw_receipt_no and raw_voucher.lower() == raw_receipt_no.lower()) or raw_voucher not in sales_map:
+                    continue
+                inv_no = raw_voucher
+            else:
+                inv_no = raw_inv
+
+            inv_key = inv_no.strip().lower()
+            if inv_key in seen_invs:
+                continue
+            seen_invs.add(inv_key)
+            sales_row = sales_map.get(inv_no) or sales_map.get(raw_voucher)
             po_no = (sales_row.document_no if sales_row and sales_row.document_no else None) or ""
             proj = po_map.get(po_no) if po_no else None
 

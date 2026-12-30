@@ -3956,19 +3956,22 @@ class WccPdfService:
                     except Exception:
                         pass
 
-            if default_additional_doc_bytes:
-                return self.fit_pdf_into_nexus_template(default_additional_doc_bytes, title=cat_title, master_assets=master_assets)
-
-            return self.generate_additional_document_template(title=cat_title, master_assets=master_assets)
+            # Do NOT insert blank or default placeholder pages when a document (e.g. STN, SRN) is missing from Documents tab
+            return b""
 
         if pm_jms_mode:
-            # Project Login JMS PDF exact order:
-            # Annexure, BOQ, WCC (already in writer) -> STN -> SRN -> Commissioning Report -> PTW -> Site Photos
+            # Project Login JMS PDF exact order (only include documents actually present in Documents tab):
+            # Annexure, BOQ, WCC (already in writer) -> STN -> SRN -> Commissioning Report -> PTW -> Site Photos (if present)
             append_pdf_bytes(get_category_fitted_pdf("STN"))
             append_pdf_bytes(get_category_fitted_pdf("SRN"))
             append_pdf_bytes(get_category_fitted_pdf("Commissioning Report"))
             append_pdf_bytes(get_category_fitted_pdf("PTW"))
-            append_pdf_bytes(self._generate_site_photos_2x2_grid_page(master_assets=master_assets, watermark_sample=False))
+            has_site_photos = any(
+                "photo" in f"{rec.document_number or ''} {rec.document_name or ''}".lower()
+                for rec in uploaded_docs_for_po
+            )
+            if has_site_photos:
+                append_pdf_bytes(self._generate_site_photos_2x2_grid_page(master_assets=master_assets, watermark_sample=False))
 
             _compress_pdf_writer(writer)
             out_buffer = io.BytesIO()
@@ -4016,8 +4019,13 @@ class WccPdfService:
         # 6. Commissioning Report
         append_pdf_bytes(get_category_fitted_pdf("Commissioning Report"))
 
-        # 7 & 8. Site Photos (2x2 grid with four replacement images)
-        append_pdf_bytes(self._generate_site_photos_2x2_grid_page(master_assets=master_assets, watermark_sample=False))
+        # 7 & 8. Site Photos (only include if site photos exist in Documents tab)
+        has_site_photos_comm = any(
+            "photo" in f"{rec.document_number or ''} {rec.document_name or ''}".lower()
+            for rec in uploaded_docs_for_po
+        )
+        if has_site_photos_comm:
+            append_pdf_bytes(self._generate_site_photos_2x2_grid_page(master_assets=master_assets, watermark_sample=False))
 
         # 9. JMS (skip duplicate JMS slot if Approved JMS was already attached right after WCC)
         if not approved_jms_attached:

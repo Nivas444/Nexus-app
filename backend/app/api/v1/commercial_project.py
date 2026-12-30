@@ -4803,6 +4803,7 @@ def list_stn_infra_items(
             "qty": f"{float(r.qty):.2f}" if r.qty is not None else "",
             "status": st,
             "responsible": resolved_resp or r.responsible or "",
+            "projectManagerName": str(pinfo.get("project_manager") or role_names.get("project_manager") or "").strip(),
             "ageing": ageing_str,
             "remarks": r.remarks or "",
             "documents": r.documents or None,

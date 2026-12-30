@@ -805,6 +805,14 @@ class JmsService:
             query = query.filter(ProjectDocument.site_id == site_id.strip())
         docs = query.order_by(ProjectDocument.project_document_id.desc()).all()
 
+        # Exclude WCC Merged Document from the Documents tab
+        filtered_docs = [
+            d for d in docs
+            if "wcc merged" not in str(d.document_number or "").strip().lower()
+            and "wcc merged" not in str(d.document_name or "").strip().lower()
+            and "wcc_merged" not in str(d.document_name or "").strip().lower()
+        ]
+
         return [
             JmsDocumentResponse(
                 id=d.project_document_id,
@@ -815,7 +823,7 @@ class JmsService:
                 poNo=d.po_no,
                 siteId=d.site_id
             )
-            for d in docs
+            for d in filtered_docs
         ]
 
     def upload_document(
@@ -1530,11 +1538,22 @@ class JmsService:
         dec_qty = Decimal(str(new_qty))
         recalculated_amount = po_rate * dec_qty
 
-        po_qty = Decimal(str(line_item.po_qty or 0))
+        cur_po_qty = Decimal(str(line_item.po_qty or 0))
+        prev_amend_qty = Decimal(str(line_item.po_amendment_qty or 0))
+        # Avoid double-adding if user updates PO Amend qty more than once
+        base_po_qty = (
+            (cur_po_qty - prev_amend_qty)
+            if (prev_amend_qty > 0 and cur_po_qty > prev_amend_qty and line_item.jms_qty == cur_po_qty)
+            else cur_po_qty
+        )
+        updated_po_qty = base_po_qty + dec_qty
+        updated_po_amount = po_rate * updated_po_qty
+
+        line_item.po_qty = updated_po_qty
         line_item.po_amendment_qty = dec_qty
-        line_item.jms_amount = recalculated_amount
-        line_item.po_amount = recalculated_amount
-        line_item.jms_qty = po_qty + dec_qty
+        line_item.jms_qty = updated_po_qty
+        line_item.jms_amount = updated_po_amount
+        line_item.po_amount = updated_po_amount
         line_item.material_difference_qty = dec_qty
         line_item.jms_status = "Approved"
 
@@ -2213,13 +2232,18 @@ class JmsService:
                 entered_ln = ln_map.get(str(li.project_po_line_item_id))
                 if entered_ln:
                     li.line_number = entered_ln
+                # Ensure PO No tab qty & amount are updated with the amended qty before moving to WCC
+                cur_po_q = Decimal(str(li.po_qty or 0))
+                cur_jms_q = Decimal(str(li.jms_qty or 0))
+                cur_amend_q = Decimal(str(li.po_amendment_qty or 0))
+                if cur_jms_q > cur_po_q:
+                    li.po_qty = cur_jms_q
+                elif cur_amend_q > 0 and cur_po_q == 0:
+                    li.po_qty = cur_amend_q
+                rate_d = Decimal(str(li.po_rate or 0))
+                li.po_amount = rate_d * Decimal(str(li.po_qty or 0))
                 li.po_amendment_type = "WCC to be submit"
                 li.po_amendment_qty = Decimal("0.00")
-                # Ensure manually added items also transition to regular color in PO No tab once line_number is set
-                if li.po_amount is None:
-                    rate_d = Decimal(str(li.po_rate or 0))
-                    qty_d = Decimal(str(li.jms_qty if li.jms_qty is not None else (li.po_qty or 0)))
-                    li.po_amount = rate_d * qty_d
 
             mat_diff_val = 0.0
             proj.current_task = "WCC to be submit"

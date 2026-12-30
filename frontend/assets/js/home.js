@@ -10821,23 +10821,35 @@ window.exportReceivableToCsv = function() {
 };
 
 window.downloadReceivableInvoicePdf = async function(id, invoiceNo) {
-  const row = (currentDataset || []).find(r => String(r.id) === String(id) || r.invoiceNo === invoiceNo) || {};
-  const inv = invoiceNo || row.invoiceNo || '';
-  const po = row.poNo || '';
+  const row = (currentDataset || []).find(r => String(r.id) === String(id) || r.invoiceNo === invoiceNo)
+    || (typeof commercialReceivableData !== 'undefined' && Array.isArray(commercialReceivableData)
+        ? commercialReceivableData.find(r => String(r.id) === String(id) || r.invoiceNo === invoiceNo)
+        : null)
+    || {};
+  const inv = String(invoiceNo || row.invoiceNo || '').trim();
+  const po = String(row.poNo || '').trim();
+  if (!inv) {
+    showToast('Invoice number is not available for this row.');
+    return;
+  }
   showToast(`Downloading Tax Invoice ${inv}...`);
   try {
     const apiBase = (typeof getCommercialApiBaseUrl === 'function')
       ? getCommercialApiBaseUrl()
-      : ((typeof window !== 'undefined' && window.NexusApi && window.NexusApi.baseUrl) ? window.NexusApi.baseUrl : 'http://127.0.0.1:8000/api/v1');
-    const url = `${apiBase}/commercial/invoice/pdf/download?invoice_no=${encodeURIComponent(inv)}&po_no=${encodeURIComponent(po)}&tax_invoice_only=true`;
-    const token = (typeof window !== 'undefined' && window.localStorage)
-      ? (window.localStorage.getItem('nexus_token') || (window.sessionStorage && window.sessionStorage.getItem('nexus_token')) || window.localStorage.getItem('nxtkn_commercial') || '')
+      : ((typeof window !== 'undefined' && window.NexusApi && window.NexusApi.baseUrl) ? window.NexusApi.baseUrl : '/api/v1');
+    const url = `${apiBase.replace(/\/$/, '')}/commercial/invoice/pdf/download?invoice_no=${encodeURIComponent(inv)}&po_no=${encodeURIComponent(po)}&tax_invoice_only=true`;
+    const token = (typeof window !== 'undefined')
+      ? ((window.NexusApi && typeof window.NexusApi.getToken === 'function' && window.NexusApi.getToken())
+          || (window.localStorage && (window.localStorage.getItem('nexus_access_token') || window.localStorage.getItem('access_token') || window.localStorage.getItem('nexus_token') || window.localStorage.getItem('nxtkn_commercial')))
+          || (window.sessionStorage && (window.sessionStorage.getItem('nexus_access_token') || window.sessionStorage.getItem('access_token') || window.sessionStorage.getItem('nexus_token')))
+          || '')
       : '';
     const headers = {};
     if (token) headers['Authorization'] = `Bearer ${token}`;
-    const res = await fetch(url, { method: 'GET', headers });
+    const res = await fetch(url, { method: 'GET', headers, credentials: 'include' });
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
     const blob = await res.blob();
+    if (!blob || blob.size === 0) throw new Error('Empty PDF response');
     const blobUrl = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = blobUrl;
@@ -12077,33 +12089,41 @@ function resolveSrnResponsibleLabel(row) {
 function resolveStnResponsibleLabel(row) {
   if (!row) return '';
   const st = String(row.status || '').trim().toLowerCase();
-  const savedResp = String(row.responsible || '').trim();
-  const siteLow = String(row.siteName || row.siteId || '').trim().toLowerCase();
+  const rn = window._stnRoleNameMap || window._srnRoleNameMap || {};
+  const pmName = String(row.projectManagerName || '').trim() || rn.project_manager || '';
+  const iwhName = rn.i_warehouse_manager || '';
+  const whName = rn.warehouse_manager || '';
+  const supName = rn.supervisor || '';
   const hasShipTo = Boolean(row.receivedLocation || row.received_location || row.isPermanentHighlighted);
-  // Never display siteName or Warehouse as Responsible
-  if (savedResp && savedResp.toLowerCase() !== 'warehouse' && savedResp.toLowerCase() !== 'site' && (!siteLow || savedResp.toLowerCase() !== siteLow)) {
-    return savedResp;
-  }
+
+  // Always resolve strictly from current status & DB role/project tables so reverted statuses immediately update Responsible
   if (st === 'boq request pending' || st === 'boq pending' || st === 'dispatch pending') {
-    return 'Project Manager';
+    return pmName || 'Project Manager';
   }
   if (st === 'dispatch request pending') {
-    return hasShipTo ? 'I-Warehouse Manager' : 'Project Manager';
+    return hasShipTo ? (iwhName || 'I-Warehouse Manager') : (pmName || 'Project Manager');
   }
   if (st === 'dispatch approval pending' || st === 'dispatch planned') {
-    return 'I-Warehouse Manager';
+    return iwhName || 'I-Warehouse Manager';
   }
   if (st === 'to be receive' || st === 'to be received') {
     const locLow = String(row.receivedLocation || row.received_location || '').trim().toLowerCase();
-    return (locLow === 'warehouse' || locLow.includes('warehouse')) ? 'Warehouse Manager' : 'Supervisor';
+    return (locLow === 'warehouse' || locLow.includes('warehouse'))
+      ? (whName || supName || 'Warehouse Manager')
+      : (supName || whName || 'Supervisor');
   }
   if (st === 'taken') {
-    return 'Warehouse Manager';
+    return whName || 'Warehouse Manager';
   }
   if (st === 'i-map pending' || st === 'imap pending' || st === 'i map pending') {
-    return 'Supervisor';
+    return supName || 'Supervisor';
   }
-  return savedResp;
+  const savedResp = String(row.responsible || '').trim();
+  const siteLow = String(row.siteName || row.siteId || '').trim().toLowerCase();
+  if (savedResp && savedResp.toLowerCase() !== 'warehouse' && savedResp.toLowerCase() !== 'site' && (!siteLow || savedResp.toLowerCase() !== siteLow)) {
+    return savedResp;
+  }
+  return '';
 }
 
 function normalizeWorklistStnItem(item, idx = 0) {
@@ -25726,19 +25746,61 @@ function renderProjectsToolbar() {
     `;
   } else {
     toolbar.innerHTML = `
-      <div class="toolbar-left" style="display: flex; align-items: center; gap: 24px;">
-        <div style="display: flex; align-items: center; gap: 8px;" title="Total Sum">
-          <img src="icons/summation.svg" alt="Summation" width="28" height="28" style="display: block; object-fit: contain;">
-          <span id="lblProjectsMainTotalSum" style="color: #0454e4; font-weight: 700; font-size: 1.15rem; font-family: inherit; line-height: 1;">12,00,000.00</span>
-        </div>
+      <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;"></div>
+      <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto;">
+        <button type="button" class="toolbar-icon-btn btn-dashboard-action" id="btnProjectsDashboard" data-tooltip="Dashboard" title="Dashboard" aria-label="Dashboard" style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center;">
+          <img src="icons/Dash board.svg" alt="Dashboard" class="toolbar-icon-img" width="28" height="28">
+        </button>
+        <button type="button" class="toolbar-icon-btn btn-csv-action" id="btnProjectsCsvDownload" data-tooltip="Download CSV" title="Download CSV" aria-label="Download CSV" style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center;" onclick="exportProjectsLandingToCsv()">
+          <img src="icons/CSV download.svg" alt="Download CSV" class="toolbar-icon-img" width="28" height="28">
+        </button>
       </div>
-      <div class="toolbar-right"></div>
     `;
   }
   document.getElementById('btnProjectsDashboard')?.addEventListener('click', () => {
-    showToast('Dashboard opened');
+    if (typeof openCommercialDashboard === 'function') {
+      openCommercialDashboard('Projects');
+    } else {
+      showToast('Dashboard opened');
+    }
   });
 }
+
+window.exportProjectsLandingToCsv = function() {
+  const rows = (typeof filteredDataset !== 'undefined' && Array.isArray(filteredDataset) && filteredDataset.length > 0)
+    ? filteredDataset
+    : ((typeof currentDataset !== 'undefined' && Array.isArray(currentDataset)) ? currentDataset : []);
+  if (!rows.length) {
+    if (typeof showToast === 'function') showToast('No project records available to export.');
+    return;
+  }
+  const headers = ['PO No', 'PO Date', 'Customer Name', 'Project ID', 'Site ID', 'Site Name', 'Project Type', 'Sub-Project Type', 'Project Status', 'PO Amount'];
+  const esc = (v) => `"${String(v !== undefined && v !== null ? v : '').replace(/"/g, '""')}"`;
+  const csvLines = [
+    headers.map(esc).join(','),
+    ...rows.map(r => [
+      r.poNo || r.po_no || '',
+      r.poDate || r.date || r.po_date || '',
+      r.customerName || r.customer_name || '',
+      r.projectId || r.project_code || '',
+      r.siteId || r.site_id || '',
+      r.siteName || r.site_name || '',
+      r.projectType || r.project_type || '',
+      r.subProjectType || r.sub_project_type || '',
+      r.projectStatus || r.status || '',
+      r.poAmount || r.amount || ''
+    ].map(esc).join(','))
+  ];
+  const blob = new Blob([csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Projects_${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 300);
+  if (typeof showToast === 'function') showToast('Projects CSV downloaded successfully!');
+};
 
 function renderProjectsTableHead() {
   const thead = document.getElementById('worklistTableHead');
@@ -29142,56 +29204,16 @@ let wmSrnDataStore = (function() {
   return [];
 })();
 
-let wmPaymentDataStore = [
-  {
-    id: 'wm-pay-1',
-    requestDate: '12-10-2026',
-    expenseName: 'Tower Maintenance & Foundation Labor',
-    transferTo: 'Apex Infrastructure Pvt Ltd',
-    requestAmount: 85000.00,
-    approvedAmount: 85000.00,
-    paidAmount: 50000.00,
-    payableAmount: 35000.00,
-    pendingWith: 'Accounts Dept',
-    ageing: '2 Days'
-  },
-  {
-    id: 'wm-pay-2',
-    requestDate: '10-10-2026',
-    expenseName: 'DG Fuel & DG Set Transportation',
-    transferTo: 'Om Logistics Express',
-    requestAmount: 32000.00,
-    approvedAmount: 30000.00,
-    paidAmount: 30000.00,
-    payableAmount: 0.00,
-    pendingWith: 'Finance Head',
-    ageing: '4 Days'
-  },
-  {
-    id: 'wm-pay-3',
-    requestDate: '08-10-2026',
-    expenseName: 'Crane Rental & Heavy Lifting Charges',
-    transferTo: 'Western Heavy Equipment Corp',
-    requestAmount: 64000.00,
-    approvedAmount: 60000.00,
-    paidAmount: 20000.00,
-    payableAmount: 40000.00,
-    pendingWith: 'Site Incharge',
-    ageing: '6 Days'
-  },
-  {
-    id: 'wm-pay-4',
-    requestDate: '14-10-2026',
-    expenseName: 'Optical Fiber Splicing & Testing Tools',
-    transferTo: 'FiberTech Solutions',
-    requestAmount: 18500.00,
-    approvedAmount: 18500.00,
-    paidAmount: 18500.00,
-    payableAmount: 0.00,
-    pendingWith: 'Commercial Head',
-    ageing: '1 Day'
-  }
-];
+let wmPaymentDataStore = (function() {
+  try {
+    const cached = sessionStorage.getItem('nexus_wm_payment_data');
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) {}
+  return [];
+})();
 
 let wmSupplyDataStore = [
   {
@@ -31114,63 +31136,7 @@ window.saveWmTransportDetails = function() {
 };
 
 // Warehouse Manager: Payment Add Expenses Combined Modal (Top Form + Bottom Table in single tab)
-let wmExpensesDataStore = [
-  {
-    id: 'wm-exp-1',
-    category: 'Operational Expenses',
-    description: 'Civil Foundation Work & Excavation',
-    uom: 'Sq.Ft',
-    qty: 120.00,
-    rate: 2500.00,
-    amount: 300000.00,
-    remarks: 'Foundation excavation charges',
-    pdf: ''
-  },
-  {
-    id: 'wm-exp-2',
-    category: 'Operational Expenses',
-    description: 'Electrical Cabling & Termination',
-    uom: 'Mtr',
-    qty: 450.00,
-    rate: 350.00,
-    amount: 157500.00,
-    remarks: 'Power cables',
-    pdf: ''
-  },
-  {
-    id: 'wm-exp-3',
-    category: 'Operational Expenses',
-    description: 'Site Diesel Generator Fuel',
-    uom: 'Ltr',
-    qty: 650.00,
-    rate: 92.50,
-    amount: 60125.00,
-    remarks: 'DG fuel',
-    pdf: ''
-  },
-  {
-    id: 'wm-exp-4',
-    category: 'Non-standard Expenses',
-    description: 'Soil Testing & Geotech Survey',
-    uom: 'Nos',
-    qty: 2.00,
-    rate: 22500.00,
-    amount: 45000.00,
-    remarks: 'Soil bearing test',
-    pdf: ''
-  },
-  {
-    id: 'wm-exp-5',
-    category: 'Service Vendor Payment',
-    description: 'Tower Structural Erection',
-    uom: 'Nos',
-    qty: 1.00,
-    rate: 150000.00,
-    amount: 150000.00,
-    remarks: 'Vendor erection fee',
-    pdf: ''
-  }
-];
+let wmExpensesDataStore = [];
 window.selectedWmExpensePdfName = '';
 window.editingWmExpenseId = null;
 window.pmExpenseSourceModalOpen = false;
@@ -48864,64 +48830,67 @@ function renderWorklistTableHead() {
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['customerName'] ? 'has-active-filter' : ''}" data-filter-col="customerName" title="Filter Customer Name">&#9660;</button>
             </div>
           </th>
-          <!-- 2. Invoice No: 20ch, center header, filter enabled -->
+          <!-- 2. PO No: 18ch, center header, filter enabled -->
+          <th style="width: 18ch; min-width: 18ch; max-width: 18ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
+            <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
+              <span>PO No</span>
+              <button type="button" class="filter-funnel-btn ${activeColumnFilters['poNo'] ? 'has-active-filter' : ''}" data-filter-col="poNo" title="Filter PO No">&#9660;</button>
+            </div>
+          </th>
+          <!-- 3. Invoice No: 20ch, center header, filter enabled -->
           <th style="width: 20ch; min-width: 20ch; max-width: 20ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Invoice No</span>
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['invoiceNo'] ? 'has-active-filter' : ''}" data-filter-col="invoiceNo" title="Filter Invoice No">&#9660;</button>
             </div>
           </th>
-          <!-- 3. Invoice Date: 15ch, center header, filter enabled -->
+          <!-- 4. Invoice Date: 15ch, center header, filter enabled -->
           <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Invoice Date</span>
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['invoiceDate'] ? 'has-active-filter' : ''}" data-filter-col="invoiceDate" title="Filter Invoice Date">&#9660;</button>
             </div>
           </th>
-          <!-- 4. Due Date: 15ch, center header, filter enabled -->
+          <!-- 5. Due Date: 15ch, center header, filter enabled -->
           <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Due Date</span>
               <button type="button" class="filter-funnel-btn ${activeColumnFilters['dueDate'] ? 'has-active-filter' : ''}" data-filter-col="dueDate" title="Filter Due Date">&#9660;</button>
             </div>
           </th>
-          <!-- 5. Invoice Amount: 15ch, center header, NO filter -->
+          <!-- 6. Invoice Amount: 15ch, center header, NO filter -->
           <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
             <span>Invoice Amount</span>
           </th>
-          <!-- 6. Deduction: 15ch, center header, NO filter -->
+          <!-- 7. TDS: 15ch, center header, NO filter -->
           <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
-            <span>Deduction</span>
+            <span>TDS</span>
           </th>
-          <!-- 6b. DN Amount: 15ch, center header, NO filter -->
-          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
-            <span>DN Amount</span>
-          </th>
-          <!-- 6c. Discount: 15ch, center header, NO filter -->
-          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
-            <span>Discount</span>
-          </th>
-          <!-- 6d. Hold Amount: 15ch, center header, NO filter -->
-          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
-            <span>Hold Amount</span>
-          </th>
-          <!-- 6e. Treds Fees: 15ch, center header, NO filter -->
-          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
-            <span>Treds Fees</span>
-          </th>
-          <!-- 7. Approved Amount: 15ch, center header, NO filter -->
+          <!-- 8. Approved Amount: 15ch, center header, NO filter -->
           <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
             <span>Approved Amount</span>
           </th>
-          <!-- 8. Received Amount: 15ch, center header, NO filter -->
+          <!-- 9. DN Amount: 15ch, center header, NO filter -->
           <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
-            <span>Received Amount</span>
+            <span>DN Amount</span>
           </th>
-          <!-- 9. Receivable: 15ch, center header, NO filter -->
+          <!-- 10. Discount: 15ch, center header, NO filter -->
+          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
+            <span>Discount</span>
+          </th>
+          <!-- 11. Treds Fees: 15ch, center header, NO filter -->
+          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
+            <span>Treds Fees</span>
+          </th>
+          <!-- 12. Receivable: 15ch, center header, NO filter -->
           <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
             <span>Receivable</span>
           </th>
-          <!-- 10. Ageing: 10ch, center header, filter enabled -->
+          <!-- 13. Received Amount: 15ch, center header, NO filter -->
+          <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 8px;">
+            <span>Received Amount</span>
+          </th>
+          <!-- 14. Ageing: 10ch, center header, filter enabled -->
           <th style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; white-space: nowrap; padding: 10px 6px;">
             <div class="th-content-wrap" style="justify-content: center; display: flex; align-items: center; gap: 4px;">
               <span>Ageing</span>
@@ -51284,7 +51253,32 @@ function applyFiltersAndRender() {
         return;
       }
 
+      const computeWmPaymentAgeing = (reqDateStr) => {
+        const raw = String(reqDateStr || '').trim();
+        if (!raw) return '0 Days';
+        let dt = null;
+        const dmy = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+        if (dmy) {
+          dt = new Date(parseInt(dmy[3], 10), parseInt(dmy[2], 10) - 1, parseInt(dmy[1], 10));
+        } else {
+          const ymd = raw.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+          if (ymd) {
+            dt = new Date(parseInt(ymd[1], 10), parseInt(ymd[2], 10) - 1, parseInt(ymd[3], 10));
+          } else {
+            const parsed = new Date(raw);
+            if (!isNaN(parsed.getTime())) dt = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+          }
+        }
+        if (!dt || isNaN(dt.getTime())) return '0 Days';
+        const now = new Date();
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const diffDays = Math.max(0, Math.floor((today.getTime() - dt.getTime()) / 86400000));
+        return diffDays === 1 ? '1 Day' : `${diffDays} Days`;
+      };
+
       tbody.innerHTML = filteredDataset.map(row => {
+        const liveAgeing = computeWmPaymentAgeing(row.requestDate);
+        row.ageing = liveAgeing;
         return `
           <tr data-row-id="${row.id}" style="border-bottom: 1px solid #e2e8f0; background-color: #ffffff;">
             <!-- 1. Request Date: 15ch & center -->
@@ -51319,9 +51313,9 @@ function applyFiltersAndRender() {
             <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; vertical-align: middle; padding: 10px 14px; color: #1e293b; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.pendingWith || '').replace(/"/g, '&quot;')}">
               ${row.pendingWith || ''}
             </td>
-            <!-- 6. Ageing: 10ch & center -->
+            <!-- 6. Ageing: 10ch & center (dynamically computed from Request Date) -->
             <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: #64748b; font-weight: 500;">
-              ${row.ageing || ''}
+              ${liveAgeing}
             </td>
           </tr>
         `;
@@ -52809,55 +52803,55 @@ function applyFiltersAndRender() {
             <td style="width: 20ch; min-width: 20ch; max-width: 20ch; text-align: left !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; padding: 10px 8px;">
               ${row.customerName || ''}
             </td>
-            <!-- 2. Invoice No: 20ch & center (Underlined, represents downloadable) -->
+            <!-- 2. PO No: 18ch & center -->
+            <td style="width: 18ch; min-width: 18ch; max-width: 18ch; text-align: center !important; white-space: nowrap; vertical-align: middle; padding: 10px 8px; color: #1e293b; font-weight: 500;">
+              ${row.poNo || ''}
+            </td>
+            <!-- 3. Invoice No: 20ch & center (Underlined, represents downloadable) -->
             <td style="width: 20ch; min-width: 20ch; max-width: 20ch; text-align: center !important; white-space: nowrap; vertical-align: middle; padding: 10px 8px;">
               <span onclick="downloadReceivableInvoicePdf('${row.id}', '${(row.invoiceNo || '').replace(/'/g, "\\'")}')" style="color: #0454e4; font-weight: 500; text-decoration: underline; text-decoration-color: #0454e4; text-underline-offset: 3px; cursor: pointer;" title="Download Invoice ${row.invoiceNo || ''}">${row.invoiceNo || ''}</span>
             </td>
-            <!-- 3. Invoice Date: 15ch & center -->
+            <!-- 4. Invoice Date: 15ch & center -->
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; white-space: nowrap; vertical-align: middle; padding: 10px 6px;">
               ${row.invoiceDate || ''}
             </td>
-            <!-- 4. Due Date: 15ch & center -->
+            <!-- 5. Due Date: 15ch & center -->
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; white-space: nowrap; vertical-align: middle; padding: 10px 6px;">
               ${row.dueDate || ''}
             </td>
-            <!-- 5. Invoice Amount: 15ch & right, clickable to open Invoice Amount Modal -->
+            <!-- 6. Invoice Amount: 15ch & right, clickable to open Invoice Amount Modal -->
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px;">
               <span onclick="openReceivableInvoiceAmountModal('${row.id}')" style="color: #0454e4; font-weight: 500; cursor: pointer;" title="View Invoice Amount Breakdown">${row.invoiceAmount || ''}</span>
             </td>
-            <!-- 6. Deduction: 15ch & right (Deduction tab removed) -->
+            <!-- 7. TDS: 15ch & right -->
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px; color: #dc2626;">
               ${row.deduction || '0.00'}
             </td>
-            <!-- 6b. DN Amount: 15ch & right -->
+            <!-- 8. Approved Amount: 15ch & right -->
+            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px; color: #1e293b;">
+              ${row.approvedAmount || '0.00'}
+            </td>
+            <!-- 9. DN Amount: 15ch & right -->
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px; color: #1e293b;">
               ${row.dnAmount || '0.00'}
             </td>
-            <!-- 6c. Discount: 15ch & right -->
+            <!-- 10. Discount: 15ch & right -->
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px; color: #1e293b;">
               ${row.discount || '0.00'}
             </td>
-            <!-- 6d. Hold Amount: 15ch & right -->
-            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px; color: #1e293b;">
-              ${row.holdAmount || '0.00'}
-            </td>
-            <!-- 6e. Treds Fees: 15ch & right -->
+            <!-- 11. Treds Fees: 15ch & right -->
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px; color: #1e293b;">
               ${row.tredsFee || '0.00'}
             </td>
-            <!-- 7. Approved Amount: 15ch & right -->
-            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px; color: #1e293b;">
-              ${row.approvedAmount || ''}
-            </td>
-            <!-- 8. Received Amount: 15ch & right, clickable to open Received Amount Modal -->
-            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px;">
-              <span onclick="openReceivableReceivedAmountModal('${row.id}')" style="color: #16a34a; font-weight: 600; cursor: pointer;" title="View Received Amount Breakdown">${row.receivedAmount || ''}</span>
-            </td>
-            <!-- 9. Receivable: 15ch & right, Regular Grey Font Color -->
+            <!-- 12. Receivable: 15ch & right, Regular Grey Font Color -->
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; color: #64748b; vertical-align: middle; padding: 10px 8px;">
               <span style="color: #64748b;">${row.receivable || ''}</span>
             </td>
-            <!-- 10. Ageing: 10ch & center -->
+            <!-- 13. Received Amount: 15ch & right, clickable to open Received Amount Modal -->
+            <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; white-space: nowrap; font-weight: 500; vertical-align: middle; padding: 10px 8px;">
+              <span onclick="openReceivableReceivedAmountModal('${row.id}')" style="color: #16a34a; font-weight: 600; cursor: pointer;" title="View Received Amount Breakdown">${row.receivedAmount || ''}</span>
+            </td>
+            <!-- 14. Ageing: 10ch & center -->
             <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; white-space: nowrap; vertical-align: middle; padding: 10px 6px;">
               ${row.ageing || ''}
             </td>
@@ -74486,35 +74480,38 @@ window.submitWorkTypeSelection = async function() {
     try {
       const res = await NexusApi.commercial.jms.submitSelectWorks(poNo, siteId, selectedWorks);
       if (res && res.success) {
-        // Automatically download the generated 3-page & merged PDF
-        if (res.pdfDataUri) {
-          try {
-            const dlLink = document.createElement('a');
-            dlLink.href = res.pdfDataUri;
-            dlLink.download = res.fileName || `WCC_Merged_${poNo}.pdf`;
-            document.body.appendChild(dlLink);
-            dlLink.click();
-            document.body.removeChild(dlLink);
-          } catch (e) {
-            console.warn('Auto-download was prevented or failed:', e);
-          }
-        } else if (poNo) {
-          // Large PDF stored on server: download binary stream without blocking UI
-          const dlUrl = `/api/v1/commercial/jms/pdf/download?po_no=${encodeURIComponent(poNo)}${siteId ? '&site_id=' + encodeURIComponent(siteId) : ''}`;
-          fetch(dlUrl, { skipLoader: true })
-            .then(r => r.ok ? r.blob() : null)
-            .then(blob => {
-              if (!blob) return;
-              const objUrl = URL.createObjectURL(blob);
+        // Only auto-download PDF in Project Login; skip auto-download in Commercial Login
+        const activeUserRole = (typeof getAuthenticatedUserRole === 'function') ? getAuthenticatedUserRole() : '';
+        if (activeUserRole === 'Project Manager') {
+          if (res.pdfDataUri) {
+            try {
               const dlLink = document.createElement('a');
-              dlLink.href = objUrl;
+              dlLink.href = res.pdfDataUri;
               dlLink.download = res.fileName || `WCC_Merged_${poNo}.pdf`;
               document.body.appendChild(dlLink);
               dlLink.click();
               document.body.removeChild(dlLink);
-              setTimeout(() => URL.revokeObjectURL(objUrl), 10000);
-            })
-            .catch(e => console.warn('Background PDF download skipped:', e));
+            } catch (e) {
+              console.warn('Auto-download was prevented or failed:', e);
+            }
+          } else if (poNo) {
+            // Large PDF stored on server: download binary stream without blocking UI
+            const dlUrl = `/api/v1/commercial/jms/pdf/download?po_no=${encodeURIComponent(poNo)}${siteId ? '&site_id=' + encodeURIComponent(siteId) : ''}`;
+            fetch(dlUrl, { skipLoader: true })
+              .then(r => r.ok ? r.blob() : null)
+              .then(blob => {
+                if (!blob) return;
+                const objUrl = URL.createObjectURL(blob);
+                const dlLink = document.createElement('a');
+                dlLink.href = objUrl;
+                dlLink.download = res.fileName || `WCC_Merged_${poNo}.pdf`;
+                document.body.appendChild(dlLink);
+                dlLink.click();
+                document.body.removeChild(dlLink);
+                setTimeout(() => URL.revokeObjectURL(objUrl), 10000);
+              })
+              .catch(e => console.warn('Background PDF download skipped:', e));
+          }
         }
 
         if (selectedJmsRowId || poNo) {
@@ -75150,7 +75147,7 @@ window.openIndusPaymentReceiptModal = function(options = {}) {
     ? commercialReceivableData
     : ((typeof currentDataset !== 'undefined' && Array.isArray(currentDataset)) ? currentDataset : []);
 
-  // Populate Receipt No dropdown from bulk uploaded records ('Payment Receipt No')
+  // Populate Receipt No dropdown ONLY from bulk uploaded records ('Payment Receipt No' / 'Invoice Receipt No')
   const selReceiptNo = document.getElementById('inpIndusReceiptNo');
   let selectedReceiptVal = '';
   if (selReceiptNo) {
@@ -75158,13 +75155,7 @@ window.openIndusPaymentReceiptModal = function(options = {}) {
     let receiptOptions = [];
     if (Array.isArray(window.bulkUploadReceivableRecords) && window.bulkUploadReceivableRecords.length > 0) {
       window.bulkUploadReceivableRecords.forEach(r => {
-        const val = r['Payment Receipt No'] || r['payment_receipt_no'] || r['Invoice Receipt No'] || r.receiptNo || r['receipt_no'] || r['Invoice No'];
-        if (val && !receiptOptions.includes(val)) receiptOptions.push(val);
-      });
-    }
-    if (receiptOptions.length === 0 && receivableList.length > 0) {
-      receivableList.forEach(r => {
-        const val = r.receiptNo || r.voucherNumber || r.invoiceNo;
+        const val = String(r['Payment Receipt No'] || r['payment_receipt_no'] || r['Invoice Receipt No'] || r.receiptNo || r['receipt_no'] || '').trim();
         if (val && !receiptOptions.includes(val)) receiptOptions.push(val);
       });
     }

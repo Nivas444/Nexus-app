@@ -1771,35 +1771,26 @@ def list_warehouse_min_records(
         gbpa_list = m.get("gbpaMaterials") or []
         qty_val = float(m.get("raw_mir") or 0)
         rate_val = float(m.get("raw_rate") or 0)
-        if gbpa_list:
-            for g_idx, gm in enumerate(gbpa_list):
-                grouped[site_key]["items"].append({
-                    "id": f"{m.get('id')}-g{g_idx + 1}",
-                    "itemCode": m.get("itemCode") or gm.get("materialCode") or "",
-                    "materialDescription": gm.get("materialDescription") or m.get("materialsDescription") or m.get("materialName") or "",
-                    "uom": gm.get("uom") or m.get("uom") or "Nos",
-                    "stockQty": 0,
-                    "mirQty": round(qty_val, 2),
-                    "minQty": round(float(m.get("raw_min") or 0), 2),
-                    "rate": rate_val,
-                    "amount": round(float(m.get("raw_amount") or 0), 2),
-                    "selected": False,
-                    "isTicked": False,
-                })
-        else:
-            grouped[site_key]["items"].append({
-                "id": m.get("id"),
-                "itemCode": m.get("itemCode") or "",
-                "materialDescription": m.get("materialsDescription") or m.get("materialName") or "",
-                "uom": m.get("uom") or "Nos",
-                "stockQty": 0,
-                "mirQty": round(qty_val, 2),
-                "minQty": round(float(m.get("raw_min") or 0), 2),
-                "rate": rate_val,
-                "amount": round(float(m.get("raw_amount") or 0), 2),
-                "selected": False,
-                "isTicked": False,
-            })
+        desc_val = str(m.get("materialsDescription") or m.get("materialName") or m.get("itemName") or "").strip()
+        desc_low = desc_val.lower()
+        matched_gm = next(
+            (gm for gm in gbpa_list if str(gm.get("materialDescription") or "").strip().lower() == desc_low),
+            None,
+        ) if desc_low and gbpa_list else None
+        raw_uom = str((matched_gm or {}).get("uom") or m.get("uom") or "Nos").strip()
+        grouped[site_key]["items"].append({
+            "id": m.get("id"),
+            "itemCode": m.get("itemCode") or (matched_gm or {}).get("materialCode") or "",
+            "materialDescription": desc_val or str((matched_gm or {}).get("materialDescription") or "").strip(),
+            "uom": raw_uom or "Nos",
+            "stockQty": 0,
+            "mirQty": round(qty_val, 2),
+            "minQty": round(float(m.get("raw_min") or 0), 2),
+            "rate": rate_val,
+            "amount": round(float(m.get("raw_amount") or 0), 2),
+            "selected": False,
+            "isTicked": False,
+        })
 
     return {"success": True, "data": list(grouped.values())}
 
@@ -4785,14 +4776,21 @@ def list_stn_infra_items(
             st = r.status or "Dispatch Request Pending"
         st_low = str(st or "").strip().lower()
         pm_name_for_row = str(pinfo.get("project_manager") or role_names.get("project_manager") or "").strip()
-        if st_low == "dispatch request pending":
-            # Reverted (or fresh) Dispatch Request Pending must use Project Manager as Responsible
-            # and clear Recipient / Ship To so the row follows the normal Dispatch Request Pending flow.
+        saved_db_resp = str(r.responsible or "").strip()
+        pm_candidates = {
+            n.lower()
+            for n in (pm_name_for_row, role_names.get("project_manager") or "", "Project Manager")
+            if n and str(n).strip()
+        }
+        is_resp_pm_or_empty = (not saved_db_resp) or (saved_db_resp.lower() in pm_candidates)
+        if st_low == "dispatch request pending" and is_resp_pm_or_empty:
+            # Fresh or reverted Dispatch Request Pending (Responsible = Project Manager):
+            # keep PM name in Responsible and clear stale Recipient / Ship To so PM can run Ship To flow.
             resolved_resp = pm_name_for_row or "Project Manager"
             rec_by_val = ""
             rec_loc_val = ""
             if (
-                str(r.responsible or "").strip() != resolved_resp
+                saved_db_resp != resolved_resp
                 or (r.received_by and str(r.received_by).strip())
                 or (r.received_location and str(r.received_location).strip())
             ):
@@ -4802,7 +4800,6 @@ def list_stn_infra_items(
                 dirty_commit = True
         else:
             has_ship_to = bool(r.received_location and str(r.received_location).strip())
-            saved_db_resp = str(r.responsible or "").strip()
             if saved_db_resp:
                 resolved_resp = saved_db_resp
             else:

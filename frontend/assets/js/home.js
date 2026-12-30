@@ -12198,23 +12198,24 @@ function resolveSrnResponsibleLabel(row) {
 
 function resolveStnResponsibleLabel(row) {
   if (!row) return '';
-  const st = String(row.status || '').trim().toLowerCase();
-  const rn = window._stnRoleNameMap || window._srnRoleNameMap || {};
-  const pmName = String(row.projectManagerName || '').trim() || rn.project_manager || '';
-  if (st === 'dispatch request pending') {
-    return pmName || 'Project Manager';
-  }
   // Always keep the name stored in the DB `responsible` column without overriding it
   const savedResp = String(row.responsible || '').trim();
   if (savedResp) {
     return savedResp;
   }
+  const st = String(row.status || '').trim().toLowerCase();
+  const rn = window._stnRoleNameMap || window._srnRoleNameMap || {};
+  const pmName = String(row.projectManagerName || '').trim() || rn.project_manager || '';
   const iwhName = rn.i_warehouse_manager || '';
   const whName = rn.warehouse_manager || '';
   const supName = rn.supervisor || '';
+  const hasShipTo = Boolean(row.receivedLocation || row.received_location || row.isPermanentHighlighted);
 
   if (st === 'boq request pending' || st === 'boq pending' || st === 'dispatch pending') {
     return pmName || 'Project Manager';
+  }
+  if (st === 'dispatch request pending') {
+    return hasShipTo ? (iwhName || 'I-Warehouse Manager') : (pmName || 'Project Manager');
   }
   if (st === 'dispatch approval pending' || st === 'dispatch planned') {
     return iwhName || 'I-Warehouse Manager';
@@ -12242,9 +12243,17 @@ function normalizeWorklistStnItem(item, idx = 0) {
   }
   const hasQtyVal = item.qty !== undefined && item.qty !== null && String(item.qty).trim() !== '';
   const stLow = String(st || '').trim().toLowerCase();
-  const isDispatchReqPending = stLow === 'dispatch request pending';
+  const rn = window._stnRoleNameMap || window._srnRoleNameMap || {};
+  const pmCandidates = new Set(
+    [item.projectManagerName, rn.project_manager, 'Project Manager']
+      .map(v => String(v || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const rawRespLow = String(item.responsible || '').trim().toLowerCase();
+  const isRevertedOrFreshDispatchReq = stLow === 'dispatch request pending' && (!rawRespLow || pmCandidates.has(rawRespLow));
+  const hasSavedShipTo = stLow === 'dispatch request pending' && !isRevertedOrFreshDispatchReq && !!(item.receivedLocation || item.received_location);
   const hasSavedTakenMember = stLow === 'taken' && !!(item.receivedBy || item.received_by);
-  const isPerm = isDispatchReqPending ? false : (!!item.isPermanentHighlighted || hasSavedTakenMember);
+  const isPerm = isRevertedOrFreshDispatchReq ? false : (!!item.isPermanentHighlighted || hasSavedShipTo || hasSavedTakenMember);
   const computedAgeing = item.boqDate ? computeStnAgeingFromBoqDate(item.boqDate) : '';
   const normalized = {
     ...item,
@@ -12254,16 +12263,16 @@ function normalizeWorklistStnItem(item, idx = 0) {
     boqDate: item.boqDate || '',
     infraDescription: item.infraDescription || item.infra_description || '',
     installationType: item.installationType || item.installation_type || '',
-    receivedLocation: isDispatchReqPending ? '' : (item.receivedLocation || item.received_location || ''),
-    receivedBy: isDispatchReqPending ? '' : (item.receivedBy || item.received_by || ''),
-    responsible: isDispatchReqPending ? '' : (item.responsible || ''),
+    receivedLocation: isRevertedOrFreshDispatchReq ? '' : (item.receivedLocation || item.received_location || ''),
+    receivedBy: isRevertedOrFreshDispatchReq ? '' : (item.receivedBy || item.received_by || ''),
+    responsible: item.responsible || '',
     dispatchDate: item.dispatchDate || item.materialDispatchDate || item.material_dispatch_date || item.documentDate || '',
     materialDispatchDate: item.materialDispatchDate || item.dispatchDate || item.material_dispatch_date || item.documentDate || '',
     qty: hasQtyVal ? normalizeWorklistQtyVal(item.qty) : '',
     remarks: (item.remarks !== undefined && item.remarks !== null && String(item.remarks).trim() !== '') ? String(item.remarks).trim() : '',
     ageing: computedAgeing,
     isPermanentHighlighted: isPerm,
-    isGreenFont: isDispatchReqPending ? false : (!!item.isGreenFont || isPerm)
+    isGreenFont: isRevertedOrFreshDispatchReq ? false : (!!item.isGreenFont || isPerm)
   };
   normalized.responsible = resolveStnResponsibleLabel(normalized);
   return normalized;
@@ -42149,7 +42158,7 @@ window.submitAddStnDispatchForm = async function() {
   closeAddStnDispatchModal();
   showToast('Ship To details saved successfully.');
   if (typeof loadWorklistStnFromApi === 'function') {
-    await loadWorklistStnFromApi();
+    await loadWorklistStnFromApi(true);
   } else {
     applyFiltersAndRender();
   }
@@ -44231,8 +44240,7 @@ window.resolveWhMinStatusForSite = function(row) {
     if (!st) return '';
     if (['received', 'delivered', 'completed'].includes(st)) return 'Received';
     if (['in-transit', 'in transit', 'dispatched', 'to be receive', 'to be received', 'goods to be delivered'].includes(st)) return 'In-Transit';
-    // Do NOT overwrite Materials column with 'Dispatch Pending' when moved to WH MIN (To Be Prepare)
-    return '';
+    return 'Dispatch Pending';
   };
   const sName = String(row.siteName || row.site_name || '').trim().toLowerCase();
   const sId = String(row.siteId || row.site_id || '').trim().toLowerCase();

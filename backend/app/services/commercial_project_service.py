@@ -917,8 +917,10 @@ class CommercialProjectService:
                     for st in min_statuses
                 ) or any((float(m[4] or 0) > 0) or (m[6] and str(m[6]).strip()) for m in rows_list):
                     return "In-Transit"
-                # Stage 3: Rows entered in Materials page of Project Login (including items moved to WH MIN 'To Be Prepare')
-                # Do NOT update Materials column to 'Dispatch Pending' when submitted to WH MIN.
+                # Stage 4: Sent from PM Materials page to WH MIN (To Be Prepare / To Be Dispatch / Ready to Dispatch) -> Dispatch Pending
+                if min_statuses:
+                    return "Dispatch Pending"
+                # Stage 3: Rows entered in Materials page of Project Login -> MIR Approval Pending
                 return "MIR Approval Pending"
             # Stage 2: Task `MIR To Be Raise` assigned in Task tab
             if has_mir_task:

@@ -160,8 +160,8 @@ class CommercialInvoiceService:
                 continue
             has_wcc_completed = bool(p.wcc_approved_date is not None or p.receipt_no or p.ers_no)
             is_invoice_eligible = (
-                t_low in ["invoice to be submit", "invoice to be raise", "wcc approved"]
-                or (has_wcc_completed and t_low in ["to be submit", "approval pending", "rejected", "amendment approved", "amendment completed"])
+                t_low in ["invoice to be submit", "invoice to be raise", "wcc approved", "in-process", "in process"]
+                or (has_wcc_completed and t_low in ["to be submit", "approval pending", "in-process", "in process", "rejected", "amendment approved", "amendment completed"])
             )
             if is_invoice_eligible:
                 eligible_projects.append(p)
@@ -319,6 +319,8 @@ class CommercialInvoiceService:
             # Determine task status
             if t_low in ["rejected", "invoice rejected"]:
                 task_display = "Rejected"
+            elif t_low in ["in-process", "in process"]:
+                task_display = "In-Process"
             elif t_low in ["approval pending", "pending approval", "under review"]:
                 task_display = "Approval Pending"
             else:

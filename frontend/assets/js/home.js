@@ -9941,6 +9941,7 @@ window.openInvoiceDetailModal = function(rowId) {
   const row = (currentDataset || []).find(r => String(r.id) === String(rowId)) || (commercialInvoiceData || []).find(r => String(r.id) === String(rowId)) || defaultInvoiceItems[0];
   const taskStr = String(row.task || '').toLowerCase().trim();
   const isApprovalPending = taskStr === 'approval pending' || taskStr.includes('pending');
+  const isInProcess = taskStr === 'in-process' || taskStr === 'in process';
   const isToBeSubmit = taskStr.includes('to be submit') || taskStr === 'to be submit';
   const isRejected = taskStr.includes('reject');
 
@@ -9948,7 +9949,7 @@ window.openInvoiceDetailModal = function(rowId) {
   if (inpErs) {
     inpErs.value = row.ersNo || '';
     inpErs.placeholder = "Enter ERS No";
-    inpErs.readOnly = isApprovalPending;
+    inpErs.readOnly = isApprovalPending || isInProcess;
   }
 
   const inpInvNo = document.getElementById('inpInvoiceModalInvoiceNo');
@@ -9961,7 +9962,7 @@ window.openInvoiceDetailModal = function(rowId) {
   if (inpIrn) {
     inpIrn.value = row.irnNo || '';
     inpIrn.placeholder = "Enter IRN No";
-    inpIrn.readOnly = isApprovalPending;
+    inpIrn.readOnly = isApprovalPending || isInProcess;
   }
 
   const inpDesc = document.getElementById('inpInvoiceModalDescription');
@@ -9978,8 +9979,8 @@ window.openInvoiceDetailModal = function(rowId) {
   if (isApprovalPending) {
     if (btnReject) btnReject.style.display = 'inline-flex';
     if (btnSubmit) btnSubmit.style.display = 'inline-flex';
-  } else if (isToBeSubmit || isRejected) {
-    // For Rejected and To Be Submit: keep submit icon as centered below the last field
+  } else if (isInProcess || isToBeSubmit || isRejected) {
+    // For In-Process, Rejected, and To Be Submit: show Submit icon centered below the last field
     if (btnReject) btnReject.style.display = 'none';
     if (btnSubmit) btnSubmit.style.display = 'inline-flex';
   } else {
@@ -10066,6 +10067,22 @@ window.rejectInvoiceModal = function() {
   const rowInCommercial = (commercialInvoiceData || []).find(r => String(r.id) === String(targetRowId));
   if (rowInCommercial) {
     rowInCommercial.task = 'Rejected';
+  }
+  const poForApi = (rowInCurrent && rowInCurrent.poNo) || (rowInCommercial && rowInCommercial.poNo) || '';
+  const siteForApi = (rowInCurrent && rowInCurrent.siteId) || (rowInCommercial && rowInCommercial.siteId) || '';
+  if (poForApi) {
+    try {
+      const apiBase = (typeof getCommercialApiBaseUrl === 'function') ? getCommercialApiBaseUrl() : '/api/v1';
+      const token = (window.NexusApi && typeof window.NexusApi.getToken === 'function' && window.NexusApi.getToken())
+        || (window.localStorage && (window.localStorage.getItem('nexus_access_token') || window.localStorage.getItem('access_token') || window.localStorage.getItem('nexus_token'))) || '';
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      fetch(`${apiBase.replace(/\/$/, '')}/commercial/invoice/update-task`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ poNo: poForApi, siteId: siteForApi, task: 'Rejected' })
+      }).catch(() => {});
+    } catch (e) {}
   }
   if (typeof localStorage !== 'undefined') {
     try {
@@ -10262,10 +10279,59 @@ window.submitInvoiceModal = function() {
 
   const taskStr = String(row.task || '').toLowerCase().trim();
   const isApprovalPending = taskStr === 'approval pending' || taskStr.includes('pending');
+  const isInProcess = taskStr === 'in-process' || taskStr === 'in process';
   const isRejected = taskStr.includes('reject');
 
   if (isApprovalPending) {
-    // When task is Approval Pending, clicking submit opens the tab named 'Invoice#'
+    // When task is Approval Pending, clicking submit changes task to 'In-Process' (no extra tab opens)
+    row.task = 'In-Process';
+    const rowInCommercial = (commercialInvoiceData || []).find(r => String(r.id) === String(selectedInvoiceRowId));
+    if (rowInCommercial) {
+      rowInCommercial.task = 'In-Process';
+    }
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem('commercialInvoiceData', JSON.stringify(commercialInvoiceData));
+      } catch (e) {}
+    }
+    if (row.poNo) {
+      try {
+        const apiBase = (typeof getCommercialApiBaseUrl === 'function') ? getCommercialApiBaseUrl() : '/api/v1';
+        const token = (window.NexusApi && typeof window.NexusApi.getToken === 'function' && window.NexusApi.getToken())
+          || (window.localStorage && (window.localStorage.getItem('nexus_access_token') || window.localStorage.getItem('access_token') || window.localStorage.getItem('nexus_token'))) || '';
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        fetch(`${apiBase.replace(/\/$/, '')}/commercial/invoice/update-task`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ poNo: row.poNo, siteId: row.siteId || '', task: 'In-Process' })
+        }).catch(() => {});
+      } catch (e) {}
+    }
+
+    closeInvoiceDetailModal();
+    const overlay = document.getElementById('sideFormOverlay');
+    if (overlay) overlay.style.display = 'none';
+
+    currentWorklistView = 'invoice';
+    if (typeof applyFiltersAndRender === 'function') applyFiltersAndRender();
+    if (typeof renderWorklistToolbar === 'function') renderWorklistToolbar();
+
+    if (typeof showSvgSuccessPopup === 'function') {
+      showSvgSuccessPopup('Invoice approved! Status changed to In-Process.', 'Task Completed', () => {
+        closeInvoiceDetailModal();
+        if (overlay) overlay.style.display = 'none';
+        currentWorklistView = 'invoice';
+        applyFiltersAndRender();
+      });
+    } else {
+      showToast('Invoice status changed to In-Process.');
+    }
+    return;
+  }
+
+  if (isInProcess) {
+    // When task is In-Process, clicking submit opens the Invoice# tab, which then moves to Receivable
     closeInvoiceDetailModal();
     openInvoiceHashModal(selectedInvoiceRowId);
     return;

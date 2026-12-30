@@ -476,6 +476,33 @@ def submit_commercial_invoice_details(
         )
 
 
+@router.post("/invoice/update-task", summary="Update Commercial Invoice Task Status (e.g. In-Process, Rejected)")
+def update_commercial_invoice_task(
+    payload: Dict[str, Any],
+    project_db: Session = Depends(get_project_db),
+    _auth: AuthenticatedUser = Depends(get_current_user)
+):
+    from app.models.commercial_project import TelecomProject
+
+    po_no = str(payload.get("poNo") or payload.get("po_no") or "").strip()
+    site_id = str(payload.get("siteId") or payload.get("site_id") or "").strip()
+    new_task = str(payload.get("task") or "").strip()
+    if not po_no or not new_task:
+        raise HTTPException(status_code=400, detail="poNo and task are required")
+
+    q = project_db.query(TelecomProject).filter(TelecomProject.po_no == po_no)
+    if site_id:
+        proj = q.filter(TelecomProject.site_id == site_id).first() or q.first()
+    else:
+        proj = q.first()
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    proj.current_task = new_task
+    project_db.commit()
+    return {"success": True, "poNo": po_no, "task": new_task}
+
+
 @router.post("/invoice/submit-hash", summary="Submit Invoice# Tab Details to receipt_indus table")
 def submit_commercial_invoice_hash(
     payload: CommercialInvoiceSubmitHashRequest,

@@ -4783,30 +4783,48 @@ def list_stn_infra_items(
             st = r.status if r.status in ("BOQ Pending", "BOQ Request Pending") else "BOQ Request Pending"
         else:
             st = r.status or "Dispatch Request Pending"
-        has_ship_to = bool(r.received_location and str(r.received_location).strip())
-        saved_db_resp = str(r.responsible or "").strip()
-        if saved_db_resp:
-            resolved_resp = saved_db_resp
-        else:
-            resolved_resp = _resolve_stn_responsible(
-                st,
-                role_names,
-                pinfo.get("project_manager"),
-                has_ship_to=has_ship_to,
-                received_location=r.received_location,
-            )
-            if resolved_resp:
-                r.responsible = resolved_resp
-                dirty_commit = True
-        # Replace any legacy mock recipient name with the actual assigned member for this project/site
-        rec_by_val = str(r.received_by or "").strip()
-        if rec_by_val.lower() in _mock_recipient_names:
-            assigned_mem = member_by_po_site.get((pk, sk)) or member_by_po.get(pk) or member_by_site.get(sk) or ""
-            rec_by_val = assigned_mem
-            r.received_by = assigned_mem or None
-            dirty_commit = True
-        inf_meta = resolve_infra_cat(r)
         st_low = str(st or "").strip().lower()
+        pm_name_for_row = str(pinfo.get("project_manager") or role_names.get("project_manager") or "").strip()
+        if st_low == "dispatch request pending":
+            # Reverted (or fresh) Dispatch Request Pending must use Project Manager as Responsible
+            # and clear Recipient / Ship To so the row follows the normal Dispatch Request Pending flow.
+            resolved_resp = pm_name_for_row or "Project Manager"
+            rec_by_val = ""
+            rec_loc_val = ""
+            if (
+                str(r.responsible or "").strip() != resolved_resp
+                or (r.received_by and str(r.received_by).strip())
+                or (r.received_location and str(r.received_location).strip())
+            ):
+                r.responsible = resolved_resp
+                r.received_by = None
+                r.received_location = None
+                dirty_commit = True
+        else:
+            has_ship_to = bool(r.received_location and str(r.received_location).strip())
+            saved_db_resp = str(r.responsible or "").strip()
+            if saved_db_resp:
+                resolved_resp = saved_db_resp
+            else:
+                resolved_resp = _resolve_stn_responsible(
+                    st,
+                    role_names,
+                    pinfo.get("project_manager"),
+                    has_ship_to=has_ship_to,
+                    received_location=r.received_location,
+                )
+                if resolved_resp:
+                    r.responsible = resolved_resp
+                    dirty_commit = True
+            # Replace any legacy mock recipient name with the actual assigned member for this project/site
+            rec_by_val = str(r.received_by or "").strip()
+            if rec_by_val.lower() in _mock_recipient_names:
+                assigned_mem = member_by_po_site.get((pk, sk)) or member_by_po.get(pk) or member_by_site.get(sk) or ""
+                rec_by_val = assigned_mem
+                r.received_by = assigned_mem or None
+                dirty_commit = True
+            rec_loc_val = r.received_location or ""
+        inf_meta = resolve_infra_cat(r)
         # Rule: Completed STN rows move out of STN page; I-Map Pending rows move out if I-Map is enabled for that infra item
         if st_low == "completed":
             continue
@@ -4834,11 +4852,11 @@ def list_stn_infra_items(
             "qty": f"{float(r.qty):.2f}" if r.qty is not None else "",
             "status": st,
             "responsible": resolved_resp or r.responsible or "",
-            "projectManagerName": str(pinfo.get("project_manager") or role_names.get("project_manager") or "").strip(),
+            "projectManagerName": pm_name_for_row,
             "ageing": ageing_str,
             "remarks": r.remarks or "",
-            "documents": r.documents or None,
-            "receivedLocation": r.received_location or "",
+            "hasDocuments": bool(r.documents),
+            "receivedLocation": rec_loc_val,
             "receivedBy": rec_by_val
         })
     if dirty_commit:
@@ -5013,7 +5031,7 @@ def list_srn_infra_items(
             "isResponsibleProjectManager": is_resp_pm,
             "ageing": f"{r.boq_ageing} Days" if r.boq_ageing is not None else "",
             "remarks": r.remarks or "",
-            "documents": r.documents or None,
+            "hasDocuments": bool(r.documents),
             "receivedLocation": r.received_location or "",
             "receivedBy": r.received_by or "",
             "materialDispatchDate": r.document_date.strftime("%Y-%m-%d") if r.document_date else "",

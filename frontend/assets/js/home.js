@@ -12041,8 +12041,11 @@ let worklistSrnData = (function() {
 })();
 
 let _srnFetchInFlight = null;
-async function loadWorklistSrnFromApi() {
+async function loadWorklistSrnFromApi(force = false) {
   if (_srnFetchInFlight) return _srnFetchInFlight;
+  if (!force && window._srnLoadedFromApi && (Date.now() - (window._srnLastFetchedAt || 0)) < 1500) {
+    return;
+  }
   _srnFetchInFlight = (async () => {
     try {
       const apiBase = (typeof getCommercialApiBaseUrl === 'function')
@@ -12104,9 +12107,10 @@ async function loadWorklistSrnFromApi() {
 
           worklistSrnData = nextRows;
           window._srnLoadedFromApi = true;
+          window._srnLastFetchedAt = Date.now();
           try {
-            sessionStorage.setItem('nexus_pm_srn_data', JSON.stringify(worklistSrnData));
-            localStorage.setItem('worklistSrnData', JSON.stringify(worklistSrnData));
+            const liteSrn = worklistSrnData.map(({ documents, ...rest }) => rest);
+            sessionStorage.setItem('nexus_pm_srn_data', JSON.stringify(liteSrn));
           } catch(e) {}
           if (typeof currentWorklistView !== 'undefined' && currentWorklistView === 'srn') {
             currentDataset = worklistSrnData.map(r => ({ ...r }));
@@ -12194,24 +12198,23 @@ function resolveSrnResponsibleLabel(row) {
 
 function resolveStnResponsibleLabel(row) {
   if (!row) return '';
+  const st = String(row.status || '').trim().toLowerCase();
+  const rn = window._stnRoleNameMap || window._srnRoleNameMap || {};
+  const pmName = String(row.projectManagerName || '').trim() || rn.project_manager || '';
+  if (st === 'dispatch request pending') {
+    return pmName || 'Project Manager';
+  }
   // Always keep the name stored in the DB `responsible` column without overriding it
   const savedResp = String(row.responsible || '').trim();
   if (savedResp) {
     return savedResp;
   }
-  const st = String(row.status || '').trim().toLowerCase();
-  const rn = window._stnRoleNameMap || window._srnRoleNameMap || {};
-  const pmName = String(row.projectManagerName || '').trim() || rn.project_manager || '';
   const iwhName = rn.i_warehouse_manager || '';
   const whName = rn.warehouse_manager || '';
   const supName = rn.supervisor || '';
-  const hasShipTo = Boolean(row.receivedLocation || row.received_location || row.isPermanentHighlighted);
 
   if (st === 'boq request pending' || st === 'boq pending' || st === 'dispatch pending') {
     return pmName || 'Project Manager';
-  }
-  if (st === 'dispatch request pending') {
-    return hasShipTo ? (iwhName || 'I-Warehouse Manager') : (pmName || 'Project Manager');
   }
   if (st === 'dispatch approval pending' || st === 'dispatch planned') {
     return iwhName || 'I-Warehouse Manager';
@@ -12239,9 +12242,9 @@ function normalizeWorklistStnItem(item, idx = 0) {
   }
   const hasQtyVal = item.qty !== undefined && item.qty !== null && String(item.qty).trim() !== '';
   const stLow = String(st || '').trim().toLowerCase();
-  const hasSavedShipTo = stLow === 'dispatch request pending' && !!(item.receivedLocation || item.received_location);
+  const isDispatchReqPending = stLow === 'dispatch request pending';
   const hasSavedTakenMember = stLow === 'taken' && !!(item.receivedBy || item.received_by);
-  const isPerm = !!item.isPermanentHighlighted || hasSavedShipTo || hasSavedTakenMember;
+  const isPerm = isDispatchReqPending ? false : (!!item.isPermanentHighlighted || hasSavedTakenMember);
   const computedAgeing = item.boqDate ? computeStnAgeingFromBoqDate(item.boqDate) : '';
   const normalized = {
     ...item,
@@ -12251,16 +12254,16 @@ function normalizeWorklistStnItem(item, idx = 0) {
     boqDate: item.boqDate || '',
     infraDescription: item.infraDescription || item.infra_description || '',
     installationType: item.installationType || item.installation_type || '',
-    receivedLocation: item.receivedLocation || item.received_location || '',
-    receivedBy: item.receivedBy || item.received_by || '',
-    responsible: item.responsible || '',
+    receivedLocation: isDispatchReqPending ? '' : (item.receivedLocation || item.received_location || ''),
+    receivedBy: isDispatchReqPending ? '' : (item.receivedBy || item.received_by || ''),
+    responsible: isDispatchReqPending ? '' : (item.responsible || ''),
     dispatchDate: item.dispatchDate || item.materialDispatchDate || item.material_dispatch_date || item.documentDate || '',
     materialDispatchDate: item.materialDispatchDate || item.dispatchDate || item.material_dispatch_date || item.documentDate || '',
     qty: hasQtyVal ? normalizeWorklistQtyVal(item.qty) : '',
     remarks: (item.remarks !== undefined && item.remarks !== null && String(item.remarks).trim() !== '') ? String(item.remarks).trim() : '',
     ageing: computedAgeing,
     isPermanentHighlighted: isPerm,
-    isGreenFont: !!item.isGreenFont || isPerm
+    isGreenFont: isDispatchReqPending ? false : (!!item.isGreenFont || isPerm)
   };
   normalized.responsible = resolveStnResponsibleLabel(normalized);
   return normalized;
@@ -12278,8 +12281,11 @@ let worklistStnData = (function() {
 })();
 
 let _stnFetchInFlight = null;
-async function loadWorklistStnFromApi() {
+async function loadWorklistStnFromApi(force = false) {
   if (_stnFetchInFlight) return _stnFetchInFlight;
+  if (!force && window._stnLoadedFromApi && (Date.now() - (window._stnLastFetchedAt || 0)) < 1500) {
+    return;
+  }
   _stnFetchInFlight = (async () => {
     try {
       const apiBase = (typeof getCommercialApiBaseUrl === 'function')
@@ -12333,9 +12339,10 @@ async function loadWorklistStnFromApi() {
 
           worklistStnData = nextRows;
           window._stnLoadedFromApi = true;
+          window._stnLastFetchedAt = Date.now();
           try {
-            sessionStorage.setItem('nexus_pm_stn_data', JSON.stringify(worklistStnData));
-            localStorage.setItem('worklistStnData', JSON.stringify(worklistStnData));
+            const liteStn = worklistStnData.map(({ documents, ...rest }) => rest);
+            sessionStorage.setItem('nexus_pm_stn_data', JSON.stringify(liteStn));
           } catch(e) {}
           if (typeof currentWorklistView !== 'undefined' && currentWorklistView === 'stn') {
             currentDataset = worklistStnData.map(r => ({ ...r }));
@@ -12800,9 +12807,9 @@ window.loadCurrentViewDataFromApi = async function(forceRefresh = false) {
         }
         tasks.push(window.loadPmWorklistMaterialsFromApi(true));
       } else if (currentWorklistView === 'stn' && typeof loadWorklistStnFromApi === 'function') {
-        tasks.push(loadWorklistStnFromApi());
+        tasks.push(loadWorklistStnFromApi(forceRefresh));
       } else if (currentWorklistView === 'srn' && typeof loadWorklistSrnFromApi === 'function') {
-        tasks.push(loadWorklistSrnFromApi());
+        tasks.push(loadWorklistSrnFromApi(forceRefresh));
       } else if (currentWorklistView === 'payment' && activeRole === 'Project Manager' && typeof window.loadMasterPaymentDataFromApi === 'function') {
         tasks.push(window.loadMasterPaymentDataFromApi(true));
       } else if (typeof loadCommercialProjectsFromApi === 'function') {
@@ -39906,8 +39913,7 @@ function loadWorklistDataset() {
 
   if (currentWorklistView === 'stn') {
     if (typeof loadWorklistStnFromApi === 'function') {
-      window._stnLoadedFromApi = true;
-      loadWorklistStnFromApi();
+      loadWorklistStnFromApi(false);
     }
     currentDataset = sortStnByStatusOrder(
       worklistStnData
@@ -39919,7 +39925,7 @@ function loadWorklistDataset() {
   }
   if (currentWorklistView === 'srn') {
     if (typeof loadWorklistSrnFromApi === 'function') {
-      loadWorklistSrnFromApi();
+      loadWorklistSrnFromApi(false);
     }
     currentDataset = sortSrnByStatusOrder(worklistSrnData.map(item => normalizeWorklistSrnItem(item)));
     filteredDataset = [...currentDataset];
@@ -51863,9 +51869,15 @@ function applyFiltersAndRender() {
       });
 
       if (filteredDataset.length === 0) {
+        const isLoadingRows = isStn
+          ? (Boolean(_stnFetchInFlight) || (!window._stnLoadedFromApi && Object.keys(activeColumnFilters || {}).length === 0))
+          : (Boolean(_srnFetchInFlight) || (!window._srnLoadedFromApi && Object.keys(activeColumnFilters || {}).length === 0));
+        const emptyText = isLoadingRows
+          ? `Loading ${isStn ? 'STN' : 'SRN'} records...`
+          : `No ${isStn ? 'STN' : 'SRN'} records match the filter criteria.`;
         tbody.innerHTML = `
           <tr>
-            <td colspan="${isStn ? 13 : 12}" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">No ${isStn ? 'STN' : 'SRN'} records match the filter criteria.</td>
+            <td colspan="${isStn ? 13 : 12}" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">${emptyText}</td>
           </tr>
         `;
         updateWorklistSubmitVisibility();

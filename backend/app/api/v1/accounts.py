@@ -1753,6 +1753,7 @@ def list_accounts_module_receipt(
         items.append({
             "id": f"rec-{r.receipt_id}",
             "receiptId": r.receipt_id,
+            "voucherNo": r.voucher_number or r.indus_payment_receipt_number or f"REC-{r.receipt_id}",
             "receiptNo": r.indus_payment_receipt_number or r.voucher_number or f"REC-{r.receipt_id}",
             "date": _fmt_date_spaced(rec_date),
             "customerName": r.customer_name or "",

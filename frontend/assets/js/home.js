@@ -27997,8 +27997,8 @@ function renderAccountsToolbar() {
     toolbar.innerHTML = `
       <div class="toolbar-left" style="display: flex; align-items: center; gap: 24px;"></div>
       <div class="toolbar-right" style="display: flex; align-items: center; gap: 14px;">
-        <button type="button" class="tool-btn" id="btnAccountsReceiptCsvUpload" title="CSV Upload" style="background: transparent; border: none; cursor: pointer; padding: 0; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center;" onclick="triggerAccountsCsvUpload(); return false;">
-          <img src="icons/CSV download.svg" alt="CSV Upload" style="width: 28px; height: 28px; display: block; object-fit: contain;">
+        <button type="button" class="tool-btn" id="btnAccountsReceiptCsvUpload" title="CSV Download" style="background: transparent; border: none; cursor: pointer; padding: 0; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center;" onclick="exportAccountsModuleReceiptCsv(); return false;">
+          <img src="icons/CSV download.svg" alt="CSV Download" style="width: 28px; height: 28px; display: block; object-fit: contain;">
         </button>
       </div>
     `;
@@ -28011,7 +28011,7 @@ function renderAccountsToolbar() {
       <button type="button" class="tool-btn" id="btnAccountsDashboard" title="Dashboard" style="background: transparent; border: none; cursor: pointer; padding: 0; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center;" onclick="showToast('Dashboard opened'); return false;">
         <img src="icons/Dash board.svg" alt="Dashboard" style="width: 28px; height: 28px; display: block; object-fit: contain;">
       </button>
-      <button type="button" class="tool-btn" id="btnAccountsCsvUpload" title="CSV Download" style="background: transparent; border: none; cursor: pointer; padding: 0; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center;" onclick="if (currentAccountsSubpage === 'sales') { exportAccountsModuleSalesCsv(); } else if (currentAccountsSubpage === 'purchase') { exportAccountsModulePurchaseCsv(); } else if (currentAccountsSubpage === 'payment') { exportAccountsModulePaymentCsv(); } else { triggerAccountsCsvUpload(); } return false;">
+      <button type="button" class="tool-btn" id="btnAccountsCsvUpload" title="CSV Download" style="background: transparent; border: none; cursor: pointer; padding: 0; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center;" onclick="if (currentAccountsSubpage === 'sales') { exportAccountsModuleSalesCsv(); } else if (currentAccountsSubpage === 'purchase') { exportAccountsModulePurchaseCsv(); } else if (currentAccountsSubpage === 'payment') { exportAccountsModulePaymentCsv(); } else if (currentAccountsSubpage === 'receipt') { exportAccountsModuleReceiptCsv(); } else { triggerAccountsCsvUpload(); } return false;">
         <img src="icons/CSV download.svg" alt="CSV Download" style="width: 28px; height: 28px; display: block; object-fit: contain;">
       </button>
     </div>
@@ -39059,6 +39059,33 @@ window.exportAccountsModulePaymentCsv = function() {
     ];
   });
   return window.downloadStyledExcel(`Accounts_Payment_Export_${new Date().toISOString().slice(0, 10)}`, 'Payment', headers, rows);
+};
+
+window.exportAccountsModuleReceiptCsv = function() {
+  const data = (filteredDataset && filteredDataset.length > 0) ? filteredDataset : (currentDataset || []);
+  if (!data || data.length === 0) {
+    showToast('No receipt data available to export.', 'warning');
+    return;
+  }
+  const headers = [
+    'Voucher No',
+    'Date',
+    'Customer Name',
+    'Received Bank',
+    'Received Amount',
+    'Particulars',
+    'Payment Reference No'
+  ];
+  const rows = data.map(r => [
+    r.voucherNo || r.receiptNo || '',
+    r.date || '',
+    r.customerName || '',
+    r.receivedBank || '',
+    r.amount || '',
+    r.particulars || '',
+    r.paymentRefNo || ''
+  ]);
+  return window.downloadStyledExcel(`Accounts_Receipt_Export_${new Date().toISOString().slice(0, 10)}`, 'Receipt', headers, rows);
 };
 
 window.exportAccPaymentCsv = () => exportAccountsCsv('payment');

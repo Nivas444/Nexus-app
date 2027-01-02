@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 from io import BytesIO
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import extract, func, text
 from sqlalchemy.orm import Session, defer, load_only
@@ -421,6 +421,112 @@ def create_accounts_bank(
     accounts_db.commit()
     accounts_db.refresh(entry)
     return {"success": True, "data": _format_bank_row(entry)}
+
+
+@router.post("/bank/bulk-upload", summary="Bulk upload Bank entries from Bank - Template.xlsx / CSV into nexus_accounts.bank")
+async def bulk_upload_accounts_bank(
+    file: UploadFile = File(...),
+    accounts_db: Session = Depends(get_accounts_db),
+    _auth: AuthenticatedUser = Depends(get_current_user),
+):
+    import csv
+    import openpyxl
+
+    raw_bytes = await file.read()
+    fname = (file.filename or "").lower()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+    def _norm_key(k: Any) -> str:
+        return "".join(ch for ch in str(k or "").strip().lower() if ch.isalnum())
+
+    def _to_float(v: Any) -> float:
+        if v is None or str(v).strip() == "":
+            return 0.0
+        try:
+            return float(str(v).replace(",", "").strip())
+        except Exception:
+            return 0.0
+
+    def _parse_excel_date(v: Any) -> Optional[date]:
+        if isinstance(v, datetime):
+            return v.date()
+        if isinstance(v, date):
+            return v
+        return _parse_date(str(v or ""))
+
+    parsed_rows: List[Dict[str, Any]] = []
+    if fname.endswith(".csv"):
+        text_content = raw_bytes.decode("utf-8-sig", errors="replace")
+        reader = csv.DictReader(text_content.splitlines())
+        for row in reader:
+            if not any(str(val or "").strip() for val in row.values()):
+                continue
+            parsed_rows.append({_norm_key(k): val for k, val in row.items()})
+    elif fname.endswith(".xlsx") or fname.endswith(".xls"):
+        wb = openpyxl.load_workbook(BytesIO(raw_bytes), data_only=True)
+        ws = wb.active
+        all_rows = list(ws.iter_rows(values_only=True))
+        if not all_rows:
+            raise HTTPException(status_code=400, detail="Uploaded Excel file has no rows.")
+        hdrs = [_norm_key(h) for h in all_rows[0]]
+        for r in all_rows[1:]:
+            if not any(val is not None and str(val).strip() != "" for val in r):
+                continue
+            row_dict = {}
+            for idx, h in enumerate(hdrs):
+                if h:
+                    row_dict[h] = r[idx] if idx < len(r) else None
+            parsed_rows.append(row_dict)
+    else:
+        raise HTTPException(status_code=400, detail="Only .xlsx, .xls, or .csv files are supported.")
+
+    latest = accounts_db.query(AccountBank).order_by(AccountBank.bank_id.desc()).first()
+    running_balance = float(latest.balance or 0) if latest else 0.0
+
+    created_objs: List[AccountBank] = []
+    for r in parsed_rows:
+        v_date = _parse_excel_date(r.get("date") or r.get("voucherdate")) or date.today()
+        bank_name = str(r.get("bankname") or r.get("bank") or "").strip()
+        particulars = str(r.get("particulars") or r.get("description") or "").strip()
+        ref_no = str(r.get("refno") or r.get("referenceno") or r.get("referencenumber") or "").strip()
+        withdrawal = _to_float(r.get("withdrawal") or r.get("withdrawaldr") or r.get("debit"))
+        deposit = _to_float(r.get("deposit") or r.get("depositcr") or r.get("credit"))
+        bal_raw = r.get("balance")
+        if bal_raw is not None and str(bal_raw).strip() != "":
+            bal_val = _to_float(bal_raw)
+            running_balance = bal_val
+        else:
+            running_balance = round(running_balance + deposit - withdrawal, 2)
+            bal_val = running_balance
+
+        if not bank_name and not particulars and not ref_no and withdrawal == 0 and deposit == 0:
+            continue
+
+        entry = AccountBank(
+            company_name="Nexus",
+            voucher_date=v_date,
+            bank_name=bank_name[:255] if bank_name else None,
+            particulars=particulars or None,
+            reference_number=ref_no[:150] if ref_no else None,
+            withdrawal_dr=Decimal(str(round(withdrawal, 2))),
+            deposit_cr=Decimal(str(round(deposit, 2))),
+            balance=Decimal(str(round(bal_val, 2))),
+        )
+        accounts_db.add(entry)
+        created_objs.append(entry)
+
+    accounts_db.commit()
+    for obj in created_objs:
+        accounts_db.refresh(obj)
+    operational_data_cache.invalidate_prefix("accounts:bank")
+
+    return {
+        "success": True,
+        "insertedCount": len(created_objs),
+        "totalRows": len(parsed_rows),
+        "data": [_format_bank_row(o) for o in created_objs],
+    }
 
 
 @router.post("/bank/submit", summary="Submit selected Bank entries")
@@ -1585,18 +1691,27 @@ def list_accounts_module_payment(
                 "paymentRefNo": p.payment_reference_number or "",
                 "receiptNumber": p.payment_receipt_number or "",
             })
+        req_date_str = p.request_date.strftime("%d-%m-%Y") if p.request_date else (p.voucher_date.strftime("%d-%m-%Y") if p.voucher_date else "")
+        ageing_days = int(p.ageing) if p.ageing is not None else (max(0, (date.today() - (p.request_date or p.voucher_date)).days) if (p.request_date or p.voucher_date) else 0)
+        pending_with = "Completed" if payable_amt <= 0 and paid_amt > 0 else ("Accounts" if p.md_approved_date else ("MD" if p.validated_date else "Pending"))
         items.append({
             "id": f"acc-pay-{p.payment_id}",
             "paymentId": p.payment_id,
+            "voucherNo": p.voucher_number or p.po_no or f"PAY-{p.payment_id}",
+            "requestedDate": req_date_str,
+            "requestedBy": p.request_by or "",
             "transferredTo": p.transferred_to or "",
             "requestNo": p.voucher_number or p.po_no or f"PAY-{p.payment_id}",
             "invoiceNo": p.po_no or p.voucher_number or "",
             "expenseHead": p.account_head or p.expense_type or "",
+            "expenseDetails": p.expense_description or p.expense_type or "",
             "transferredFrom": p.transferred_from or "",
             "requested": _fmt_inr(req_amt),
             "approved": _fmt_inr(req_amt),
             "transferred": _fmt_inr(paid_amt),
             "payable": _fmt_inr(payable_amt),
+            "ageing": f"{ageing_days} Days",
+            "pendingWith": pending_with,
             "bankDetails": {
                 "accountName": p.transferred_to or "",
                 "accountNumber": p.account_number or "",

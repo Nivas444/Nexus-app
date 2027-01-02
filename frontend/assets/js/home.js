@@ -27957,7 +27957,11 @@ function renderAccountsToolbar() {
   if (currentAccountsView === 'payment') {
     toolbar.innerHTML = `
       <div class="toolbar-left" style="display: flex; align-items: center; gap: 24px;"></div>
-      <div class="toolbar-right" style="display: flex; align-items: center; gap: 14px;"></div>
+      <div class="toolbar-right" style="display: flex; align-items: center; gap: 14px;">
+        <button type="button" class="tool-btn" id="btnAccountsPaymentCsvDownload" title="CSV Download" style="background: transparent; border: none; cursor: pointer; padding: 0; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center;" onclick="exportAccountsModulePaymentCsv(); return false;">
+          <img src="icons/CSV download.svg" alt="CSV Download" style="width: 28px; height: 28px; display: block; object-fit: contain;">
+        </button>
+      </div>
     `;
     return;
   }
@@ -28007,7 +28011,7 @@ function renderAccountsToolbar() {
       <button type="button" class="tool-btn" id="btnAccountsDashboard" title="Dashboard" style="background: transparent; border: none; cursor: pointer; padding: 0; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center;" onclick="showToast('Dashboard opened'); return false;">
         <img src="icons/Dash board.svg" alt="Dashboard" style="width: 28px; height: 28px; display: block; object-fit: contain;">
       </button>
-      <button type="button" class="tool-btn" id="btnAccountsCsvUpload" title="CSV Download" style="background: transparent; border: none; cursor: pointer; padding: 0; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center;" onclick="if (currentAccountsSubpage === 'sales') { exportAccountsModuleSalesCsv(); } else if (currentAccountsSubpage === 'purchase') { exportAccountsModulePurchaseCsv(); } else { triggerAccountsCsvUpload(); } return false;">
+      <button type="button" class="tool-btn" id="btnAccountsCsvUpload" title="CSV Download" style="background: transparent; border: none; cursor: pointer; padding: 0; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center;" onclick="if (currentAccountsSubpage === 'sales') { exportAccountsModuleSalesCsv(); } else if (currentAccountsSubpage === 'purchase') { exportAccountsModulePurchaseCsv(); } else if (currentAccountsSubpage === 'payment') { exportAccountsModulePaymentCsv(); } else { triggerAccountsCsvUpload(); } return false;">
         <img src="icons/CSV download.svg" alt="CSV Download" style="width: 28px; height: 28px; display: block; object-fit: contain;">
       </button>
     </div>
@@ -39015,6 +39019,46 @@ window.exportAccountsModuleSalesCsv = function() {
     r.gstFilingStatus || ''
   ]);
   return window.downloadStyledExcel(`Accounts_Sales_Export_${new Date().toISOString().slice(0, 10)}`, 'Sales', headers, rows);
+};
+
+window.exportAccountsModulePaymentCsv = function() {
+  const data = (filteredDataset && filteredDataset.length > 0) ? filteredDataset : (currentDataset || []);
+  if (!data || data.length === 0) {
+    showToast('No payment data available to export.', 'warning');
+    return;
+  }
+  const headers = [
+    'Voucher No',
+    'Requested Date',
+    'Requested By',
+    'Expense Head',
+    'Expense Details',
+    'Requested Amount',
+    'Approved Amount',
+    'Transferred Amount',
+    'Payable Amount',
+    'Ageing',
+    'Transfer To',
+    'Pending with'
+  ];
+  const rows = data.map(r => {
+    const firstItem = (Array.isArray(r.items) && r.items.length > 0) ? r.items[0] : {};
+    return [
+      r.voucherNo || r.requestNo || '',
+      r.requestedDate || firstItem.requestDate || '',
+      r.requestedBy || firstItem.requestBy || '',
+      r.expenseHead || firstItem.expenseCategory || '',
+      r.expenseDetails || firstItem.expenseName || '',
+      r.requested || '',
+      r.approved || '',
+      r.transferred || '',
+      r.payable || '',
+      r.ageing || '',
+      r.transferredTo || '',
+      r.pendingWith || ''
+    ];
+  });
+  return window.downloadStyledExcel(`Accounts_Payment_Export_${new Date().toISOString().slice(0, 10)}`, 'Payment', headers, rows);
 };
 
 window.exportAccPaymentCsv = () => exportAccountsCsv('payment');
@@ -72101,6 +72145,20 @@ window.downloadBulkCsvTemplate = function() {
     return;
   }
 
+  // 1b. Check if Bank template download
+  if (pageLower === 'bank' || activeView === 'bank') {
+    const templateFileName = 'Bank - Template.xlsx';
+    const fileUrl = `bulk upload template/${encodeURIComponent(templateFileName)}`;
+    const link = document.createElement('a');
+    link.setAttribute('href', fileUrl);
+    link.setAttribute('download', templateFileName);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast(`Template downloaded: ${templateFileName}`);
+    return;
+  }
+
   // 2. Check if New Project / PO template download
   const isNewProject = pageLower === 'new project' ||
     pageLower.includes('new project') ||
@@ -72269,6 +72327,74 @@ window.handleBulkCsvFileSelected = async function(input) {
 
     const pageKey = (currentBulkUploadPageName || '').trim().toLowerCase();
     const isWorklistOrAccounts = (typeof currentModule !== 'undefined' && (currentModule === 'worklist' || currentModule === 'accounts'));
+
+    // Bank bulk upload (Accounts Login -> Worklist -> Bank)
+    if (pageKey === 'bank' || (isWorklistOrAccounts && typeof currentWorklistView !== 'undefined' && currentWorklistView === 'bank')) {
+      isBulkUploadingActive = true;
+      const lblFileName = document.getElementById('lblBulkCsvFileName');
+      if (lblFileName) {
+        lblFileName.textContent = `Uploading ${file.name}...`;
+        lblFileName.style.color = '#00cba0';
+      }
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+        const res = await fetch('/api/v1/accounts/bank/bulk-upload', {
+          method: 'POST',
+          body: formData
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(json.detail || 'Bank bulk upload failed.');
+        }
+        const inserted = Number(json.insertedCount || 0);
+        const total = Number(json.totalRows || inserted);
+        const now = new Date();
+        const pad = n => String(n).padStart(2, '0');
+        const dtStr = `${pad(now.getDate())}-${pad(now.getMonth() + 1)}-${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+        if (Array.isArray(bulkUploadHistoryData)) {
+          bulkUploadHistoryData.unshift({
+            id: `bulk-bank-${Date.now()}`,
+            page: 'Bank',
+            fileName: file.name,
+            uploadedAt: dtStr,
+            totalRecords: total,
+            successCount: inserted,
+            failedCount: Math.max(0, total - inserted),
+            status: 'Completed'
+          });
+          try { localStorage.setItem('nexus_bulk_upload_history', JSON.stringify(bulkUploadHistoryData)); } catch (e) {}
+          if (typeof renderBulkUploadHistoryTable === 'function') renderBulkUploadHistoryTable();
+        }
+        if (lblFileName) {
+          lblFileName.textContent = file.name;
+          lblFileName.style.color = '#16a34a';
+        }
+        if (typeof NexusApi !== 'undefined' && typeof NexusApi.clearCache === 'function') {
+          NexusApi.clearCache('/accounts/bank');
+        }
+        if (typeof window.loadAccountsManagerBankFromApi === 'function') {
+          await window.loadAccountsManagerBankFromApi(true);
+        }
+        if (typeof showSvgSuccessPopup === 'function') {
+          showSvgSuccessPopup(`Uploaded ${inserted} bank transaction(s) successfully!`, 'Task Completed');
+        } else {
+          showToast(`Uploaded ${inserted} bank transaction(s) successfully.`);
+        }
+      } catch (err) {
+        console.error('Bank bulk upload error:', err);
+        if (typeof showSvgErrorPopup === 'function') {
+          showSvgErrorPopup(err.message || 'Failed to upload bank statement.', 'Upload Failed');
+        } else {
+          showToast(err.message || 'Failed to upload bank statement.', 'error');
+        }
+      } finally {
+        isBulkUploadingActive = false;
+        input.value = '';
+      }
+      return;
+    }
+
     if (pageKey.includes('receivable') || (isWorklistOrAccounts && typeof currentWorklistView !== 'undefined' && currentWorklistView === 'receivable')) {
       window.selectedBulkUploadReceivableFile = file;
       const lblFileName = document.getElementById('lblBulkCsvFileName');

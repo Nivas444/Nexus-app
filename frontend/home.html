@@ -10117,21 +10117,7 @@
               </div>
             </div>
 
-            <!-- 2. Expense Description (Dropdown for IFT/Taxes/Salary Advance; Input text for Travelling) -->
-            <div class="form-row-group" id="rowAccPaymentExpenseDesc" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 16px;">
-              <label class="form-label" style="flex: 0 0 160px; font-size: 0.95rem; font-weight: 600; color: #334155; margin-bottom: 0;">Expense Description</label>
-              <div class="form-input-wrap" style="flex: 1;">
-                <select class="form-input-control" id="selAccPaymentExpenseDesc" style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 42px 0 14px; font-size: 0.95rem; background: #ffffff url('icons/dropdown-arrow.svg') no-repeat right 16px center / 16px auto; appearance: none; -webkit-appearance: none; -moz-appearance: none; cursor: pointer; color: #0f172a;">
-                  <option value="Current A/C Transfer" selected>Current A/C Transfer</option>
-                  <option value="Inter-account Fund Transfer">Inter-account Fund Transfer</option>
-                  <option value="Internal Fund Transfer">Internal Fund Transfer</option>
-                  <option value="Liquidity Transfer">Liquidity Transfer</option>
-                </select>
-                <input type="text" class="form-input-control" id="inpAccPaymentExpenseDesc" placeholder="Enter Travel Purpose / Description" style="display: none; width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 14px; font-size: 0.95rem; background: #ffffff; color: #0f172a;">
-              </div>
-            </div>
-
-            <!-- 3. From (Dropdown for IFT; Input text for Travelling) -->
+            <!-- 2. From (Dropdown for IFT only) -->
             <div class="form-row-group" id="rowAccPaymentFrom" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 16px;">
               <label class="form-label" style="flex: 0 0 160px; font-size: 0.95rem; font-weight: 600; color: #334155; margin-bottom: 0;">From</label>
               <div class="form-input-wrap" style="flex: 1;">
@@ -10142,11 +10128,10 @@
                   <option value="Axis Bank - 3390">Axis Bank - 3390</option>
                   <option value="Kotak Mahindra Bank - 7741">Kotak Mahindra Bank - 7741</option>
                 </select>
-                <input type="text" class="form-input-control" id="inpAccPaymentFrom" placeholder="Enter From" style="display: none; width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 14px; font-size: 0.95rem; background: #ffffff; color: #0f172a;">
               </div>
             </div>
 
-            <!-- 4. To (Dropdown for IFT; Input text for Travelling) -->
+            <!-- 3. To (Dropdown for IFT only) -->
             <div class="form-row-group" id="rowAccPaymentTo" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 16px;">
               <label class="form-label" style="flex: 0 0 160px; font-size: 0.95rem; font-weight: 600; color: #334155; margin-bottom: 0;">To</label>
               <div class="form-input-wrap" style="flex: 1;">
@@ -10157,11 +10142,35 @@
                   <option value="HDFC Bank - A/C 0019">HDFC Bank - A/C 0019</option>
                   <option value="Kotak Bank - A/C 7741">Kotak Bank - A/C 7741</option>
                 </select>
-                <input type="text" class="form-input-control" id="inpAccPaymentTo" placeholder="Enter To" style="display: none; width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 14px; font-size: 0.95rem; background: #ffffff; color: #0f172a;">
               </div>
             </div>
 
-            <!-- 5. Attach Tickets (Field named Attach Tickets with pdf upload icon as centered alone, no border, no wording) -->
+            <!-- 3b. Period (Taxes only: Month & Year picker with calendar icon) -->
+            <div class="form-row-group" id="rowAccPaymentPeriod" style="display: none; flex-direction: row; align-items: center; justify-content: space-between; gap: 16px;">
+              <label class="form-label" for="inpAccPaymentPeriod" style="flex: 0 0 160px; font-size: 0.95rem; font-weight: 600; color: #334155; margin-bottom: 0;">Period</label>
+              <div class="form-input-wrap with-action-badge" style="flex: 1; position: relative; display: flex; align-items: center;">
+                <input type="month" class="form-input-control" id="inpAccPaymentPeriod" style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 46px 0 14px; font-size: 0.95rem; background: #ffffff; color: #0f172a; cursor: pointer;">
+                <button type="button" class="input-pdf-badge btn-calendar-trigger" id="btnAccPaymentPeriodCalendar"
+                  onclick="event.stopPropagation(); const el = document.getElementById('inpAccPaymentPeriod'); if (el) { el.focus(); if (typeof el.showPicker === 'function') { try { el.showPicker(); } catch(e) {} } }"
+                  title="Select Month &amp; Year" aria-label="Select Month and Year"
+                  style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center; justify-content: center;">
+                  <img src="icons/Calendar.svg" alt="Calendar" width="22" height="22" style="display: block;">
+                </button>
+              </div>
+            </div>
+
+            <!-- 3c. Attach Document (Taxes only: centered PDF upload icon) -->
+            <div class="form-row-group" id="rowAccPaymentAttachDoc" style="display: none; flex-direction: row; align-items: center; justify-content: space-between; gap: 16px;">
+              <label class="form-label" style="flex: 0 0 160px; font-size: 0.95rem; font-weight: 600; color: #334155; margin-bottom: 0;">Attach Document</label>
+              <div class="form-input-wrap" style="flex: 1; display: flex; align-items: center; justify-content: center; background: transparent; border: none; padding: 4px 0;">
+                <input type="file" id="inpAccPaymentAttachDoc" accept=".pdf,application/pdf" style="display: none;" onchange="handleAccPaymentDocSelected(this)">
+                <button type="button" class="toolbar-icon-btn" id="btnAccPaymentAttachDoc" onclick="document.getElementById('inpAccPaymentAttachDoc').click()" title="Attach Document" aria-label="Attach Document" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.15s ease;">
+                  <img src="icons/PDF Upload.svg" alt="Attach Document" width="34" height="34" style="display: block;">
+                </button>
+              </div>
+            </div>
+
+            <!-- 4. Attach Tickets (Travelling only: centered PDF upload icon) -->
             <div class="form-row-group" id="rowAccPaymentAttachTickets" style="display: none; flex-direction: row; align-items: center; justify-content: space-between; gap: 16px;">
               <label class="form-label" style="flex: 0 0 160px; font-size: 0.95rem; font-weight: 600; color: #334155; margin-bottom: 0;">Attach Tickets</label>
               <div class="form-input-wrap" style="flex: 1; display: flex; align-items: center; justify-content: center; background: transparent; border: none; padding: 4px 0;">
@@ -10177,6 +10186,14 @@
               <label class="form-label" for="inpAccPaymentAmount" style="flex: 0 0 160px; font-size: 0.95rem; font-weight: 600; color: #334155; margin-bottom: 0;">Amount</label>
               <div class="form-input-wrap" style="flex: 1;">
                 <input type="number" class="form-input-control" id="inpAccPaymentAmount" placeholder="Enter Amount" min="0" step="any" required style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 14px; font-size: 0.95rem; background: #ffffff; color: #0f172a;">
+              </div>
+            </div>
+
+            <!-- 6. Remarks (Typeable Input) -->
+            <div class="form-row-group" id="rowAccPaymentRemarks" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 16px;">
+              <label class="form-label" for="inpAccPaymentRemarks" style="flex: 0 0 160px; font-size: 0.95rem; font-weight: 600; color: #334155; margin-bottom: 0;">Remarks</label>
+              <div class="form-input-wrap" style="flex: 1;">
+                <input type="text" class="form-input-control" id="inpAccPaymentRemarks" placeholder="Enter Remarks" style="width: 100%; height: 42px; border-radius: 8px; border: 1.5px solid #cbd5e1; padding: 0 14px; font-size: 0.95rem; background: #ffffff; color: #0f172a;">
               </div>
             </div>
 
@@ -18137,7 +18154,7 @@
   <script src="assets/js/utils/toast.js?v=20261012_01"></script>
   <script src="assets/js/utils/formatters.js?v=20261012_01"></script>
   <script src="assets/js/components/excel-filters.js?v=20261205_03"></script>
-  <script src="assets/js/home.js?v=20261230_04"></script>
+  <script src="assets/js/home.js?v=20270102_02"></script>
 </body>
 
 </html>

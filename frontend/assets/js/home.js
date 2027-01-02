@@ -10841,49 +10841,49 @@ window.calculateReceivableTotalSum = calculateReceivableTotalSum;
 
 window.exportReceivableToCsv = function() {
   const data = (filteredDataset && filteredDataset.length > 0) ? filteredDataset : (commercialReceivableData || []);
+  if (!data || data.length === 0) {
+    showToast('No data available to export.', 'warning');
+    return;
+  }
   const headers = [
-    "Customer Name",
-    "Invoice No",
-    "Invoice Date",
-    "Due Date",
-    "Invoice Amount",
-    "Deduction",
-    "Approved Amount",
-    "Received Amount",
-    "Receivable",
-    "Ageing"
+    'Customer Name',
+    'Invoice No',
+    'Invoice Date',
+    'Due Date',
+    'Invoice Amount',
+    'TDS',
+    'Approved Amount',
+    'DN Amount',
+    'Discount Amount',
+    'TREDS Fee',
+    'Receivable Amount',
+    'Received Amount',
+    'Ageing',
+    'Remarks'
   ];
-
-  const escapeCsv = (str) => {
-    if (str === null || str === undefined) return '""';
-    const s = String(str).replace(/"/g, '""');
-    return `"${s}"`;
-  };
-
-  const rows = data.map(r => [
-    escapeCsv(r.customerName),
-    escapeCsv(r.invoiceNo),
-    escapeCsv(r.invoiceDate),
-    escapeCsv(r.dueDate),
-    escapeCsv(r.invoiceAmount),
-    escapeCsv(r.deduction),
-    escapeCsv(r.approvedAmount),
-    escapeCsv(r.receivedAmount),
-    escapeCsv(r.receivable),
-    escapeCsv(r.ageing)
-  ].join(','));
-
-  const csvContent = [headers.join(','), ...rows].join('\r\n');
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.setAttribute('href', url);
-  link.setAttribute('download', `Receivable_Worklist_${new Date().toISOString().slice(0, 10)}.csv`);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
-  showToast('Receivable CSV downloaded successfully!');
+  const rows = data.map(r => {
+    const dbk = r.deductionBreakup || {};
+    return [
+      r.customerName || '',
+      r.invoiceNo || '',
+      r.invoiceDate || '',
+      r.dueDate || '',
+      r.rawInvoiceAmount !== undefined ? r.rawInvoiceAmount : (r.invoiceAmount || ''),
+      dbk.tds !== undefined ? dbk.tds : (r.rawDeduction !== undefined ? r.rawDeduction : (r.deduction || 0)),
+      r.rawApprovedAmount !== undefined ? r.rawApprovedAmount : (r.approvedAmount || ''),
+      dbk.dn !== undefined ? dbk.dn : (r.rawDnAmount !== undefined ? r.rawDnAmount : (r.dnAmount || 0)),
+      dbk.discount !== undefined ? dbk.discount : (r.rawDiscount !== undefined ? r.rawDiscount : (r.discount || 0)),
+      dbk.tredsFee !== undefined ? dbk.tredsFee : (r.rawTredsFees !== undefined ? r.rawTredsFees : (r.tredsFees || 0)),
+      r.rawReceivable !== undefined ? r.rawReceivable : (r.receivable || ''),
+      r.rawReceivedAmount !== undefined ? r.rawReceivedAmount : (r.receivedAmount || ''),
+      r.ageing || '',
+      r.remarks || r.dnRemarks || ''
+    ];
+  });
+  const fname = `Receivable_Export_${new Date().toISOString().slice(0, 10)}`;
+  if (typeof window.downloadStyledExcel === 'function') {
+    window.downloadStyledExcel(fname, 'Receivable', headers, rows);
+  }
 };
 
 window.downloadReceivableInvoicePdf = async function(id, invoiceNo) {
@@ -27946,8 +27946,8 @@ function renderAccountsToolbar() {
     toolbar.innerHTML = `
       <div class="toolbar-left" style="display: flex; align-items: center; gap: 24px;"></div>
       <div class="toolbar-right" style="display: flex; align-items: center; gap: 14px;">
-        <button type="button" class="tool-btn" id="btnAccountsPurchaseCsvUpload" title="CSV Upload" style="background: transparent; border: none; cursor: pointer; padding: 0; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center;" onclick="triggerAccountsCsvUpload(); return false;">
-          <img src="icons/CSV download.svg" alt="CSV Upload" style="width: 28px; height: 28px; display: block; object-fit: contain;">
+        <button type="button" class="tool-btn" id="btnAccountsPurchaseCsvUpload" title="CSV Download" style="background: transparent; border: none; cursor: pointer; padding: 0; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center;" onclick="exportAccountsModulePurchaseCsv(); return false;">
+          <img src="icons/CSV download.svg" alt="CSV Download" style="width: 28px; height: 28px; display: block; object-fit: contain;">
         </button>
       </div>
     `;
@@ -28007,8 +28007,8 @@ function renderAccountsToolbar() {
       <button type="button" class="tool-btn" id="btnAccountsDashboard" title="Dashboard" style="background: transparent; border: none; cursor: pointer; padding: 0; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center;" onclick="showToast('Dashboard opened'); return false;">
         <img src="icons/Dash board.svg" alt="Dashboard" style="width: 28px; height: 28px; display: block; object-fit: contain;">
       </button>
-      <button type="button" class="tool-btn" id="btnAccountsCsvUpload" title="CSV Upload" style="background: transparent; border: none; cursor: pointer; padding: 0; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center;" onclick="triggerAccountsCsvUpload(); return false;">
-        <img src="icons/CSV download.svg" alt="CSV Upload" style="width: 28px; height: 28px; display: block; object-fit: contain;">
+      <button type="button" class="tool-btn" id="btnAccountsCsvUpload" title="CSV Download" style="background: transparent; border: none; cursor: pointer; padding: 0; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center;" onclick="if (currentAccountsSubpage === 'sales') { exportAccountsModuleSalesCsv(); } else if (currentAccountsSubpage === 'purchase') { exportAccountsModulePurchaseCsv(); } else { triggerAccountsCsvUpload(); } return false;">
+        <img src="icons/CSV download.svg" alt="CSV Download" style="width: 28px; height: 28px; display: block; object-fit: contain;">
       </button>
     </div>
   `;
@@ -31471,6 +31471,7 @@ window.openWmPaymentAddExpensesModal = async function(itemName, customTitle) {
   window._wmExpensePdfUploading = false;
 
   const isServiceVendorPayment = normalizedCat === 'Service Vendor Payment';
+  const isWhPaymentExpenses = (typeof getAuthenticatedUserRole === 'function' && getAuthenticatedUserRole() === 'Warehouse Manager' && !window.pmExpenseSourceModalOpen);
   const rowDesc = document.getElementById('rowWmExpenseDescription');
   const rowQty = document.getElementById('rowWmExpenseQty');
   const rowRate = document.getElementById('rowWmExpenseRate');
@@ -31478,8 +31479,12 @@ window.openWmPaymentAddExpensesModal = async function(itemName, customTitle) {
   const rowRem = document.getElementById('rowWmExpenseRemarks');
   const rowDoc = document.getElementById('rowWmExpenseAttachDoc');
   if (rowDesc) rowDesc.style.display = isServiceVendorPayment ? 'none' : 'flex';
-  if (rowQty) rowQty.style.display = isServiceVendorPayment ? 'none' : 'flex';
-  if (rowRate) rowRate.style.display = isServiceVendorPayment ? 'none' : 'flex';
+  if (rowQty) rowQty.style.display = (isServiceVendorPayment || isWhPaymentExpenses) ? 'none' : 'flex';
+  if (rowRate) {
+    rowRate.style.display = isServiceVendorPayment ? 'none' : 'flex';
+    const rateLbl = rowRate.querySelector('label');
+    if (rateLbl) rateLbl.textContent = isWhPaymentExpenses ? 'Amount' : 'Rate';
+  }
   if (rowAmt) rowAmt.style.display = isServiceVendorPayment ? 'flex' : 'none';
   if (rowRem) rowRem.style.display = 'flex';
   if (rowDoc) rowDoc.style.display = isServiceVendorPayment ? 'none' : 'flex';
@@ -31537,8 +31542,9 @@ window.editWmExpenseRecord = function(id) {
     }
   }
 
+  const isWhPaymentExpenses = (typeof getAuthenticatedUserRole === 'function' && getAuthenticatedUserRole() === 'Warehouse Manager' && !window.pmExpenseSourceModalOpen);
   if (document.getElementById('inpWmExpenseQty')) document.getElementById('inpWmExpenseQty').value = row.qty;
-  if (document.getElementById('inpWmExpenseRate')) document.getElementById('inpWmExpenseRate').value = row.rate;
+  if (document.getElementById('inpWmExpenseRate')) document.getElementById('inpWmExpenseRate').value = isWhPaymentExpenses ? (row.amount || row.rate || '') : row.rate;
   if (document.getElementById('inpWmExpenseAmount')) document.getElementById('inpWmExpenseAmount').value = row.amount || '';
   if (document.getElementById('inpWmExpenseRemarks')) document.getElementById('inpWmExpenseRemarks').value = row.remarks || '';
   if (row.pdf && document.getElementById('lblWmExpensePdfName')) {
@@ -31692,6 +31698,7 @@ window.renderWmExpensesTable = function() {
 
   const gstEnabled = !!window.expenseDetailsGstEnabled;
   const isServiceVendorPayment = activeCategory === 'Service Vendor Payment';
+  const isWhPaymentExpenses = (typeof getAuthenticatedUserRole === 'function' && getAuthenticatedUserRole() === 'Warehouse Manager' && !window.pmExpenseSourceModalOpen);
 
   if (thead) {
     if (isServiceVendorPayment) {
@@ -31701,6 +31708,16 @@ window.renderWmExpensesTable = function() {
           <th style="width: ${gstEnabled ? '20%' : '35%'}; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Amount</span></th>
           ${gstEnabled ? `<th style="width: 14%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>GST</span></th>` : ''}
           ${gstEnabled ? `<th style="width: 24%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Total Amount</span></th>` : ''}
+        </tr>
+      `;
+    } else if (isWhPaymentExpenses) {
+      thead.innerHTML = `
+        <tr style="background-color: #8c9399;">
+          <th style="width: ${gstEnabled ? '38%' : '56%'}; text-align: center !important; vertical-align: middle; padding: 8px 10px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Expense Description</span></th>
+          <th style="width: 14%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Uom</span></th>
+          <th style="width: ${gstEnabled ? '18%' : '30%'}; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Amount</span></th>
+          ${gstEnabled ? `<th style="width: 12%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>GST</span></th>` : ''}
+          ${gstEnabled ? `<th style="width: 18%; text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #ffffff !important; font-weight: 700; background-color: #8c9399 !important; border: 1px solid #ffffff;"><span>Total Amount</span></th>` : ''}
         </tr>
       `;
     } else {
@@ -31739,7 +31756,7 @@ window.renderWmExpensesTable = function() {
   }
 
   if (categoryItems.length === 0) {
-    const emptyColSpan = isServiceVendorPayment ? (gstEnabled ? 4 : 2) : (gstEnabled ? 7 : 5);
+    const emptyColSpan = isServiceVendorPayment ? (gstEnabled ? 4 : 2) : (isWhPaymentExpenses ? (gstEnabled ? 5 : 3) : (gstEnabled ? 7 : 5));
     tbody.innerHTML = `
       <tr>
         <td colspan="${emptyColSpan}" style="text-align: center; padding: 20px; color: #64748b; font-size: 0.95rem;">No expense records added for ${activeCategory} yet.</td>
@@ -31763,6 +31780,23 @@ window.renderWmExpensesTable = function() {
         <tr onclick="editWmExpenseRecord('${row.id}')" style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'}; cursor: pointer;" title="Click to edit">
           <td style="text-align: left !important; vertical-align: middle; padding: 8px 12px; color: #1e293b; font-size: 0.92rem; font-weight: 500; border: 1px solid #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${safeRem}">
             ${remText}
+          </td>
+          <td style="text-align: right !important; vertical-align: middle; padding: 8px 8px; color: #1e293b; font-size: 0.92rem; font-weight: 600; border: 1px solid #e2e8f0; white-space: nowrap;">
+            ${amtVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </td>
+          ${gstEnabled ? `<td style="text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #1e293b; font-size: 0.92rem; border: 1px solid #e2e8f0; white-space: nowrap;">${gstPct}%</td>` : ''}
+          ${gstEnabled ? `<td style="text-align: right !important; vertical-align: middle; padding: 8px 8px; color: #0454e4; font-size: 0.92rem; font-weight: 700; border: 1px solid #e2e8f0; white-space: nowrap;">${totalAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>` : ''}
+        </tr>
+      `;
+    }
+    if (isWhPaymentExpenses) {
+      return `
+        <tr onclick="editWmExpenseRecord('${row.id}')" style="border-bottom: 1px solid #e2e8f0; background: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'}; cursor: pointer;" title="Click to edit ${row.description}">
+          <td style="text-align: left !important; vertical-align: middle; padding: 8px 12px; color: #1e293b; font-size: 0.92rem; font-weight: 500; border: 1px solid #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${(row.description || '').replace(/"/g, '&quot;')}">
+            ${row.description || ''}
+          </td>
+          <td style="text-align: center !important; vertical-align: middle; padding: 8px 6px; color: #1e293b; font-size: 0.92rem; border: 1px solid #e2e8f0; white-space: nowrap;">
+            ${row.uom || 'Nos'}
           </td>
           <td style="text-align: right !important; vertical-align: middle; padding: 8px 8px; color: #1e293b; font-size: 0.92rem; font-weight: 600; border: 1px solid #e2e8f0; white-space: nowrap;">
             ${amtVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -31807,6 +31841,7 @@ window.saveWmPaymentExpenseEntry = function() {
     ? normalizeExpenseCategory(window.currentActiveExpenseCategory || 'Operational Expenses')
     : (window.currentActiveExpenseCategory || 'Operational Expenses');
   const isServiceVendorPayment = activeCategory === 'Service Vendor Payment';
+  const isWhPaymentExpenses = (typeof getAuthenticatedUserRole === 'function' && getAuthenticatedUserRole() === 'Warehouse Manager' && !window.pmExpenseSourceModalOpen);
 
   const remarks = remEl ? remEl.value.trim() : '';
   let desc, qty, rate, amount, uom;
@@ -31822,6 +31857,23 @@ window.saveWmPaymentExpenseEntry = function() {
     rate = amount;
     uom = 'Lumsum';
     desc = remarks || 'Service Vendor Payment';
+  } else if (isWhPaymentExpenses) {
+    desc = descEl ? descEl.value : 'Civil Foundation Work & Excavation';
+    amount = parseFloat(rateEl ? rateEl.value : 0) || 0;
+    if (amount <= 0) {
+      showToast('Please enter a valid Amount.');
+      if (rateEl) rateEl.focus();
+      return;
+    }
+    qty = 1;
+    rate = amount;
+    uom = 'Nos';
+    const dLower = desc.toLowerCase();
+    if (dLower.includes('civil') || dLower.includes('foundation') || dLower.includes('survey')) uom = 'Sq.Ft';
+    else if (dLower.includes('cable') || dLower.includes('cabling')) uom = 'Mtr';
+    else if (dLower.includes('fuel') || dLower.includes('generator')) uom = 'Ltr';
+    else if (dLower.includes('manpower') || dLower.includes('labour')) uom = 'Mandays';
+    else if (dLower.includes('equipment') || dLower.includes('rental')) uom = 'Hours';
   } else {
     desc = descEl ? descEl.value : 'Civil Foundation Work & Excavation';
     qty = parseFloat(qtyEl ? qtyEl.value : 0) || 0;
@@ -38755,57 +38807,223 @@ window.toggleAccountsGstr2bRowSelect = function(rowId) {
   applyFiltersAndRender();
 };
 
+window.downloadStyledExcel = async function(filename, sheetName, headers, rows) {
+  try {
+    const res = await fetch('/api/v1/accounts/export/excel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        filename: filename || 'Export',
+        sheetName: sheetName || 'Data',
+        headers: headers || [],
+        rows: rows || []
+      })
+    });
+    if (res.ok) {
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.setAttribute('href', url);
+      const dlName = (filename || 'Export').endsWith('.xlsx') ? filename : `${filename || 'Export'}.xlsx`;
+      link.setAttribute('download', dlName);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast(`${sheetName || 'Data'} exported successfully.`);
+      return;
+    }
+  } catch (err) {
+    console.warn('Styled Excel export failed, falling back to CSV:', err);
+  }
+  const csvLines = [
+    (headers || []).map(h => `"${String(h ?? '').replace(/"/g, '""')}"`).join(','),
+    ...(rows || []).map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))
+  ];
+  const blob = new Blob([csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.setAttribute('href', url);
+  link.setAttribute('download', `${filename || 'Export'}.csv`);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+  showToast(`${sheetName || 'Data'} exported successfully.`);
+};
+
 window.exportAccountsCsv = function(type) {
-  let datasetToExport = filteredDataset && filteredDataset.length > 0 ? filteredDataset : currentDataset;
+  const datasetToExport = (filteredDataset && filteredDataset.length > 0) ? filteredDataset : currentDataset;
   if (!datasetToExport || datasetToExport.length === 0) {
     showToast('No data available to export.', 'warning');
     return;
   }
-  let headers = [];
-  let keys = [];
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  if (type === 'payment') {
+    const headers = ['Voucher No', 'Date', 'Expense Type', 'Remarks', 'Transfer To', 'Requested Amount', 'Transferred Amount', 'Payable Amount', 'Ageing'];
+    const rows = datasetToExport.map(r => [
+      r.voucherNo || r.requestNumber || '',
+      r.date || '',
+      r.expenseType || '',
+      r.remarks || '',
+      r.transferTo || '',
+      r.requestedAmount !== undefined ? r.requestedAmount : (r.amount ?? 0),
+      r.transferredAmount !== undefined ? r.transferredAmount : 0,
+      r.payableAmount !== undefined ? r.payableAmount : (r.amount ?? 0),
+      r.ageing || ''
+    ]);
+    return window.downloadStyledExcel(`Payment_Export_${todayStr}`, 'Payment', headers, rows);
+  }
 
   if (type === 'receivable') {
-    headers = ['Customer Name', 'Invoice No', 'Invoice Date', 'Due Date', 'Invoice Amount', 'Deduction', 'Approved Amount', 'Received Amount', 'Receivable', 'Status', 'Ageing'];
-    keys = ['customerName', 'invoiceNo', 'invoiceDate', 'dueDate', 'invoiceAmount', 'deduction', 'approvedAmount', 'receivedAmount', 'receivable', 'status', 'ageing'];
-  } else if (type === 'bank') {
+    const headers = ['Customer Name', 'Invoice No', 'Invoice Date', 'Due Date', 'Invoice Amount', 'TDS', 'Approved Amount', 'DN Amount', 'Discount Amount', 'TREDS Fee', 'Receivable Amount', 'Received Amount', 'Ageing', 'Remarks'];
+    const rows = datasetToExport.map(r => {
+      const dbk = r.deductionBreakup || {};
+      return [
+        r.customerName || '',
+        r.invoiceNo || '',
+        r.invoiceDate || '',
+        r.dueDate || '',
+        r.invoiceAmount ?? 0,
+        dbk.tds !== undefined ? dbk.tds : (r.deduction ?? 0),
+        r.approvedAmount ?? 0,
+        dbk.dn !== undefined ? dbk.dn : (r.dnAmount ?? 0),
+        dbk.discount !== undefined ? dbk.discount : (r.discount ?? 0),
+        dbk.tredsFee !== undefined ? dbk.tredsFee : (r.tredsFees ?? 0),
+        r.receivable ?? 0,
+        r.receivedAmount ?? 0,
+        r.ageing || '',
+        r.remarks || r.dnRemarks || ''
+      ];
+    });
+    return window.downloadStyledExcel(`Receivable_Export_${todayStr}`, 'Receivable', headers, rows);
+  }
+
+  if (type === 'gstr_2b') {
+    const headers = ['Vendor Name', 'Vendor GST No', 'Invoice No', 'Invoice Date', 'Taxable Amount', 'CGST', 'SGST', 'IGST', 'Total Amount', 'Ageing', 'Status'];
+    const rows = datasetToExport.map(r => [
+      r.vendorName || '',
+      r.vendorGstNo || '',
+      r.invoiceNo || '',
+      r.invoiceDate || '',
+      r.taxableAmount ?? 0,
+      r.cgst ?? 0,
+      r.sgst ?? 0,
+      r.igst ?? 0,
+      r.totalAmount ?? 0,
+      r.ageing || '',
+      r.status || ''
+    ]);
+    return window.downloadStyledExcel(`GSTR_2B_Export_${todayStr}`, 'GSTR 2B', headers, rows);
+  }
+
+  if (type === 'gstr_3b') {
+    const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    const p = window._accGstr3bPeriod || {};
+    const now = new Date();
+    const mIdx = (p.month ? Number(p.month) - 1 : now.getMonth());
+    const yr = p.year || now.getFullYear();
+    const monthLabel = `${monthNames[mIdx] || ''} ${yr}`.trim();
+    const headers = ['Month', 'GSTR Type', 'Basic', 'CGST', 'SGST', 'IGST', 'Total'];
+    const rows = datasetToExport.map(r => {
+      const isTaxableCash = String(r.gstType || '').trim().toLowerCase().startsWith('taxable');
+      const basicNum = (isTaxableCash || r.basic === null || r.basic === undefined || r.basic === '') ? 0 : (Number(r.basic) || 0);
+      const cgstNum = Number(r.cgst) || 0;
+      const sgstNum = Number(r.sgst) || 0;
+      const igstNum = Number(r.igst) || 0;
+      const totalNum = Number((basicNum + cgstNum + sgstNum + igstNum).toFixed(2));
+      return [
+        r.month || monthLabel,
+        r.gstType || '',
+        isTaxableCash ? '' : basicNum,
+        cgstNum,
+        sgstNum,
+        igstNum,
+        totalNum
+      ];
+    });
+    return window.downloadStyledExcel(`GSTR_3B_Export_${todayStr}`, 'GSTR 3B', headers, rows);
+  }
+
+  let headers = [];
+  let keys = [];
+  if (type === 'bank') {
     headers = ['Date', 'Bank Name', 'Particulars', 'Ref. No', 'Withdrawal (Dr)', 'Deposit (Cr)', 'Balance'];
     keys = ['date', 'bankName', 'particulars', 'refNo', 'withdrawal', 'deposit', 'balance'];
   } else if (type === 'tds') {
     headers = ['Payment Date', 'PAN Name', 'PAN Number', 'TDS Code', 'Taxable Amount', 'TDS Rate', 'TDS Amount'];
     keys = ['paymentDate', 'panName', 'panNumber', 'tdsCode', 'taxableAmount', 'tdsRate', 'tdsAmount'];
   } else if (type === 'gstr_1') {
-    headers = ['Customer Name', 'Customer GST No', 'Invoice No', 'Invoice Date', 'Taxable Amount', 'CGST', 'SGST', 'IGST', 'Total Amount'];
-    keys = ['customerName', 'customerGstNo', 'invoiceNo', 'invoiceDate', 'taxableAmount', 'cgst', 'sgst', 'igst', 'totalAmount'];
-  } else if (type === 'gstr_2b') {
-    headers = ['Vendor Name', 'Vendor GST No', 'Invoice No', 'Invoice Date', 'Taxable Amount', 'CGST', 'SGST', 'IGST', 'Total Amount', 'Ageing', 'Status'];
-    keys = ['vendorName', 'vendorGstNo', 'invoiceNo', 'invoiceDate', 'taxableAmount', 'cgst', 'sgst', 'igst', 'totalAmount', 'ageing', 'status'];
+    headers = ['Customer Name', 'Customer GST No', 'Invoice No', 'Invoice Date', 'Taxable Amount', 'CGST', 'SGST', 'IGST', 'Total Amount', 'Status'];
+    keys = ['customerName', 'customerGstNo', 'invoiceNo', 'invoiceDate', 'taxableAmount', 'cgst', 'sgst', 'igst', 'totalAmount', 'status'];
   }
-
-  const csvRows = [headers.join(',')];
-  datasetToExport.forEach(row => {
-    const values = keys.map(k => {
-      const val = row[k] !== undefined ? String(row[k]) : '';
-      return `"${val.replace(/"/g, '""')}"`;
-    });
-    csvRows.push(values.join(','));
-  });
-
-  const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.setAttribute('href', url);
-  link.setAttribute('download', `${type.toUpperCase()}_Export_${new Date().toISOString().slice(0, 10)}.csv`);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  showToast(`${type.toUpperCase()} CSV exported successfully.`);
+  const rows = datasetToExport.map(r => keys.map(k => (r[k] !== undefined && r[k] !== null ? r[k] : '')));
+  return window.downloadStyledExcel(`${type.toUpperCase()}_Export_${todayStr}`, type.toUpperCase(), headers, rows);
 };
 
+window.exportAccountsModulePurchaseCsv = function() {
+  const data = (filteredDataset && filteredDataset.length > 0) ? filteredDataset : (currentDataset || []);
+  if (!data || data.length === 0) {
+    showToast('No purchase data available to export.', 'warning');
+    return;
+  }
+  const headers = ['Voucher No', 'Vendor Name', 'Vendor GST No', 'Invoice No', 'Invoice Date', 'Taxable Amount', 'CGST', 'SGST', 'IGST', 'Total Amount', 'Paid Amount', 'Payable Amount', 'Ageing', 'GST Filling Status'];
+  const rows = data.map(r => [
+    r.voucherNo || '',
+    r.vendorName || '',
+    r.vendorGstNo || '',
+    r.invoiceNo || '',
+    r.invoiceDate || '',
+    r.basicAmount || '',
+    r.cgst || '',
+    r.sgst || '',
+    r.igst || '',
+    r.invoiceAmount || '',
+    r.paidAmount || '',
+    r.payableAmount || '',
+    r.ageing || '',
+    r.gstFilingStatus || ''
+  ]);
+  return window.downloadStyledExcel(`Accounts_Purchase_Export_${new Date().toISOString().slice(0, 10)}`, 'Purchase', headers, rows);
+};
+
+window.exportAccountsModuleSalesCsv = function() {
+  const data = (filteredDataset && filteredDataset.length > 0) ? filteredDataset : (currentDataset || []);
+  if (!data || data.length === 0) {
+    showToast('No sales data available to export.', 'warning');
+    return;
+  }
+  const headers = ['Customer GST No', 'Invoice No', 'Invoice Date', 'Taxable Amount', 'CGST', 'SGST', 'IGST', 'Total Amount', 'TDS', 'Approved Amount', 'DN Amount', 'Discount Amount', 'TREDS Fee', 'Receivable Amount', 'Received Amount', 'Ageing', 'GST Filling Status'];
+  const rows = data.map(r => [
+    r.customerGstNo || '',
+    r.invoiceNo || '',
+    r.invoiceDate || '',
+    r.basicAmount || '',
+    r.cgst || '',
+    r.sgst || '',
+    r.igst || '',
+    r.invoiceAmount || '',
+    r.tds || '',
+    r.approvedAmount || '',
+    r.dn || '',
+    r.tredsDiscountAmount || '',
+    r.tredsProcessingFee || '',
+    r.receivableAmount || '',
+    r.receivedAmount || '',
+    r.ageing || '',
+    r.gstFilingStatus || ''
+  ]);
+  return window.downloadStyledExcel(`Accounts_Sales_Export_${new Date().toISOString().slice(0, 10)}`, 'Sales', headers, rows);
+};
+
+window.exportAccPaymentCsv = () => exportAccountsCsv('payment');
 window.exportAccReceivableCsv = () => exportAccountsCsv('receivable');
 window.exportAccBankCsv = () => exportAccountsCsv('bank');
 window.exportAccTdsCsv = () => exportAccountsCsv('tds');
 window.exportAccGstr1Csv = () => exportAccountsCsv('gstr_1');
 window.exportAccGstr2bCsv = () => exportAccountsCsv('gstr_2b');
+window.exportAccGstr3bCsv = () => exportAccountsCsv('gstr_3b');
 
 window.handlePageRefresh = async function() {
   activeColumnFilters = {};
@@ -38832,120 +39050,46 @@ window.handleAccPaymentExpenseTypeChange = function(type) {
   }
   const normType = String(type).trim().toLowerCase();
 
-  const rowDesc = document.getElementById('rowAccPaymentExpenseDesc');
-  const selDesc = document.getElementById('selAccPaymentExpenseDesc');
-  const inpDesc = document.getElementById('inpAccPaymentExpenseDesc');
-
   const rowFrom = document.getElementById('rowAccPaymentFrom');
   const selFrom = document.getElementById('selAccPaymentFrom');
-  const inpFrom = document.getElementById('inpAccPaymentFrom');
-
   const rowTo = document.getElementById('rowAccPaymentTo');
   const selTo = document.getElementById('selAccPaymentTo');
-  const inpTo = document.getElementById('inpAccPaymentTo');
-
+  const rowPeriod = document.getElementById('rowAccPaymentPeriod');
+  const rowAttachDoc = document.getElementById('rowAccPaymentAttachDoc');
   const rowTickets = document.getElementById('rowAccPaymentAttachTickets');
+  const rowRemarks = document.getElementById('rowAccPaymentRemarks');
 
-  // Expense Description row is always visible
-  if (rowDesc) rowDesc.style.display = 'flex';
+  if (rowRemarks) rowRemarks.style.display = 'flex';
 
   if (normType === 'travelling') {
-    // When Travelling: NO DROPDOWNS. Typeable input text fields for Expense Description, From, To
-    if (selDesc) selDesc.style.display = 'none';
-    if (inpDesc) {
-      inpDesc.style.display = 'block';
-      inpDesc.placeholder = 'Enter Travel Purpose / Description';
-    }
-
-    if (rowFrom) rowFrom.style.display = 'flex';
-    if (selFrom) selFrom.style.display = 'none';
-    if (inpFrom) {
-      inpFrom.style.display = 'block';
-      inpFrom.placeholder = 'Enter From';
-    }
-
-    if (rowTo) rowTo.style.display = 'flex';
-    if (selTo) selTo.style.display = 'none';
-    if (inpTo) {
-      inpTo.style.display = 'block';
-      inpTo.placeholder = 'Enter To';
-    }
-
-    // Attach Tickets: centered icon alone (only for Travelling)
+    // Travelling: no From/To fields; show Attach Tickets + Amount + Remarks
+    if (rowFrom) rowFrom.style.display = 'none';
+    if (rowTo) rowTo.style.display = 'none';
+    if (rowPeriod) rowPeriod.style.display = 'none';
+    if (rowAttachDoc) rowAttachDoc.style.display = 'none';
     if (rowTickets) rowTickets.style.display = 'flex';
-
   } else if (normType === 'ift') {
-    // IFT: Dropdowns for Expense Description, From, To. Attach Tickets hidden.
-    if (inpDesc) inpDesc.style.display = 'none';
-    if (selDesc) {
-      selDesc.style.display = 'block';
-      selDesc.innerHTML = `
-        <option value="Current A/C Transfer" selected>Current A/C Transfer</option>
-        <option value="Inter-account Fund Transfer">Inter-account Fund Transfer</option>
-        <option value="Internal Fund Transfer">Internal Fund Transfer</option>
-        <option value="Liquidity Transfer">Liquidity Transfer</option>
-      `;
-    }
-
+    // IFT: show From & To dropdowns + Amount + Remarks
     if (rowFrom) rowFrom.style.display = 'flex';
-    if (inpFrom) inpFrom.style.display = 'none';
-    if (selFrom) {
-      selFrom.style.display = 'block';
-      selFrom.innerHTML = `
-        <option value="HDFC Bank - 0019" selected>HDFC Bank - 0019</option>
-        <option value="State Bank of India - 5421">State Bank of India - 5421</option>
-        <option value="ICICI Bank - 8812">ICICI Bank - 8812</option>
-        <option value="Axis Bank - 3390">Axis Bank - 3390</option>
-        <option value="Kotak Mahindra Bank - 7741">Kotak Mahindra Bank - 7741</option>
-      `;
-    }
-
+    if (selFrom) selFrom.style.display = 'block';
     if (rowTo) rowTo.style.display = 'flex';
-    if (inpTo) inpTo.style.display = 'none';
-    if (selTo) {
-      selTo.style.display = 'block';
-      selTo.innerHTML = `
-        <option value="SBI Bank - A/C 9876" selected>SBI Bank - A/C 9876</option>
-        <option value="Axis Bank - A/C 4532">Axis Bank - A/C 4532</option>
-        <option value="ICICI Bank - A/C 8812">ICICI Bank - A/C 8812</option>
-        <option value="HDFC Bank - A/C 0019">HDFC Bank - A/C 0019</option>
-        <option value="Kotak Bank - A/C 7741">Kotak Bank - A/C 7741</option>
-      `;
-    }
-
+    if (selTo) selTo.style.display = 'block';
+    if (rowPeriod) rowPeriod.style.display = 'none';
+    if (rowAttachDoc) rowAttachDoc.style.display = 'none';
     if (rowTickets) rowTickets.style.display = 'none';
-
   } else if (normType === 'taxes') {
-    // Taxes: Dropdown for Expense Description. From, To, Attach Tickets hidden.
-    if (inpDesc) inpDesc.style.display = 'none';
-    if (selDesc) {
-      selDesc.style.display = 'block';
-      selDesc.innerHTML = `
-        <option value="Income Tax" selected>Income Tax</option>
-        <option value="GST">GST</option>
-        <option value="TDS">TDS</option>
-      `;
-    }
-
+    // Taxes: show Period (month/year), Attach Document (PDF upload centered), Amount, Remarks
     if (rowFrom) rowFrom.style.display = 'none';
     if (rowTo) rowTo.style.display = 'none';
+    if (rowPeriod) rowPeriod.style.display = 'flex';
+    if (rowAttachDoc) rowAttachDoc.style.display = 'flex';
     if (rowTickets) rowTickets.style.display = 'none';
-
-  } else if (normType === 'salary advance') {
-    // Salary Advance: Dropdown for Expense Description. From, To, Attach Tickets hidden.
-    if (inpDesc) inpDesc.style.display = 'none';
-    if (selDesc) {
-      selDesc.style.display = 'block';
-      selDesc.innerHTML = `
-        <option value="Monthly Salary Advance" selected>Monthly Salary Advance</option>
-        <option value="Festival Advance - Site Staff">Festival Advance - Site Staff</option>
-        <option value="Salary Advance for Suresh Babu">Salary Advance for Suresh Babu</option>
-        <option value="Emergency Advance">Emergency Advance</option>
-      `;
-    }
-
+  } else {
+    // Salary Advance / others: Amount + Remarks
     if (rowFrom) rowFrom.style.display = 'none';
     if (rowTo) rowTo.style.display = 'none';
+    if (rowPeriod) rowPeriod.style.display = 'none';
+    if (rowAttachDoc) rowAttachDoc.style.display = 'none';
     if (rowTickets) rowTickets.style.display = 'none';
   }
 };
@@ -38958,7 +39102,31 @@ window.handleAccPaymentTicketsSelected = function(input) {
       btn.title = `Attached: ${file.name}`;
       btn.style.filter = 'drop-shadow(0 0 4px #16a34a)';
     }
+    const reader = new FileReader();
+    reader.onload = () => {
+      window._accPaymentSelectedDocName = file.name;
+      window._accPaymentSelectedDocData = reader.result || '';
+    };
+    reader.readAsDataURL(file);
     showToast(`Ticket attached: ${file.name}`);
+  }
+};
+
+window.handleAccPaymentDocSelected = function(input) {
+  if (input.files && input.files[0]) {
+    const file = input.files[0];
+    const btn = document.getElementById('btnAccPaymentAttachDoc');
+    if (btn) {
+      btn.title = `Attached: ${file.name}`;
+      btn.style.filter = 'drop-shadow(0 0 4px #16a34a)';
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      window._accPaymentSelectedDocName = file.name;
+      window._accPaymentSelectedDocData = reader.result || '';
+    };
+    reader.readAsDataURL(file);
+    showToast(`Document attached: ${file.name}`);
   }
 };
 
@@ -38967,10 +39135,17 @@ window.handleAccPaymentAdd = function() {
   const card = document.getElementById('accPaymentAddCard');
   const frm = document.getElementById('frmAccPaymentAdd');
   if (frm) frm.reset();
+  window._accPaymentSelectedDocName = '';
+  window._accPaymentSelectedDocData = '';
   const btnTicket = document.getElementById('btnAccPaymentAttachTickets');
   if (btnTicket) {
     btnTicket.title = 'Attach Tickets';
     btnTicket.style.filter = 'none';
+  }
+  const btnDoc = document.getElementById('btnAccPaymentAttachDoc');
+  if (btnDoc) {
+    btnDoc.title = 'Attach Document';
+    btnDoc.style.filter = 'none';
   }
   const typeSel = document.getElementById('selAccPaymentExpenseType');
   if (typeSel) typeSel.value = 'IFT';
@@ -38985,25 +39160,16 @@ window.handleAccPaymentAdd = function() {
 window.submitAccPaymentRequest = async function() {
   const typeSel = document.getElementById('selAccPaymentExpenseType');
   const expenseType = typeSel ? typeSel.value : 'IFT';
-  const isTravelling = expenseType.toLowerCase() === 'travelling';
+  const normType = expenseType.trim().toLowerCase();
+  const isIft = normType === 'ift';
+  const isTaxes = normType === 'taxes';
 
-  const descVal = isTravelling 
-    ? (document.getElementById('inpAccPaymentExpenseDesc')?.value || '').trim()
-    : (document.getElementById('selAccPaymentExpenseDesc')?.value || '').trim();
-
-  const fromVal = isTravelling
-    ? (document.getElementById('inpAccPaymentFrom')?.value || '').trim()
-    : (document.getElementById('selAccPaymentFrom')?.value || '').trim();
-
-  const toVal = isTravelling
-    ? (document.getElementById('inpAccPaymentTo')?.value || '').trim()
-    : (document.getElementById('selAccPaymentTo')?.value || '').trim();
-
+  const fromVal = isIft ? (document.getElementById('selAccPaymentFrom')?.value || '').trim() : '';
+  const toVal = isIft ? (document.getElementById('selAccPaymentTo')?.value || '').trim() : '';
+  const periodVal = isTaxes ? (document.getElementById('inpAccPaymentPeriod')?.value || '').trim() : '';
+  const remarksInputVal = (document.getElementById('inpAccPaymentRemarks')?.value || '').trim();
   const inpAmount = document.getElementById('inpAccPaymentAmount');
-  const fileInp = document.getElementById('inpAccPaymentAttachTickets');
-
   const amountVal = inpAmount ? parseFloat(inpAmount.value) : 0;
-  const ticketFile = fileInp && fileInp.files && fileInp.files[0] ? fileInp.files[0].name : '';
 
   if (isNaN(amountVal) || amountVal <= 0) {
     showToast('Please enter a valid amount.', 'warning');
@@ -39014,24 +39180,23 @@ window.submitAccPaymentRequest = async function() {
   const pad = (n) => String(n).padStart(2, '0');
   const dateFormatted = `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()}`;
 
-  let remarksStr = descVal;
+  const docName = window._accPaymentSelectedDocName || '';
+  const docData = window._accPaymentSelectedDocData || '';
+
+  let remarksStr = remarksInputVal;
   if (!remarksStr) {
-    if (fromVal && toVal) {
+    if (isTaxes && periodVal) {
+      remarksStr = `Taxes - ${periodVal}`;
+    } else if (fromVal && toVal) {
       remarksStr = `From ${fromVal} To ${toVal}`;
-    } else if (fromVal) {
-      remarksStr = `From ${fromVal}`;
-    } else if (toVal) {
-      remarksStr = `To ${toVal}`;
-    } else if (ticketFile) {
-      remarksStr = `Tickets Attached (${ticketFile})`;
+    } else if (docName) {
+      remarksStr = `${expenseType} (${docName})`;
     } else {
       remarksStr = expenseType;
     }
-  } else if (ticketFile) {
-    remarksStr += ` (${ticketFile})`;
   }
 
-  let transferToStr = toVal || fromVal || descVal || 'Department Account';
+  const transferToStr = toVal || fromVal || 'Department Account';
 
   try {
     if (typeof NexusApi !== 'undefined' && NexusApi.accounts && typeof NexusApi.accounts.createPayment === 'function') {
@@ -39039,6 +39204,9 @@ window.submitAccPaymentRequest = async function() {
         date: dateFormatted,
         expenseType: expenseType,
         remarks: remarksStr,
+        period: periodVal,
+        documentName: docName,
+        documentData: docData,
         transferTo: transferToStr,
         amount: amountVal
       });
@@ -39228,7 +39396,21 @@ window.handleAccountsManagerSubmit = async function() {
     try {
       if (typeof NexusApi !== 'undefined' && NexusApi.accounts && typeof NexusApi.accounts.submitGstr1 === 'function') {
         await NexusApi.accounts.submitGstr1({
-          salesIds: selectedRows.map(r => r.salesId || r.id)
+          salesIds: selectedRows.map(r => r.salesId).filter(Boolean),
+          invoiceNos: selectedRows.map(r => r.invoiceNo).filter(Boolean),
+          poNos: selectedRows.map(r => r.poNo).filter(Boolean),
+          rows: selectedRows.map(r => ({
+            salesId: r.salesId || null,
+            invoiceNo: r.invoiceNo || '',
+            poNo: r.poNo || '',
+            customerName: r.customerName || '',
+            invoiceDate: r.invoiceDate || '',
+            taxableAmount: r.taxableAmount || 0,
+            cgst: r.cgst || 0,
+            sgst: r.sgst || 0,
+            igst: r.igst || 0,
+            totalAmount: r.totalAmount || 0
+          }))
         });
       }
     } catch (err) {
@@ -39245,11 +39427,9 @@ window.handleAccountsManagerSubmit = async function() {
       showToast('GSTR 1 submitted successfully!');
     }
   } else if (currentWorklistView === 'gstr_2b') {
-    const selectedRows = (accountsManagerGstr2bStore || []).filter(
-      r => r.selected && String(r.status || 'Pending').trim().toLowerCase() === 'pending'
-    );
+    const selectedRows = (accountsManagerGstr2bStore || []).filter(r => r.selected);
     if (selectedRows.length === 0) {
-      showToast('Please select at least one pending row to submit.', 'warning');
+      showToast('Please select at least one row to submit.', 'warning');
       return;
     }
     try {
@@ -44415,6 +44595,11 @@ function renderWorklistToolbar() {
           </div>
         </div>
         <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto; min-height: 36px;">
+          <button type="button" class="toolbar-icon-btn" id="btnAccPaymentExportCsv" title="Export CSV"
+            style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
+            onclick="exportAccPaymentCsv()">
+            <img src="icons/CSV download.svg" alt="Export CSV" width="28" height="28">
+          </button>
           <button type="button" class="toolbar-icon-btn" id="btnAccPaymentAdd" title="Add Payment"
             style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
             onclick="handleAccPaymentAdd()">
@@ -44460,6 +44645,11 @@ function renderWorklistToolbar() {
       toolbar.innerHTML = `
         <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px; min-height: 36px;"></div>
         <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto; min-height: 36px;">
+          <button type="button" class="toolbar-icon-btn" id="btnAccBankBulkUpload" title="Bulk Upload"
+            style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
+            onclick="openBulkUploadSidePanel('Bank')">
+            <img src="icons/Bulk Upload.svg" alt="Bulk Upload" width="28" height="28">
+          </button>
           <button type="button" class="toolbar-icon-btn" id="btnAccBankExportCsv" title="Export CSV"
             style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
             onclick="exportAccBankCsv()">
@@ -44505,6 +44695,16 @@ function renderWorklistToolbar() {
       toolbar.innerHTML = `
         <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px; min-height: 36px;"></div>
         <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto; min-height: 36px;">
+          <button type="button" class="toolbar-icon-btn" id="btnAccGstr1BulkUpload" title="Bulk Upload"
+            style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
+            onclick="openBulkUploadSidePanel('GSTR 1')">
+            <img src="icons/Bulk Upload.svg" alt="Bulk Upload" width="28" height="28">
+          </button>
+          <button type="button" class="toolbar-icon-btn" id="btnAccGstr1Refresh" title="Refresh"
+            style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
+            onclick="handlePageRefresh()">
+            <img src="icons/Refresh.svg" alt="Refresh" width="28" height="28">
+          </button>
           <button type="button" class="toolbar-icon-btn" id="btnAccGstr1ExportCsv" title="Export CSV"
             style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
             onclick="exportAccGstr1Csv()">
@@ -44537,7 +44737,13 @@ function renderWorklistToolbar() {
     if (currentWorklistView === 'gstr_3b') {
       toolbar.innerHTML = `
         <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px; min-height: 36px;"></div>
-        <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto; min-height: 36px;"></div>
+        <div class="toolbar-right" style="display: flex; align-items: center; gap: 12px; margin-left: auto; min-height: 36px;">
+          <button type="button" class="toolbar-icon-btn" id="btnAccGstr3bExportCsv" title="Export CSV"
+            style="cursor: pointer; background: transparent; border: none; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
+            onclick="exportAccGstr3bCsv()">
+            <img src="icons/CSV download.svg" alt="Export CSV" width="28" height="28">
+          </button>
+        </div>
       `;
       return;
     }
@@ -46852,6 +47058,9 @@ function renderWorklistTableHead() {
           </th>
           <th style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 6px 10px;">
             <span>Total Amount</span>
+          </th>
+          <th style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; vertical-align: middle; background-color: #8c9399 !important; color: #ffffff !important; font-weight: 700; border: 1px solid #ffffff; padding: 6px 10px;">
+            <span>Status</span>
           </th>
         </tr>
       `;
@@ -49989,16 +50198,16 @@ function applyFiltersAndRender() {
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: right !important; vertical-align: middle; padding: 10px 12px; color: #1e293b; font-weight: 700;">
               ${formatCurrency(row.totalAmount)}
             </td>
+            <!-- 11. Status: 12ch & center (leave blank) -->
+            <td style="width: 12ch; min-width: 12ch; max-width: 12ch; text-align: center !important; vertical-align: middle; padding: 10px 8px;"></td>
           </tr>
         `;
-      }).join('') + buildAccManagerSubmitRow(10, filteredDataset.some(r => r.selected));
+      }).join('') + buildAccManagerSubmitRow(11, filteredDataset.some(r => r.selected));
       return;
     }
 
     if (currentWorklistView === 'gstr_2b') {
-      const hasSelectedPending = filteredDataset.some(
-        r => r.selected && String(r.status || 'Pending').trim().toLowerCase() === 'pending'
-      );
+      const hasSelectedPending = filteredDataset.some(r => r.selected);
       tbody.innerHTML = filteredDataset.map(row => {
         const rowBg = row.selected ? '#f0fdf4 !important' : '#ffffff';
         return `
@@ -50047,10 +50256,8 @@ function applyFiltersAndRender() {
             <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: #64748b; font-size: 0.9rem;">
               ${row.ageing || ''}
             </td>
-            <!-- 12. Status: 10ch & center (Only category: Pending) -->
-            <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; padding: 10px 8px;">
-              <span style="color: #64748b; font-weight: 500; font-size: 0.9rem;">${row.status || 'Pending'}</span>
-            </td>
+            <!-- 12. Status: 10ch & center (leave blank) -->
+            <td style="width: 10ch; min-width: 10ch; max-width: 10ch; text-align: center !important; vertical-align: middle; padding: 10px 8px;"></td>
           </tr>
         `;
       }).join('') + buildAccManagerSubmitRow(12, hasSelectedPending);
@@ -51885,7 +52092,7 @@ function applyFiltersAndRender() {
           : `No ${isStn ? 'STN' : 'SRN'} records match the filter criteria.`;
         tbody.innerHTML = `
           <tr>
-            <td colspan="${isStn ? 13 : 12}" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">${emptyText}</td>
+            <td colspan="13" class="empty-data-row" style="text-align: center; padding: 48px; color: #64748b; font-size: 0.95rem;">${emptyText}</td>
           </tr>
         `;
         updateWorklistSubmitVisibility();
@@ -51930,12 +52137,10 @@ function applyFiltersAndRender() {
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight};">
               ${row.projectId || ''}
             </td>
-            ${isStn ? `
-            <!-- 4b. Site ID: 15ch & center (STN) -->
+            <!-- 4b. Site ID: 15ch & center (STN and SRN) -->
             <td style="width: 15ch; min-width: 15ch; max-width: 15ch; text-align: center !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight};">
               ${row.siteId || ''}
             </td>
-            ` : ''}
             <!-- 5. Site Name: 25ch & left (STN and SRN) -->
             <td style="width: 25ch; min-width: 25ch; max-width: 25ch; text-align: left !important; vertical-align: middle; padding: 10px 8px; color: ${cellTextColor}; font-weight: ${cellFontWeight}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${(row.siteName || '').replace(/"/g, '&quot;')}">
               ${row.siteName || ''}

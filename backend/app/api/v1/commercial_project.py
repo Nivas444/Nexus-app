@@ -4986,8 +4986,22 @@ def list_srn_infra_items(
         else:
             st = r.status or "Document Request Pending"
         pm_name_for_row = str(pinfo.get("project_manager") or role_names.get("project_manager") or "").strip()
+        st_low = str(st or "").strip().lower()
+        # Rule: Completed SRN rows exit from SRN page
+        if st_low == "completed":
+            continue
         saved_db_resp = str(r.responsible or "").strip()
-        if saved_db_resp:
+        if st_low in ("to be complete", "to be completed"):
+            # When status becomes To be Complete, Responsible must show the assigned Project Manager
+            # until PM assigns an active supervisor via the Member modal.
+            if saved_db_resp and saved_db_resp.lower() in active_supervisors:
+                resolved_resp = saved_db_resp
+            else:
+                resolved_resp = pm_name_for_row or "Project Manager"
+                if saved_db_resp != resolved_resp:
+                    r.responsible = resolved_resp
+                    dirty_commit = True
+        elif saved_db_resp:
             resolved_resp = saved_db_resp
         else:
             resolved_resp = _resolve_srn_responsible(
@@ -5000,10 +5014,6 @@ def list_srn_infra_items(
             if resolved_resp:
                 r.responsible = resolved_resp
                 dirty_commit = True
-        st_low = str(st or "").strip().lower()
-        # Rule: Completed SRN rows exit from SRN page
-        if st_low == "completed":
-            continue
         is_resp_pm = st_low in ("boq request pending", "boq pending", "document request pending", "document req pending") or (
             bool(pm_name_for_row) and str(resolved_resp or "").strip().lower() == pm_name_for_row.lower()
         )
@@ -5014,7 +5024,7 @@ def list_srn_infra_items(
             "boqNo": r.boq_number or "",
             "boqDate": r.boq_date.strftime("%Y-%m-%d") if r.boq_date else "",
             "poNo": r.po_no or "",
-            "siteId": r.site_id or "",
+            "siteId": r.site_id or pinfo.get("site_id") or "",
             "projectId": pinfo.get("project_code") or r.po_no or "",
             "siteName": pinfo.get("site_name") or "",
             "itemCode": inf_meta["itemCode"],

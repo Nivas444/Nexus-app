@@ -2,8 +2,10 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
+from io import BytesIO
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import extract, func
+from fastapi.responses import StreamingResponse
+from sqlalchemy import extract, func, text
 from sqlalchemy.orm import Session, defer, load_only
 
 from app.core.cache import operational_data_cache, reference_data_cache
@@ -68,15 +70,23 @@ def _format_payment_row(exp: ProjectExpense) -> Dict[str, Any]:
         else (exp.total_amount if exp.total_amount is not None else (exp.amount or 0))
     )
 
+    req_amt = float(exp.amount if exp.amount is not None else (exp.total_amount or 0))
+    trans_amt = float(exp.transferred_amount or 0)
+    pay_amt = float(exp.payable_amount if exp.payable_amount is not None else max(0.0, amt - trans_amt))
+
     return {
         "id": f"exp-{exp.expense_management_id}",
         "expenseId": exp.expense_management_id,
+        "voucherNo": exp.request_number or f"VCH-{exp.expense_management_id}",
         "selected": False,
         "date": date_str,
         "expenseType": exp.expense_type or exp.expense_head or exp.expense_name or "Operational Expenses",
-        "remarks": exp.expense_description or exp.expense_name or exp.request_number or "",
+        "remarks": exp.remarks or exp.expense_description or exp.expense_name or exp.request_number or "",
         "transferTo": _resolve_transfer_to(exp),
         "amount": amt,
+        "requestedAmount": req_amt,
+        "transferredAmount": trans_amt,
+        "payableAmount": pay_amt,
         "ageing": f"{ageing_days} Days",
         "ageingDays": ageing_days,
         "status": exp.status or "Approved",
@@ -103,11 +113,33 @@ def _format_bank_row(row: AccountBank) -> Dict[str, Any]:
     }
 
 
+_EXPENSE_EXTRA_COLS_ENSURED = False
+
+
+def _ensure_project_expense_extra_columns(project_db: Session) -> None:
+    global _EXPENSE_EXTRA_COLS_ENSURED
+    if _EXPENSE_EXTRA_COLS_ENSURED:
+        return
+    try:
+        project_db.execute(text("ALTER TABLE project_expenses ADD COLUMN IF NOT EXISTS period VARCHAR(50)"))
+        project_db.execute(text("ALTER TABLE project_expenses ADD COLUMN IF NOT EXISTS remarks TEXT"))
+        project_db.execute(text("ALTER TABLE project_expenses ADD COLUMN IF NOT EXISTS document_name VARCHAR(255)"))
+        project_db.execute(text("ALTER TABLE project_expenses ADD COLUMN IF NOT EXISTS document_data TEXT"))
+        project_db.commit()
+        _EXPENSE_EXTRA_COLS_ENSURED = True
+    except Exception:
+        try:
+            project_db.rollback()
+        except Exception:
+            pass
+
+
 @router.get("/payments", summary="List approved payment rows for Accounts Worklist Payment page")
 def list_accounts_payments(
     project_db: Session = Depends(get_project_db),
     _auth: AuthenticatedUser = Depends(get_current_user),
 ):
+    _ensure_project_expense_extra_columns(project_db)
     def _load():
         rows = (
             project_db.query(ProjectExpense)
@@ -152,6 +184,7 @@ def create_accounts_payment(
     project_db: Session = Depends(get_project_db),
     _auth: AuthenticatedUser = Depends(get_current_user),
 ):
+    _ensure_project_expense_extra_columns(project_db)
     amount_val = float(payload.get("amount") or 0)
     if amount_val <= 0:
         raise HTTPException(
@@ -161,8 +194,13 @@ def create_accounts_payment(
 
     req_date = _parse_date(payload.get("date")) or date.today()
     expense_type = str(payload.get("expenseType") or "IFT").strip()
-    remarks = str(payload.get("remarks") or expense_type).strip()
+    remarks = str(payload.get("remarks") or "").strip()
+    period_val = str(payload.get("period") or "").strip() or None
+    doc_name = str(payload.get("documentName") or "").strip() or None
+    doc_data = str(payload.get("documentData") or "").strip() or None
     transfer_to = str(payload.get("transferTo") or "Department Account").strip()
+
+    display_desc = remarks or (f"{expense_type} ({period_val})" if period_val else expense_type)
 
     exp = ProjectExpense(
         company_name="Nexus",
@@ -171,7 +209,11 @@ def create_accounts_payment(
         expense_head="Accounts",
         expense_type=expense_type,
         expense_name=expense_type,
-        expense_description=remarks,
+        expense_description=display_desc,
+        remarks=remarks or None,
+        period=period_val,
+        document_name=doc_name,
+        document_data=doc_data,
         transfer_to=transfer_to,
         account_name=transfer_to,
         qty=Decimal("1"),
@@ -186,7 +228,11 @@ def create_accounts_payment(
     project_db.add(exp)
     project_db.commit()
     project_db.refresh(exp)
-    return {"success": True, "data": _format_payment_row(exp)}
+    operational_data_cache.invalidate_prefix("accounts:payments")
+    row_data = _format_payment_row(exp)
+    row_data["period"] = exp.period or ""
+    row_data["documentName"] = exp.document_name or ""
+    return {"success": True, "data": row_data}
 
 
 @router.post("/payments/submit", summary="Submit selected Accounts payments and link to Accounts DB sales table")
@@ -404,107 +450,78 @@ def submit_accounts_bank(
     return {"success": True, "submittedCount": matched}
 
 
-@router.get("/receivable", summary="List validated Receivable rows from Accounts DB sales table")
+@router.get("/receivable", summary="List Receivable rows synced 1-to-1 with Commercial Receivable")
 def list_accounts_receivable(
+    project_db: Session = Depends(get_project_db),
     accounts_db: Session = Depends(get_accounts_db),
     _auth: AuthenticatedUser = Depends(get_current_user),
 ):
-    sales_rows = (
-        accounts_db.query(Sales)
-        .options(defer(Sales.invoice_document))
-        .filter(func.lower(func.coalesce(Sales.invoice_status, "")) == "validated")
-        .order_by(
-            Sales.document_date.desc().nullslast(),
-            Sales.sales_id.desc(),
-        )
-        .all()
-    )
+    from app.services.commercial_invoice_service import CommercialInvoiceService
 
-    # Index receipts by invoice_no / voucher_number for enriching breakdown data
-    receipts_by_inv: Dict[str, List[ReceiptIndus]] = {}
-    for rec in accounts_db.query(ReceiptIndus).all():
-        key = (rec.invoice_no or rec.voucher_number or "").strip().lower()
-        if key:
-            receipts_by_inv.setdefault(key, []).append(rec)
+    comm_resp = CommercialInvoiceService(project_db, accounts_db).get_receivable_projects_list()
+    comm_items = getattr(comm_resp, "items", None) or []
 
     today = date.today()
     items: List[Dict[str, Any]] = []
-    for s in sales_rows:
-        inv_no = s.voucher_number or s.document_no or ""
-        inv_date = s.document_date
-        due_date = (inv_date + timedelta(days=30)) if inv_date else None
-
-        inv_key = inv_no.strip().lower()
-        matched_receipts = receipts_by_inv.get(inv_key, [])
-        first_rec = matched_receipts[0] if matched_receipts else None
-
-        basic_amt = float(s.basic_amount or 0)
-        cgst_amt = float(s.cgst or 0)
-        sgst_amt = float(s.sgst or 0)
-        igst_amt = float(s.igst or 0)
-        inv_amt = float(s.total_amount or (basic_amt + cgst_amt + sgst_amt + igst_amt))
-
-        tds_amt = float(s.tds_deduction if s.tds_deduction is not None else (first_rec.tds if first_rec and first_rec.tds is not None else 0))
-        dn_amt = float(s.dn_amount if s.dn_amount is not None else (first_rec.dn_amount if first_rec and first_rec.dn_amount is not None else 0))
-        disc_amt = float(s.treds_discount_amount if s.treds_discount_amount is not None else (first_rec.treds_discount_amount if first_rec and first_rec.treds_discount_amount is not None else 0))
-        treds_fee = float(s.treds_processing_fee if s.treds_processing_fee is not None else (first_rec.treds_processing_fee if first_rec and first_rec.treds_processing_fee is not None else 0))
+    for idx, ci in enumerate(comm_items):
+        inv_amt = float(getattr(ci, "rawInvoiceAmount", 0) or 0)
+        tds_amt = float(getattr(ci, "rawDeduction", 0) or 0)
+        dn_amt = float(getattr(ci, "rawDnAmount", 0) or 0)
+        disc_amt = float(getattr(ci, "rawDiscount", 0) or 0)
+        treds_fee = float(getattr(ci, "rawTredsFees", 0) or 0)
         deduction = round(tds_amt + dn_amt + disc_amt + treds_fee, 2)
+        approved_amt = float(getattr(ci, "rawApprovedAmount", 0) or max(0.0, round(inv_amt - deduction, 2)))
+        received_amt = float(getattr(ci, "rawReceivedAmount", 0) or 0)
+        receivable_amt = float(getattr(ci, "rawReceivable", 0) or max(0.0, round(approved_amt - received_amt, 2)))
 
-        approved_amt = float(s.approved_amount) if s.approved_amount is not None else max(0.0, round(inv_amt - deduction, 2))
-        received_amt = float(
-            s.received_amount
-            if s.received_amount is not None
-            else sum(float(r.received_amount or 0) for r in matched_receipts)
-        )
-        receivable_amt = max(0.0, round(approved_amt - received_amt, 2))
-
-        if s.ageing is not None:
-            ageing_days = max(0, int(s.ageing))
-        elif due_date:
-            ageing_days = max(0, (today - due_date).days)
-        elif inv_date:
-            ageing_days = max(0, (today - inv_date).days)
-        else:
-            ageing_days = 0
-
-        if receivable_amt == 0 and received_amt > 0:
+        due_str = str(getattr(ci, "dueDate", "") or "")
+        due_dt = _parse_date(due_str)
+        if receivable_amt <= 0 and received_amt > 0:
             row_status = "Paid"
         elif received_amt > 0:
             row_status = "Partially Paid"
-        elif due_date and today > due_date:
+        elif due_dt and today > due_dt:
             row_status = "Overdue"
         else:
             row_status = "Pending"
 
-        receipt_entries = []
-        for r in matched_receipts:
-            r_amt = float(r.received_amount or 0)
-            if r_amt > 0:
-                receipt_entries.append({
-                    "date": r.received_date.strftime("%d/%m/%Y") if r.received_date else "",
-                    "amount": r_amt,
+        inv_details = getattr(ci, "invoiceAmountDetails", None)
+        basic_amt = float(getattr(inv_details, "rawBasic", 0) or 0) if inv_details else round(inv_amt / 1.18, 2)
+        cgst_amt = float(getattr(inv_details, "rawCgst", 0) or 0) if inv_details else 0.0
+        sgst_amt = float(getattr(inv_details, "rawSgst", 0) or 0) if inv_details else 0.0
+        igst_amt = float(getattr(inv_details, "rawIgst", 0) or 0) if inv_details else 0.0
+
+        rec_entries = []
+        raw_rec_list = getattr(ci, "receivedAmountEntries", None) or []
+        for re_item in raw_rec_list:
+            amt_v = float(getattr(re_item, "rawAmount", 0) or 0)
+            if amt_v > 0:
+                rec_entries.append({
+                    "date": str(getattr(re_item, "date", "") or ""),
+                    "amount": amt_v,
                 })
-        if not receipt_entries and received_amt > 0:
-            receipt_entries.append({
-                "date": s.received_date.strftime("%d/%m/%Y") if s.received_date else "",
+        if not rec_entries and received_amt > 0:
+            rec_entries.append({
+                "date": str(getattr(ci, "invoiceDate", "") or ""),
                 "amount": received_amt,
             })
 
         items.append({
-            "id": f"sales-{s.sales_id}",
-            "salesId": s.sales_id,
-            "customerName": s.customer_name or "",
-            "invoiceNo": inv_no,
-            "invoiceDate": inv_date.strftime("%d/%m/%Y") if inv_date else "",
-            "dueDate": due_date.strftime("%d/%m/%Y") if due_date else "",
+            "id": str(getattr(ci, "id", None) or f"rec-{idx + 1}"),
+            "salesId": getattr(ci, "salesId", None),
+            "customerName": str(getattr(ci, "customerName", "") or ""),
+            "poNo": str(getattr(ci, "poNo", "") or ""),
+            "invoiceNo": str(getattr(ci, "invoiceNo", "") or ""),
+            "invoiceDate": str(getattr(ci, "invoiceDate", "") or ""),
+            "dueDate": due_str,
             "invoiceAmount": inv_amt,
             "deduction": deduction,
             "approvedAmount": approved_amt,
             "receivedAmount": received_amt,
             "receivable": receivable_amt,
             "status": row_status,
-            "ageing": f"{ageing_days} Days",
-            "invoiceStatus": s.invoice_status or "Validated",
+            "ageing": str(getattr(ci, "ageing", "") or "0 Days"),
+            "invoiceStatus": "Validated",
             "taxBreakup": {
                 "basic": basic_amt,
                 "cgst": cgst_amt,
@@ -517,28 +534,46 @@ def list_accounts_receivable(
                 "discount": disc_amt,
                 "tredsFee": treds_fee,
             },
-            "receipts": receipt_entries,
+            "receipts": rec_entries,
         })
 
     return {"success": True, "count": len(items), "data": items}
 
 
-@router.get("/gstr1", summary="List GSTR 1 rows linked to Accounts DB sales table")
+@router.get("/gstr1", summary="List GSTR 1 rows from Commercial Invoice where status is To Be Submit")
 def list_accounts_gstr1(
+    project_db: Session = Depends(get_project_db),
     accounts_db: Session = Depends(get_accounts_db),
     master_db: Session = Depends(get_db),
     _auth: AuthenticatedUser = Depends(get_current_user),
 ):
-    rows = (
+    from app.services.commercial_invoice_service import CommercialInvoiceService
+
+    comm_inv_resp = CommercialInvoiceService(project_db, accounts_db).get_invoice_projects_list()
+    comm_inv_items = getattr(comm_inv_resp, "items", None) or []
+
+    # Map existing Sales rows by voucher_number and document_no to check gstr1_status and sales_id
+    sales_rows = (
         accounts_db.query(Sales)
         .options(defer(Sales.invoice_document))
-        .filter(func.lower(func.coalesce(Sales.gstr1_status, "")) != "submitted")
-        .order_by(
-            Sales.document_date.desc().nullslast(),
-            Sales.sales_id.desc(),
-        )
         .all()
     )
+    sales_by_inv: Dict[str, Sales] = {}
+    sales_by_po: Dict[str, Sales] = {}
+    submitted_invs = set()
+    submitted_pos = set()
+    for s in sales_rows:
+        st_low = str(s.gstr1_status or "").strip().lower()
+        if s.voucher_number:
+            k = s.voucher_number.strip().lower()
+            sales_by_inv[k] = s
+            if st_low == "submitted":
+                submitted_invs.add(k)
+        if s.document_no:
+            k = s.document_no.strip().lower()
+            sales_by_po[k] = s
+            if st_low == "submitted":
+                submitted_pos.add(k)
 
     def _load_cust_gst_map() -> Dict[str, str]:
         mapping: Dict[str, str] = {}
@@ -557,21 +592,41 @@ def list_accounts_gstr1(
     cust_gst_map = reference_data_cache.get_or_set("master:customer_gst_map", _load_cust_gst_map, ttl=60.0)
 
     items: List[Dict[str, Any]] = []
-    for s in rows:
-        cust_name = s.customer_name or ""
+    for idx, inv in enumerate(comm_inv_items):
+        task_low = str(getattr(inv, "task", "") or "").strip().lower()
+        if task_low not in ("to be submit", "invoice to be submit"):
+            continue
+        inv_no = str(getattr(inv, "invoiceNo", "") or "").strip()
+        po_no = str(getattr(inv, "poNo", "") or "").strip()
+        if (inv_no and inv_no.lower() in submitted_invs) or (po_no and po_no.lower() in submitted_pos):
+            continue
+
+        s_match = (sales_by_inv.get(inv_no.lower()) if inv_no else None) or (sales_by_po.get(po_no.lower()) if po_no else None)
+        cust_name = str(getattr(inv, "customerName", "") or (s_match.customer_name if s_match else "") or "").strip()
+        taxable = float(getattr(inv, "rawBasic", 0) or (s_match.basic_amount if s_match and s_match.basic_amount is not None else 0) or 0)
+        cgst_v = float(getattr(inv, "rawCgst", 0) or (s_match.cgst if s_match and s_match.cgst is not None else 0) or 0)
+        sgst_v = float(getattr(inv, "rawSgst", 0) or (s_match.sgst if s_match and s_match.sgst is not None else 0) or 0)
+        igst_v = float(getattr(inv, "rawIgst", 0) or (s_match.igst if s_match and s_match.igst is not None else 0) or 0)
+        total_v = float(getattr(inv, "rawTotal", 0) or (s_match.total_amount if s_match and s_match.total_amount is not None else 0) or (taxable + cgst_v + sgst_v + igst_v))
+        inv_date = str(getattr(inv, "invoiceDate", "") or "")
+        if not inv_date and s_match and s_match.document_date:
+            inv_date = s_match.document_date.strftime("%d/%m/%Y")
+
         items.append({
-            "id": f"sales-{s.sales_id}",
-            "salesId": s.sales_id,
+            "id": f"sales-{s_match.sales_id}" if s_match else f"gstr1-{po_no or inv_no or idx + 1}",
+            "salesId": s_match.sales_id if s_match else None,
+            "poNo": po_no,
             "selected": False,
             "customerName": cust_name,
-            "customerGstNo": cust_gst_map.get(cust_name.strip().lower(), ""),
-            "invoiceNo": s.voucher_number or s.document_no or "",
-            "invoiceDate": s.document_date.strftime("%d/%m/%Y") if s.document_date else "",
-            "taxableAmount": float(s.basic_amount or 0),
-            "cgst": float(s.cgst or 0),
-            "sgst": float(s.sgst or 0),
-            "igst": float(s.igst or 0),
-            "totalAmount": float(s.total_amount or 0),
+            "customerGstNo": cust_gst_map.get(cust_name.lower(), ""),
+            "invoiceNo": inv_no or (s_match.voucher_number if s_match else "") or "",
+            "invoiceDate": inv_date,
+            "taxableAmount": taxable,
+            "cgst": cgst_v,
+            "sgst": sgst_v,
+            "igst": igst_v,
+            "totalAmount": total_v,
+            "status": "",
         })
 
     return {"success": True, "count": len(items), "data": items}
@@ -584,23 +639,84 @@ def submit_accounts_gstr1(
     _auth: AuthenticatedUser = Depends(get_current_user),
 ):
     raw_ids = payload.get("salesIds") or []
+    raw_invs = [str(x).strip() for x in (payload.get("invoiceNos") or []) if str(x or "").strip()]
+    raw_pos = [str(x).strip() for x in (payload.get("poNos") or []) if str(x or "").strip()]
+    raw_rows = payload.get("rows") or []
+
     sales_ids: List[int] = []
     for rid in raw_ids:
         s = str(rid).replace("sales-", "").strip()
         if s.isdigit():
             sales_ids.append(int(s))
 
-    if not sales_ids:
+    if not sales_ids and not raw_invs and not raw_pos and not raw_rows:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="At least one GSTR 1 row must be selected.",
         )
 
-    rows = accounts_db.query(Sales).filter(Sales.sales_id.in_(sales_ids)).all()
-    for r in rows:
-        r.gstr1_status = "Submitted"
+    updated = 0
+    if sales_ids:
+        rows = accounts_db.query(Sales).filter(Sales.sales_id.in_(sales_ids)).all()
+        for r in rows:
+            r.gstr1_status = "Submitted"
+            updated += 1
+
+    # Also match/persist by invoiceNo or poNo so To Be Submit invoice rows without a Sales row stay exited
+    handled_invs = set()
+    handled_pos = set()
+    for item in raw_rows:
+        sid_raw = str(item.get("salesId") or "").replace("sales-", "").strip()
+        if sid_raw.isdigit() and int(sid_raw) in sales_ids:
+            continue
+        inv_no = str(item.get("invoiceNo") or "").strip()
+        po_no = str(item.get("poNo") or "").strip()
+        match = None
+        if inv_no:
+            match = accounts_db.query(Sales).filter(func.lower(func.trim(Sales.voucher_number)) == inv_no.lower()).first()
+        if not match and po_no:
+            match = accounts_db.query(Sales).filter(func.lower(func.trim(Sales.document_no)) == po_no.lower()).first()
+        if match:
+            match.gstr1_status = "Submitted"
+            updated += 1
+        elif inv_no or po_no:
+            new_s = Sales(
+                company_name="Nexus",
+                customer_name=str(item.get("customerName") or "").strip() or None,
+                voucher_number=inv_no or None,
+                document_no=po_no or None,
+                document_date=_parse_date(item.get("invoiceDate")),
+                basic_amount=Decimal(str(round(float(item.get("taxableAmount") or 0), 2))),
+                cgst=Decimal(str(round(float(item.get("cgst") or 0), 2))),
+                sgst=Decimal(str(round(float(item.get("sgst") or 0), 2))),
+                igst=Decimal(str(round(float(item.get("igst") or 0), 2))),
+                total_amount=Decimal(str(round(float(item.get("totalAmount") or 0), 2))),
+                gstr1_status="Submitted",
+            )
+            accounts_db.add(new_s)
+            updated += 1
+        if inv_no:
+            handled_invs.add(inv_no.lower())
+        if po_no:
+            handled_pos.add(po_no.lower())
+
+    for inv_no in raw_invs:
+        if inv_no.lower() in handled_invs:
+            continue
+        m = accounts_db.query(Sales).filter(func.lower(func.trim(Sales.voucher_number)) == inv_no.lower()).first()
+        if m:
+            m.gstr1_status = "Submitted"
+            updated += 1
+    for po_no in raw_pos:
+        if po_no.lower() in handled_pos:
+            continue
+        m = accounts_db.query(Sales).filter(func.lower(func.trim(Sales.document_no)) == po_no.lower()).first()
+        if m:
+            m.gstr1_status = "Submitted"
+            updated += 1
+
     accounts_db.commit()
-    return {"success": True, "submittedCount": len(rows)}
+    return {"success": True, "submittedCount": updated}
 
 
 @router.get("/gstr2b", summary="List GSTR 2B rows linked to Accounts DB purchase table")
@@ -676,7 +792,7 @@ def list_accounts_gstr2b(
             "igst": float(p.igst or 0),
             "totalAmount": float(p.total_amount or 0),
             "ageing": f"{ageing_days} Days",
-            "status": p.gstr2b_status or "Pending",
+            "status": "",
         })
 
     return {"success": True, "count": len(items), "data": items}
@@ -1197,17 +1313,41 @@ def _quarter_from_month(m: int) -> str:
 # Accounts Icon (Accounts Module) Endpoints — Linked to nexus_accounts DB
 # =============================================================================
 
-@router.get("/module/sales", summary="Accounts Icon -> Sales page linked to nexus_accounts.sales")
+@router.get("/module/sales", summary="Accounts Icon -> Sales page linked to Commercial Invoice (Approval Pending)")
 def list_accounts_module_sales(
+    project_db: Session = Depends(get_project_db),
     accounts_db: Session = Depends(get_accounts_db),
+    master_db: Session = Depends(get_db),
     _auth: AuthenticatedUser = Depends(get_current_user),
 ):
-    rows = (
+    from app.services.commercial_invoice_service import CommercialInvoiceService
+
+    comm_inv_resp = CommercialInvoiceService(project_db, accounts_db).get_invoice_projects_list()
+    comm_inv_items = getattr(comm_inv_resp, "items", None) or []
+
+    cust_gst_map: Dict[str, str] = {}
+    try:
+        for cn, ln, gno in master_db.query(Customer.customer_name, Customer.legal_name, Customer.gst_number).filter(Customer.gst_number.isnot(None)).all():
+            if cn and gno:
+                cust_gst_map[cn.strip().lower()] = gno.strip()
+            if ln and gno:
+                cust_gst_map[ln.strip().lower()] = gno.strip()
+    except Exception:
+        pass
+
+    sales_rows = (
         accounts_db.query(Sales)
         .options(defer(Sales.invoice_document))
-        .order_by(Sales.document_date.desc().nullslast(), Sales.sales_id.desc())
         .all()
     )
+    sales_by_inv: Dict[str, Sales] = {}
+    sales_by_po: Dict[str, Sales] = {}
+    for s in sales_rows:
+        if s.voucher_number:
+            sales_by_inv[s.voucher_number.strip().lower()] = s
+        if s.document_no:
+            sales_by_po[s.document_no.strip().lower()] = s
+
     receipts_by_inv: Dict[str, List[ReceiptIndus]] = {}
     for rec in accounts_db.query(ReceiptIndus).all():
         key = (rec.invoice_no or rec.voucher_number or "").strip().lower()
@@ -1215,21 +1355,29 @@ def list_accounts_module_sales(
             receipts_by_inv.setdefault(key, []).append(rec)
 
     items = []
-    for s in rows:
-        inv_no = s.voucher_number or s.document_no or ""
-        matched_recs = receipts_by_inv.get(inv_no.strip().lower(), [])
-        basic = float(s.basic_amount or 0)
-        cgst = float(s.cgst or 0)
-        sgst = float(s.sgst or 0)
-        igst = float(s.igst or 0)
-        inv_amt = float(s.total_amount or (basic + cgst + sgst + igst))
-        tds = float(s.tds_deduction or 0)
-        dn = float(s.dn_amount or 0)
-        treds_disc = float(s.treds_discount_amount or 0)
-        treds_fee = float(s.treds_processing_fee or 0)
+    for idx, inv in enumerate(comm_inv_items):
+        if str(getattr(inv, "task", "") or "").strip().lower() != "approval pending":
+            continue
+
+        inv_no = str(getattr(inv, "invoiceNo", "") or "").strip()
+        po_no = str(getattr(inv, "poNo", "") or "").strip()
+        s = (sales_by_inv.get(inv_no.lower()) if inv_no else None) or (sales_by_po.get(po_no.lower()) if po_no else None)
+        display_inv_no = inv_no or (s.voucher_number if s and s.voucher_number else "") or (s.document_no if s and s.document_no else "") or po_no
+        matched_recs = receipts_by_inv.get(display_inv_no.strip().lower(), [])
+
+        basic = float(getattr(inv, "rawBasic", 0) or (s.basic_amount if s and s.basic_amount is not None else 0) or 0)
+        cgst = float(getattr(inv, "rawCgst", 0) or (s.cgst if s and s.cgst is not None else 0) or 0)
+        sgst = float(getattr(inv, "rawSgst", 0) or (s.sgst if s and s.sgst is not None else 0) or 0)
+        igst = float(getattr(inv, "rawIgst", 0) or (s.igst if s and s.igst is not None else 0) or 0)
+        inv_amt = float(getattr(inv, "rawTotal", 0) or (s.total_amount if s and s.total_amount is not None else 0) or (basic + cgst + sgst + igst))
+
+        tds = float(s.tds_deduction or 0) if s else 0.0
+        dn = float(s.dn_amount or 0) if s else 0.0
+        treds_disc = float(s.treds_discount_amount or 0) if s else 0.0
+        treds_fee = float(s.treds_processing_fee or 0) if s else 0.0
         treds_gst = sum(float(r.treds_gst or 0) for r in matched_recs)
         deduction = round(tds + dn + treds_disc + treds_fee + treds_gst, 2)
-        received = float(s.received_amount or sum(float(r.received_amount or 0) for r in matched_recs))
+        received = float((s.received_amount if s and s.received_amount is not None else None) or sum(float(r.received_amount or 0) for r in matched_recs))
         receivable = max(0.0, round(inv_amt - deduction - received, 2))
 
         pay_records = []
@@ -1242,7 +1390,7 @@ def list_accounts_module_sales(
                     "refNo": r.treds_receipt_number or r.indus_payment_receipt_number or "",
                     "receiptNo": r.indus_payment_receipt_number or r.voucher_number or "",
                 })
-        if not pay_records and received > 0:
+        if not pay_records and received > 0 and s:
             pay_records.append({
                 "date": s.received_date.strftime("%d-%m-%Y") if s.received_date else "",
                 "amount": _fmt_inr(received),
@@ -1250,14 +1398,19 @@ def list_accounts_module_sales(
                 "receiptNo": s.voucher_number or "",
             })
 
+        inv_date_str = _fmt_date_spaced(s.document_date) if (s and s.document_date) else str(getattr(inv, "invoiceDate", "") or "")
         dn_remarks = next((r.dn_remarks for r in matched_recs if r.dn_remarks), "N/A")
+        cust_name_str = str(getattr(inv, "customerName", "") or (s.customer_name if s else "") or "")
+        approved_amt = float(s.approved_amount) if (s and s.approved_amount is not None) else max(0.0, round(inv_amt - deduction, 2))
+        ageing_days = int(s.ageing) if (s and s.ageing is not None) else (max(0, (date.today() - s.document_date).days) if (s and s.document_date) else 0)
         items.append({
-            "id": f"acc-s-{s.sales_id}",
-            "salesId": s.sales_id,
-            "voucherNo": s.voucher_number or "",
-            "customerName": s.customer_name or "",
-            "invoiceNo": inv_no,
-            "invoiceDate": _fmt_date_spaced(s.document_date),
+            "id": f"acc-s-{s.sales_id}" if s else f"acc-s-inv-{po_no or inv_no or idx + 1}",
+            "salesId": s.sales_id if s else None,
+            "voucherNo": (s.voucher_number if s and s.voucher_number else "") or display_inv_no,
+            "customerName": cust_name_str,
+            "customerGstNo": cust_gst_map.get(cust_name_str.strip().lower(), ""),
+            "invoiceNo": display_inv_no,
+            "invoiceDate": inv_date_str,
             "invoiceAmount": _fmt_inr(inv_amt),
             "basicAmount": _fmt_inr(basic),
             "cgst": _fmt_inr(cgst),
@@ -1265,6 +1418,7 @@ def list_accounts_module_sales(
             "igst": _fmt_inr(igst),
             "deduction": _fmt_inr(deduction),
             "tds": _fmt_inr(tds),
+            "approvedAmount": _fmt_inr(approved_amt),
             "dn": _fmt_inr(dn),
             "dnDetails": dn_remarks,
             "tredsDiscountAmount": _fmt_inr(treds_disc),
@@ -1272,6 +1426,8 @@ def list_accounts_module_sales(
             "tredsGst": _fmt_inr(treds_gst),
             "receivableAmount": _fmt_inr(receivable),
             "receivedAmount": _fmt_inr(received),
+            "ageing": f"{ageing_days} Days",
+            "gstFilingStatus": (s.gstr1_status if s and s.gstr1_status else ""),
             "paymentRecords": pay_records,
         })
     return {"success": True, "count": len(items), "data": items}
@@ -1280,6 +1436,7 @@ def list_accounts_module_sales(
 @router.get("/module/purchase", summary="Accounts Icon -> Purchase page linked to nexus_accounts.purchase")
 def list_accounts_module_purchase(
     accounts_db: Session = Depends(get_accounts_db),
+    master_db: Session = Depends(get_db),
     _auth: AuthenticatedUser = Depends(get_current_user),
 ):
     rows = (
@@ -1287,11 +1444,21 @@ def list_accounts_module_purchase(
         .order_by(AccountPurchase.invoice_date.desc().nullslast(), AccountPurchase.purchase_id.desc())
         .all()
     )
+    vendor_gst_map: Dict[str, str] = {}
+    try:
+        for vn, gno in master_db.query(VendorMaster.vendor_name, VendorMaster.gst_number).filter(VendorMaster.gst_number.isnot(None)).all():
+            if vn and gno:
+                vendor_gst_map[vn.strip().lower()] = gno.strip()
+    except Exception:
+        pass
+    today = date.today()
     items = []
     for p in rows:
         inv_amt = float(p.total_amount or 0)
         paid_amt = float(p.paid_amount or 0)
         payable_amt = float(p.payable_amount if p.payable_amount is not None else max(0.0, inv_amt - paid_amt))
+        inv_dt = p.invoice_date or p.voucher_date
+        ageing_days = int(p.ageing) if p.ageing is not None else (max(0, (today - inv_dt).days) if inv_dt else 0)
         payments = []
         if paid_amt > 0:
             payments.append({
@@ -1300,12 +1467,14 @@ def list_accounts_module_purchase(
                 "paymentRefNo": p.payment_reference_number or "",
                 "receiptNumber": p.payment_receipt_number or "",
             })
+        v_name = p.vendor_name or ""
         items.append({
             "id": f"acc-pur-{p.purchase_id}",
             "purchaseId": p.purchase_id,
             "voucherNo": p.voucher_number or "",
             "voucherDate": _fmt_date_spaced(p.voucher_date),
-            "vendorName": p.vendor_name or "",
+            "vendorName": v_name,
+            "vendorGstNo": vendor_gst_map.get(v_name.strip().lower(), ""),
             "invoiceNo": p.invoice_number or "",
             "invoiceDate": _fmt_date_spaced(p.invoice_date),
             "invoiceAmount": _fmt_inr(inv_amt),
@@ -1315,9 +1484,82 @@ def list_accounts_module_purchase(
             "cgst": _fmt_inr(p.cgst or 0),
             "sgst": _fmt_inr(p.sgst or 0),
             "igst": _fmt_inr(p.igst or 0),
+            "ageing": f"{ageing_days} Days",
+            "gstFilingStatus": p.gstr2b_status or "",
             "payments": payments,
         })
     return {"success": True, "count": len(items), "data": items}
+
+
+@router.post("/export/excel", summary="Generate styled Excel (.xlsx) with grey headers and auto-adjusted column widths")
+def export_styled_excel(
+    payload: Dict[str, Any],
+    _auth: AuthenticatedUser = Depends(get_current_user),
+):
+    import openpyxl
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    headers = payload.get("headers") or []
+    rows = payload.get("rows") or []
+    raw_filename = str(payload.get("filename") or "Export").strip()
+    safe_name = "".join(c if (c.isalnum() or c in ("_", "-", " ")) else "_" for c in raw_filename).strip() or "Export"
+    if not safe_name.lower().endswith(".xlsx"):
+        safe_name += ".xlsx"
+    sheet_title = str(payload.get("sheetName") or "Data")[:31] or "Data"
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = sheet_title
+
+    header_fill = PatternFill(start_color="D9D9D9", end_color="D9D9D9", fill_type="solid")
+    header_font = Font(name="Calibri", size=11, bold=True, color="000000")
+    body_font = Font(name="Calibri", size=11, color="000000")
+    thin_side = Side(border_style="thin", color="BFBFBF")
+    cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+
+    col_widths: List[int] = [len(str(h or "")) for h in headers]
+
+    if headers:
+        ws.append([str(h or "") for h in headers])
+        for col_idx in range(1, len(headers) + 1):
+            c = ws.cell(row=1, column=col_idx)
+            c.fill = header_fill
+            c.font = header_font
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=False)
+            c.border = cell_border
+        ws.row_dimensions[1].height = 24
+
+    for r_idx, row_vals in enumerate(rows, start=2 if headers else 1):
+        clean_row = []
+        for c_idx, val in enumerate(row_vals):
+            v = "" if val is None else val
+            clean_row.append(v)
+            v_len = len(str(v))
+            if c_idx < len(col_widths):
+                if v_len > col_widths[c_idx]:
+                    col_widths[c_idx] = v_len
+            else:
+                col_widths.append(v_len)
+        ws.append(clean_row)
+        for col_idx in range(1, len(clean_row) + 1):
+            c = ws.cell(row=r_idx, column=col_idx)
+            c.font = body_font
+            c.border = cell_border
+            c.alignment = Alignment(vertical="center")
+
+    for col_idx, max_len in enumerate(col_widths, start=1):
+        col_letter = get_column_letter(col_idx)
+        ws.column_dimensions[col_letter].width = max(12, min(max_len + 5, 55))
+
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+    )
 
 
 @router.get("/module/payment", summary="Accounts Icon -> Payment page linked to nexus_accounts.payment")

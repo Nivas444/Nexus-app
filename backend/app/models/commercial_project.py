@@ -189,6 +189,10 @@ class ProjectExpense(Base):
     bank_name = Column(String(255), nullable=True)
     cancelled_cheque = Column(Text, nullable=True)
     whatsapp_number = Column(String(30), nullable=True)
+    period = Column(String(50), nullable=True)
+    remarks = Column(Text, nullable=True)
+    document_name = Column(String(255), nullable=True)
+    document_data = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=True)
 
